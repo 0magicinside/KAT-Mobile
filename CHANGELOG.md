@@ -2,6 +2,26 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.33.0] - 2026-11-28
+
+KAT 1.33.0's core: Fiat remotes are read more often, three more fixed-code remotes transmit, and the
+decoders follow FoxFW 2.1.1's changes.
+
+### Added
+
+- **AstroStart 2000, Audiovox PRO and Compustar remotes transmit** (fixed codes), as FoxFW 2.1.1's
+  replay sends them, from a capture or an imported key: three copies.
+
+### Changed
+
+- **Fiat V1 reads more presses**: a frame's 250 / 500 µs pulses may be 150 µs off (was 100, as in the
+  Flipper firmwares). The remote sends one full frame per press, so one stray pulse lost it; on a
+  tester's recordings of 300 presses, 185 frames instead of 132.
+- **Honda V9** follows FoxFW 2.1.1's rewritten frame (136 bits with a CRC-8), and the Fiat V1 key
+  FoxFW 2.1.1 added signs fresh presses of the remotes it fits.
+- Core: KAT 1.33.0's 223 shared files (a new `protocols/foxfw_recon.rs`, FoxFW 2.1.1's `Data`
+  key-file line for 15 protocols, Honda V6 / Opel V1 / Continental key files from FoxFW).
+
 ## [1.32.0] - 2026-11-27
 
 ### Added

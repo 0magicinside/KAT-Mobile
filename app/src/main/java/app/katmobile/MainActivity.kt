@@ -401,6 +401,10 @@ class MainActivity:ComponentActivity(){
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Fiat remotes read more often",color=Green,fontWeight=FontWeight.Bold)
+        Text("A Fiat V1 (HITAG2) remote sends one full frame per press, so a single pulse the radio bent lost the press. KAT now takes pulses up to 150 µs off where the Flipper firmwares take 100: on a tester's recordings of 300 presses, 185 frames instead of 132, each one checked by the remote's key.")
+        Text("Three more remotes transmit",color=Green,fontWeight=FontWeight.Bold)
+        Text("AstroStart 2000, Audiovox PRO and Compustar remotes send fixed codes, and FoxFW 2.1.1 now replays them; KAT does the same, pulse for pulse, from a capture or an imported key.")
         Text("BelKorn gate remotes",color=Green,fontWeight=FontWeight.Bold)
         Text("A new decoder for gate and barrier remotes sold as Korn, BelGate, Furniteh and other brands. Their rolling code is not encrypted, so KAT can send a remote's next press, with any of its buttons.")
         Text("Subaru V2 remote",color=Green,fontWeight=FontWeight.Bold)

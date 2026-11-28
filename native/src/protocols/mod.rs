@@ -244,6 +244,7 @@ mod site_data;
 // FoxFW decoders (decode only but BMW CAS3, which FoxFW's enc_bmw_cas3.c replays): Audi V1/V2/V3,
 // BMW V2, BMW/Mini V3, BMW CAS3. Shared: foxfw_common.
 mod foxfw_common;
+mod foxfw_recon;
 #[allow(dead_code)] // ported from FoxFW, not registered (see the registry note)
 mod audi_v2;
 mod bmw_v2;
