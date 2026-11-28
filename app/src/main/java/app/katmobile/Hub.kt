@@ -20,6 +20,8 @@ object Hub {
     val pendingTx=java.util.concurrent.atomic.AtomicReference<TxRequest?>(null)
     /** The last transmission's result, for the signal details. */
     val txMessage=MutableStateFlow("")
+    /** The last Flipper Zero probe's lines (Settings, FLIPPER ZERO). */
+    val flipperProbe=MutableStateFlow<List<String>>(emptyList())
     private var vault:Vault?=null
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private var pending:Job?=null

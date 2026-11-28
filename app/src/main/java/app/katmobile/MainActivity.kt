@@ -58,21 +58,22 @@ private fun size(bytes:Long)=when{bytes>=1024*1024->"%.1f MB".format(bytes/10485
 class MainActivity:ComponentActivity(){
     private val permissionAction="app.katmobile.USB_PERMISSION"
     private val txPermissionAction="app.katmobile.USB_PERMISSION_TX"
+    private val probePermissionAction="app.katmobile.USB_PERMISSION_PROBE"
     private val deviceChoices=kotlinx.coroutines.flow.MutableStateFlow<List<android.hardware.usb.UsbDevice>>(emptyList())
     private val receiver=object:BroadcastReceiver(){override fun onReceive(context:Context,intent:Intent){
-        if(intent.action==permissionAction||intent.action==txPermissionAction){
+        if(intent.action==permissionAction||intent.action==txPermissionAction||intent.action==probePermissionAction){
             @Suppress("DEPRECATION")val device=intent.getParcelableExtra<android.hardware.usb.UsbDevice>(UsbManager.EXTRA_DEVICE)
             if(device==null||!getSystemService(UsbManager::class.java).hasPermission(device)){Hub.pendingTx.set(null);Hub.notice.value="USB permission was not granted"}
-            // Asked for a transmission: it goes out now (Hub.pendingTx); else reception starts.
-            else RadioService.action(this@MainActivity,if(intent.action==txPermissionAction)"TX" else "START",device.deviceName)
+            // Asked for a transmission: it goes out now (Hub.pendingTx); a probe runs; else reception starts.
+            else RadioService.action(this@MainActivity,when(intent.action){txPermissionAction->"TX";probePermissionAction->"PROBE";else->"START"},device.deviceName)
         }
     }}
     private val notifications=registerForActivityResult(ActivityResultContracts.RequestPermission()){}
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);Hub.initialize(this)
         if(!NativeDecoder.available)Hub.notice.value="The native KAT core could not be loaded. Only basic decoders are available; check the APK architecture."
-        val filter=IntentFilter().apply{addAction(permissionAction);addAction(txPermissionAction)}
+        val filter=IntentFilter().apply{addAction(permissionAction);addAction(txPermissionAction);addAction(probePermissionAction)}
         androidx.core.content.ContextCompat.registerReceiver(this,receiver,filter,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
-        setContent{MaterialTheme(colorScheme=colors){App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit)}}
+        setContent{MaterialTheme(colorScheme=colors){App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe)}}
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
     private fun startRadio(){
@@ -110,6 +111,16 @@ class MainActivity:ComponentActivity(){
             else manager.requestPermission(device,PendingIntent.getBroadcast(this,5,Intent(txPermissionAction).setPackage(packageName).putExtra(UsbManager.EXTRA_DEVICE,device),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }catch(e:Exception){Hub.pendingTx.set(null);Hub.notice.value=e.message?:"USB is unavailable"}
     }
+    /** Probe the Flipper Zero (Settings, FLIPPER ZERO): what its firmware and radios offer; without USB access yet, Android asks first. */
+    private fun startProbe(){
+        try{
+            val manager=getSystemService(UsbManager::class.java)
+            val device=SdrDevices.devices(manager).firstOrNull(SdrDevices::isFlipper)
+            if(device==null){Hub.notice.value="No Flipper Zero found. Connect it with a USB OTG cable.";return}
+            if(manager.hasPermission(device))RadioService.action(this,"PROBE",device.deviceName)
+            else manager.requestPermission(device,PendingIntent.getBroadcast(this,6,Intent(probePermissionAction).setPackage(packageName).putExtra(UsbManager.EXTRA_DEVICE,device),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        }catch(e:Exception){Hub.notice.value=e.message?:"USB is unavailable"}
+    }
     override fun onDestroy(){unregisterReceiver(receiver);super.onDestroy()}
     override fun onStop(){super.onStop();Hub.persist()}
 }
@@ -123,7 +134,8 @@ class MainActivity:ComponentActivity(){
     pickDevice:(android.hardware.usb.UsbDevice)->Unit,
     deviceChoicesFlow:kotlinx.coroutines.flow.StateFlow<List<android.hardware.usb.UsbDevice>>,
     dismissDevices:()->Unit,
-    transmit:(Hub.TxRequest)->Unit
+    transmit:(Hub.TxRequest)->Unit,
+    probeFlipper:()->Unit
 ){
     val s by Hub.settings.collectAsStateWithLifecycle();val status by Hub.status.collectAsStateWithLifecycle()
     val captures by Hub.captures.collectAsStateWithLifecycle();val notice by Hub.notice.collectAsStateWithLifecycle()
@@ -256,7 +268,7 @@ class MainActivity:ComponentActivity(){
                 }
             }
             2->Archive(status)
-            3->Settings(s,status.running||offline,{import.launch(arrayOf("*/*"))})
+            3->Settings(s,status.running||offline,{import.launch(arrayOf("*/*"))},probeFlipper)
         } }
         if(wide&&tab==0)Column(Modifier.width(310.dp).fillMaxHeight()){
             Text("LIVE CAPTURES",color=Cyan,fontFamily=FontFamily.Monospace,fontSize=12.sp,modifier=Modifier.padding(bottom=12.dp))
@@ -362,7 +374,7 @@ class MainActivity:ComponentActivity(){
     }
 }
 
-@Composable private fun Settings(s:RadioSettings,running:Boolean,import:()->Unit){
+@Composable private fun Settings(s:RadioSettings,running:Boolean,import:()->Unit,probeFlipper:()->Unit){
     var edit by remember(s){mutableStateOf(s)}
     var frequency by remember(s){mutableStateOf((s.frequency/1e6).toString())}
     var catalog by remember{mutableStateOf(false)}
@@ -389,6 +401,13 @@ class MainActivity:ComponentActivity(){
             Toggle("Bias-Tee (~4.5 V DC)",edit.rtlBiasTee,!running){edit=edit.copy(rtlBiasTee=it)}
             Text("Direct USB OTG for RTL2832U dongles with R820T / R820T2 / R828D tuners (including RTL-SDR Blog V3/V4). Keep Bias-Tee OFF unless powering an active LNA/antenna; DC-shorted antennas may damage the dongle.",color=Dim,fontSize=11.sp)
         }}
+        item{Frame("FLIPPER ZERO",Modifier.testTag("flipper-settings")){
+            Toggle("External CC1101 module, if fitted",edit.flipperExternal,!running){edit=edit.copy(flipperExternal=it)}
+            Text("A CC1101 board on the Flipper's GPIO header. Every firmware sends on it; only doctor-firmware also receives on it. Without one, or for what the firmware cannot do on it, the built-in radio is used. The radio set in the Flipper's own Sub-GHz app does not apply here.",color=Dim,fontSize=12.sp)
+            OutlinedButton(onClick=probeFlipper,enabled=!running){Text("Probe the Flipper")}
+            val probe by Hub.flipperProbe.collectAsStateWithLifecycle()
+            probe.forEach{Text(it,fontSize=12.sp,color=Dim)}
+        }}
         item{Frame("TRANSMIT"){Choice("TX power",txPowerLabel(edit.txVga,edit.txAmp),TX_POWER_STEPS.map{(g,a)->txPowerLabel(g,a)},!running){label->TX_POWER_STEPS.firstOrNull{(g,a)->txPowerLabel(g,a)==label}?.let{(g,a)->edit=edit.copy(txVga=g,txAmp=a)}};Text("Replay, Send next code and the car and gate buttons (in a signal's details) transmit through the HackRF with this TX gain and RF amplifier, as desktop KAT does. Receiving pauses for a transmission. Transmit only to systems you own or may test.",color=Dim,fontSize=11.sp)}}
         item{Frame("FREQUENCY HOPPING"){Toggle("Hop",edit.hopping,!running){edit=edit.copy(hopping=it)};OutlinedTextField(edit.hopFrequencies,{edit=edit.copy(hopFrequencies=it)},label={Text("Frequencies in MHz, separated by commas")},enabled=!running,modifier=Modifier.fillMaxWidth());NumberField("Time per frequency (ms)",edit.hopDwellMs,!running){edit=edit.copy(hopDwellMs=it)};Text("Hop continuously cycles through the list at the set interval, without waiting for a signal to end. A transmission crossing a hop may be incomplete. IQ recording uses one fixed frequency.",color=Dim,fontSize=11.sp)}}
         item{Frame("SIGNAL / DETECTION"){Text("Original KAT DSP: carrier detection, channel filtering, adaptive AM/FM thresholds and pulse extraction. Bursts close after 80 ms of silence. Legacy manual detector settings do not control this pipeline.",color=Dim,fontSize=12.sp);Toggle("Show unknown signals",edit.showUnknown,!running){edit=edit.copy(showUnknown=it)};Toggle("Merge duplicates",edit.ignoreDuplicates,!running){edit=edit.copy(ignoreDuplicates=it)}}}
@@ -401,6 +420,8 @@ class MainActivity:ComponentActivity(){
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("External CC1101 on a Flipper Zero",color=Green,fontWeight=FontWeight.Bold)
+        Text("Settings, FLIPPER ZERO: ask the Flipper for a CC1101 module on its GPIO header, falling back to its built-in radio. Every firmware sends on the module; doctor-firmware also receives on it. \"Probe the Flipper\" shows what its firmware and radios offer, without receiving or sending.")
         Text("Fiat remotes read more often",color=Green,fontWeight=FontWeight.Bold)
         Text("A Fiat V1 (HITAG2) remote sends one full frame per press, so a single pulse the radio bent lost the press. KAT now takes pulses up to 150 µs off where the Flipper firmwares take 100: on a tester's recordings of 300 presses, 185 frames instead of 132, each one checked by the remote's key.")
         Text("Three more remotes transmit",color=Green,fontWeight=FontWeight.Bold)

@@ -21,7 +21,7 @@ use jni::{JNIEnv, JavaVM};
 use serde::Serialize;
 
 use crate::capture::{Capture, RfModulation};
-use crate::radio::flipper_console::{tx_sub_text, Console, Receiving, RxStream};
+use crate::radio::flipper_console::{tx_sub_text, Console, FlipperProbe, RadioChoice, Receiving, RxStream};
 use crate::radio::preset::TxModulation;
 use crate::radio::tx::check_tx_air_time;
 use crate::radio::LevelDuration;
@@ -51,6 +51,16 @@ pub struct PumpOutput {
     pub closed: bool,
 }
 
+/// What [FlipperSession::use_radio] and [FlipperSession::probe] give the app: the radios in use
+/// (0 built-in, 1 external), a line on them, and the probe's lines when one ran.
+#[derive(Debug, Default, Serialize)]
+pub struct RadioReport {
+    pub rx: u8,
+    pub tx: u8,
+    pub summary: String,
+    pub report: Vec<String>,
+}
+
 /// A session on a Flipper Zero's command line.
 pub struct FlipperSession {
     console: Console,
@@ -61,6 +71,8 @@ pub struct FlipperSession {
     session: u64,
     /// `rx_raw` did not start again after a transmission: said by the next pump.
     restart_error: Option<String>,
+    /// The radio asked for (the app's Flipper setting).
+    radio: RadioChoice,
 }
 
 impl FlipperSession {
@@ -73,7 +85,51 @@ impl FlipperSession {
             bursts: Arc::default(),
             session: 0,
             restart_error: None,
+            radio: RadioChoice::Internal,
         })
+    }
+
+    /// Ask for the external CC1101 (`external`) or the built-in radio: the external one after a
+    /// probe that finds it, for what the firmware does on it (desktop KAT's `flipper_radio`).
+    /// Receiving stops for it and starts again on the radio now in use.
+    pub fn use_radio(&mut self, external: bool) -> Result<RadioReport> {
+        self.radio = if external { RadioChoice::External } else { RadioChoice::Internal };
+        let choice = self.radio;
+        let probe = self.with_rx_paused(|c| c.use_radio(choice))?;
+        Ok(self.report(probe.as_ref()))
+    }
+
+    /// What the firmware and the radios offer, the external module checked whatever radio is
+    /// asked for (desktop KAT's `:flipper`). Receiving pauses for it.
+    pub fn probe(&mut self) -> Result<RadioReport> {
+        let probe = self.with_rx_paused(|c| c.probe(true))?;
+        Ok(self.report(Some(&probe)))
+    }
+
+    fn report(&self, probe: Option<&FlipperProbe>) -> RadioReport {
+        let (rx, tx) = self.console.devices();
+        RadioReport {
+            rx,
+            tx,
+            summary: probe.map_or_else(|| "built-in radio".to_string(), |p| p.summary(self.radio)),
+            report: probe.map(FlipperProbe::report).unwrap_or_default(),
+        }
+    }
+
+    /// Run `f` with `rx_raw` stopped, then receive again where it was.
+    fn with_rx_paused<T>(&mut self, f: impl FnOnce(&mut Console) -> Result<T>) -> Result<T> {
+        let resume = self.rx.take().map(|r| {
+            let f = r.frequency;
+            let _ = r.stop(&mut self.console);
+            f
+        });
+        let result = if self.console.broken { Err(anyhow!("the Flipper's console is closed")) } else { f(&mut self.console) };
+        if let Some(f) = resume {
+            if let Err(e) = self.start_rx(f) {
+                self.restart_error = Some(format!("{e:#}"));
+            }
+        }
+        result
     }
 
     /// Receive at `frequency` (the firmware's own OOK preset), stopping a running `rx_raw` first.
@@ -380,6 +436,36 @@ pub extern "system" fn Java_app_katmobile_NativeFlipper_nativeTransmit(
         })
     });
     jstr(&mut env, result.err().as_deref().unwrap_or(""))
+}
+
+/// Ask for the external CC1101 or the built-in radio: [RadioReport] as JSON, or `{"error": "…"}`.
+#[no_mangle]
+pub extern "system" fn Java_app_katmobile_NativeFlipper_nativeUseRadio(mut env: JNIEnv, _class: JClass, handle: jlong, external: jboolean) -> jstring {
+    let out = guarded(|| {
+        let s = session(handle).ok_or("the Flipper session is closed")?;
+        let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
+        s.use_radio(external != 0).map_err(|e| format!("{e:#}"))
+    });
+    let text = match out {
+        Ok(report) => json(&report),
+        Err(e) => serde_json::json!({ "error": e }).to_string(),
+    };
+    jstr(&mut env, &text)
+}
+
+/// What the firmware and the radios offer: [RadioReport] as JSON, or `{"error": "…"}`.
+#[no_mangle]
+pub extern "system" fn Java_app_katmobile_NativeFlipper_nativeProbe(mut env: JNIEnv, _class: JClass, handle: jlong) -> jstring {
+    let out = guarded(|| {
+        let s = session(handle).ok_or("the Flipper session is closed")?;
+        let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
+        s.probe().map_err(|e| format!("{e:#}"))
+    });
+    let text = match out {
+        Ok(report) => json(&report),
+        Err(e) => serde_json::json!({ "error": e }).to_string(),
+    };
+    jstr(&mut env, &text)
 }
 
 /// End the session (a running `rx_raw` stops first).

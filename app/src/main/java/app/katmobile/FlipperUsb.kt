@@ -162,6 +162,8 @@ internal object NativeFlipper {
     data class Burst(val pulses:IntArray=intArrayOf(),val start_us:Long=0,val end_us:Long=0)
     /** One read of the stream: the bursts it completed; why receiving ended, if it did; whether the console is gone. */
     data class Pump(val bursts:List<Burst> = emptyList(),val error:String?=null,val closed:Boolean=false)
+    /** The radios a session uses (0 the built-in CC1101, 1 an external module), a line on them, and a probe's lines (desktop KAT's `:flipper`). */
+    data class Radio(val rx:Int=0,val tx:Int=0,val summary:String="",val report:List<String> = emptyList())
 
     class Session internal constructor(private val handle:Long):AutoCloseable {
         /** `subghz rx_raw` at [frequency]; the Flipper's refusal, in words, as the exception. */
@@ -170,7 +172,17 @@ internal object NativeFlipper {
         fun stopRx():Pump=gson.fromJson(nativeStopRx(handle),Pump::class.java)
         /** [plan] at [carrier]: written to the SD card and played (receiving pauses and resumes); the Flipper's refusal as the exception. */
         fun transmit(plan:TxPlan,carrier:Long){val e=nativeTransmit(handle,plan.pulses,carrier,plan.fsk,plan.deviation_hz);if(e.isNotEmpty())error(e)}
+        /** Ask for the external CC1101 ([external]: after a probe that finds it, for what the firmware does on it) or the built-in radio; receiving moves to it. The Flipper's refusal as the exception. */
+        fun useRadio(external:Boolean):Radio=radio(nativeUseRadio(handle,external))
+        /** What the Flipper's firmware and radios offer, without receiving or sending. */
+        fun probe():Radio=radio(nativeProbe(handle))
         override fun close()=nativeClose(handle)
+    }
+
+    private fun radio(json:String):Radio {
+        val out=JsonParser.parseString(json).asJsonObject
+        out["error"]?.takeIf{it.isJsonPrimitive}?.let{error(it.asString)}
+        return gson.fromJson(out,Radio::class.java)
     }
 
     fun open(serial:FlipperSerial):Session {
@@ -185,5 +197,7 @@ internal object NativeFlipper {
     @JvmStatic private external fun nativePump(handle:Long):String
     @JvmStatic private external fun nativeStopRx(handle:Long):String
     @JvmStatic private external fun nativeTransmit(handle:Long,pulses:IntArray,frequency:Long,fsk:Boolean,deviationHz:Double):String
+    @JvmStatic private external fun nativeUseRadio(handle:Long,external:Boolean):String
+    @JvmStatic private external fun nativeProbe(handle:Long):String
     @JvmStatic private external fun nativeClose(handle:Long)
 }

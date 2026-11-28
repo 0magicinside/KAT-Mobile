@@ -21,7 +21,9 @@ data class RadioSettings(
     val txVga:Int=47, val txAmp:Boolean=true,
     /** RTL-SDR receive-only settings (2.0 MS/s matches desktop KAT; gain in tenths of dB). */
     val rtlSampleRate:Int=2_000_000, val rtlAutoGain:Boolean=true,
-    val rtlGainTenthsDb:Int=402, val rtlPpm:Int=0, val rtlBiasTee:Boolean=false
+    val rtlGainTenthsDb:Int=402, val rtlPpm:Int=0, val rtlBiasTee:Boolean=false,
+    /** Desktop KAT's `flipper_radio = external`: ask a Flipper Zero for the CC1101 module on its GPIO header (when fitted), else its built-in radio. */
+    val flipperExternal:Boolean=false
 ) {
     fun frequencies()=hopFrequencies.split(',').filter{it.isNotBlank()}.map{mhz(it)}.also{require(it.size in 1..32)}
     fun validate(){
@@ -184,7 +186,8 @@ object StateFormat {
             hopDwellMs=i("hop_dwell_ms",base.hopDwellMs),maxCaptures=i("max_captures",base.maxCaptures).let{if(it==0)2000 else it},
             showUnknown=b("show_unknown_signals",base.showUnknown),ignoreDuplicates=b("ignore_duplicates",base.ignoreDuplicates),
             autosave=b("session_autosave",base.autosave),includeRaw=b("include_raw_pairs",base.includeRaw),
-            txVga=i("tx_vga_gain",base.txVga),txAmp=b("tx_amp",base.txAmp)).also{it.validate()}
+            txVga=i("tx_vga_gain",base.txVga),txAmp=b("tx_amp",base.txAmp),
+            flipperExternal=values["flipper_radio"]?.lowercase()?.let{it=="external"||it=="ext"}?:base.flipperExternal).also{it.validate()}
     }
 }
 

@@ -32,27 +32,34 @@ class RadioService:Service() {
     @Volatile private var flipperReceiving:String?=null
     /** A transmission for the receiving Flipper, sent by its loop between reads. */
     private val flipperTx=java.util.concurrent.atomic.AtomicReference<Hub.TxRequest?>(null)
+    /** A probe of a Flipper Zero (Settings, FLIPPER ZERO): its own short session. */
+    private var probeJob:Job?=null
     override fun onBind(intent:Intent?)=null
     override fun onCreate(){super.onCreate();Hub.initialize(this);getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("radio","USB radio reception",NotificationManager.IMPORTANCE_LOW))}
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         val action=intent?.action
-        if(action=="START"||action=="TX"){
+        if(action=="START"||action=="TX"||action=="PROBE"){
             val manager=getSystemService(UsbManager::class.java)
             val device=manager.deviceList.values.firstOrNull{
-                it.deviceName==intent.getStringExtra("device")&&if(action=="TX")HackRfUsb.supported(it)||SdrDevices.isFlipper(it) else SdrDevices.supported(it)
+                it.deviceName==intent.getStringExtra("device")&&when(action){
+                    "TX"->HackRfUsb.supported(it)||SdrDevices.isFlipper(it)
+                    "PROBE"->SdrDevices.isFlipper(it)
+                    else->SdrDevices.supported(it)
+                }
             }
             if(device==null||!manager.hasPermission(device)){Hub.notice.value="The USB device is no longer available";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
             try{startForeground(8,notification())}catch(e:Exception){Hub.notice.value=e.message?:"Reception did not start";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
         }else if(!busy()){stopSelf();return START_NOT_STICKY}
         when(action){
-            "START"->if(!busy())startReceiver(intent.getStringExtra("device").orEmpty())
+            "START"->if(probeJob?.isActive==true)Hub.notice.value="The Flipper Zero is being probed; start reception in a moment" else if(!busy())startReceiver(intent.getStringExtra("device").orEmpty())
             "TX"->transmit(intent.getStringExtra("device").orEmpty())
+            "PROBE"->probeFlipper(intent.getStringExtra("device").orEmpty())
             "RECORD"->toggleRecording()
             else->{radio?.stop();job?.cancel();txJob?.cancel();closeRecording();stopSelf()}
         }
         return START_NOT_STICKY
     }
-    private fun busy()=job?.isActive==true||txJob?.isActive==true||flipperTx.get()!=null
+    private fun busy()=job?.isActive==true||txJob?.isActive==true||probeJob?.isActive==true||flipperTx.get()!=null
     private fun stopIfIdle(){if(!busy())stopSelf()}
     /** One transmission (Hub.pendingTx). Receiving pauses for it and resumes, as desktop KAT does with one HackRF. */
     private fun transmit(name:String){
@@ -105,10 +112,15 @@ class RadioService:Service() {
      */
     private fun transmitWithFlipper(device:UsbDevice,request:Hub.TxRequest){
         if(flipperReceiving==device.deviceName&&job?.isActive==true){txStarted(request);flipperTx.set(request);return}
+        if(probeJob?.isActive==true){Hub.pendingTx.set(null);Hub.notice.value="The Flipper Zero is being probed; send again in a moment";stopIfIdle();return}
         txJob=scope.launch{
             txStarted(request)
             try{
-                FlipperUsb(getSystemService(UsbManager::class.java),device).use{usb->NativeFlipper.open(usb).use{it.transmit(request.plan,request.carrier)}}
+                val external=Hub.settings.value.flipperExternal
+                FlipperUsb(getSystemService(UsbManager::class.java),device).use{usb->NativeFlipper.open(usb).use{session->
+                    if(external)useFlipperRadio(session,true)
+                    session.transmit(request.plan,request.carrier)
+                }}
                 Hub.transmitted(request)
             }catch(e:CancellationException){throw e}
             catch(e:Exception){txFailed(e)}
@@ -123,6 +135,28 @@ class RadioService:Service() {
         try{session.transmit(request.plan,request.carrier);Hub.transmitted(request)}
         catch(e:Exception){txFailed(e)}
         finally{Hub.status.update{it.copy(transmitting=false,message=Hub.txMessage.value)}}
+    }
+    /** Ask [session] for the external CC1101 (desktop KAT's `flipper_radio = external`); the built-in radio, and why, when the probe fails. Said in a notice. */
+    private fun useFlipperRadio(session:NativeFlipper.Session,external:Boolean):NativeFlipper.Radio? =
+        try{session.useRadio(external).also{Hub.notice.value="Flipper Zero: ${it.summary}";Hub.log("Flipper Zero radio: ${it.summary}")}}
+        catch(e:Exception){Hub.notice.value="Flipper Zero: using the built-in radio (the external one could not be checked: ${e.message})";Hub.log("Flipper Zero radio check failed: ${e.message}");null}
+    /** What the Flipper's firmware and radios offer (desktop KAT's `:flipper`), in a short session of its own; not while it receives. Without receiving or sending. */
+    private fun probeFlipper(name:String){
+        if(flipperReceiving!=null||job?.isActive==true){Hub.notice.value="Stop reception to probe the Flipper Zero";stopIfIdle();return}
+        if(txJob?.isActive==true||probeJob?.isActive==true){Hub.notice.value="The Flipper Zero is busy; probe it in a moment";stopIfIdle();return}
+        val manager=getSystemService(UsbManager::class.java)
+        val device=manager.deviceList.values.firstOrNull{it.deviceName==name&&SdrDevices.isFlipper(it)}
+        if(device==null){Hub.notice.value="The Flipper Zero is no longer available";stopIfIdle();return}
+        Hub.flipperProbe.value=listOf("Probing the Flipper Zero…")
+        probeJob=scope.launch{
+            try{
+                val radio=FlipperUsb(manager,device).use{usb->NativeFlipper.open(usb).use{it.probe()}}
+                Hub.flipperProbe.value=radio.report
+                Hub.log("Flipper Zero probe · ${radio.report.joinToString(" · ")}")
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){Hub.flipperProbe.value=listOf("The probe failed: ${e.message}");Hub.notice.value="Flipper Zero: ${e.message}"}
+            finally{if(job?.isActive!=true&&txJob?.isActive!=true)stopSelf()}
+        }
     }
     /**
      * Receive with a Flipper Zero, as desktop KAT does (`src/radio/flipper.rs`): `subghz rx_raw` on
@@ -152,10 +186,11 @@ class RadioService:Service() {
             try{
                 FlipperUsb(manager,device).use{usb->
                     NativeFlipper.open(usb).use{session->
+                        val radio=if(s.flipperExternal)useFlipperRadio(session,true) else null
                         session.startRx(frequency)
                         Hub.status.value=Hub.status.value.copy(firmware=usb.description,
                             message=if(s.hopping)"Reception is active · a Flipper does not hop: ${"%.3f".format(java.util.Locale.US,frequency/1e6)} MHz only" else "Reception is active")
-                        Hub.log("Flipper Zero RX opened · ${usb.description} · subghz rx_raw $frequency")
+                        Hub.log("Flipper Zero RX opened · ${usb.description} · subghz rx_raw $frequency"+(radio?.let{" · ${it.summary}"}?:""))
                         var refresh=SystemClock.elapsedRealtime();var counted=0L
                         while(isActive){
                             flipperTx.getAndSet(null)?.let{sendOnFlipper(session,it)}

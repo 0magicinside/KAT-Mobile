@@ -16,6 +16,11 @@ struct Log {
     commands: Vec<String>,
     files: HashMap<String, Vec<u8>>,
     transmitted: Vec<String>,
+    /// The radio (`0` / `1`) each `tx_from_file` asked for.
+    tx_devices: Vec<String>,
+    /// A command asked for radio 1 with no external driver on the SD card (Momentum and the
+    /// official firmware restart there).
+    crashed: bool,
 }
 
 struct FakeFlipper {
@@ -31,6 +36,9 @@ struct FakeFlipper {
     refuse_tx: bool,
     /// Never answers at all (not a Flipper's console).
     mute: bool,
+    /// The external CC1101's driver on the SD card, and a module on the GPIO header.
+    driver: bool,
+    module: bool,
     unplugged: Arc<AtomicBool>,
     log: Arc<Mutex<Log>>,
 }
@@ -48,6 +56,8 @@ impl FakeFlipper {
             subghz_refusal: None,
             refuse_tx: false,
             mute: false,
+            driver: false,
+            module: false,
             unplugged: Arc::clone(&unplugged),
             log: Arc::clone(&log),
         };
@@ -109,6 +119,35 @@ impl FakeFlipper {
         }
         match words.as_slice() {
             [] => {}
+            ["info", "device"] => self.say(
+                "hardware.name                 : Kitty\r\nhardware.uid                  : 0123456789ABCDEF\r\n\
+                 firmware.commit.hash          : 1a2b3c4\r\nfirmware.branch.name          : dev\r\n\
+                 firmware.version              : mntm-009\r\nfirmware.origin.fork          : Momentum\r\n",
+            ),
+            ["subghz"] => self.say(
+                "Usage:\r\nsubghz <cmd> <args>\r\nCmd list:\r\n\
+                 \trx <frequency:in Hz> <device: 0 - CC1101_INT, 1 - CC1101_EXT>\t - Receive\r\n\
+                 \trx_raw <frequency:in Hz>\t - Receive RAW\r\n\
+                 \ttx_from_file <file_name: path_file> <repeat: count> <device: 0 - CC1101_INT, 1 - CC1101_EXT>\t - Transmitting from file\r\n",
+            ),
+            ["storage", "list", "/ext/apps_data/subghz/plugins"] => {
+                if self.driver {
+                    self.say("\t[F] radio_device_cc1101_ext.fal 9940b\r\n");
+                } else {
+                    self.say("Storage error: file/dir not exist\r\n");
+                }
+            }
+            ["subghz", "rx", f, device] => {
+                if *device == "1" && !self.driver {
+                    self.log.lock().unwrap().crashed = true;
+                    self.unplugged.store(true, Ordering::SeqCst);
+                    return;
+                }
+                let on = u8::from(*device == "1" && self.module);
+                self.say(&format!("Listening at frequency: {f} device: {on}. Press CTRL+C to stop\r\n"));
+                self.streaming = Some(VecDeque::new());
+                return; // the prompt comes after Ctrl+C
+            }
             ["subghz", "rx_raw", f] => {
                 self.say(&format!("Listening at {f}. Press CTRL+C to stop\r\n"));
                 self.streaming = Some(self.rx_script.iter().copied().collect());
@@ -123,7 +162,13 @@ impl FakeFlipper {
                 self.chunk = Some((path.to_string(), n.parse().unwrap()));
                 return; // the prompt comes after the data
             }
-            ["subghz", "tx_from_file", path, "1", "0"] => {
+            ["subghz", "tx_from_file", path, "1", device @ ("0" | "1")] => {
+                if *device == "1" && !self.driver {
+                    self.log.lock().unwrap().crashed = true;
+                    self.unplugged.store(true, Ordering::SeqCst);
+                    return;
+                }
+                self.log.lock().unwrap().tx_devices.push(device.to_string());
                 if self.refuse_tx {
                     self.say("Transmission on this frequency is restricted in your settings/region\r\n");
                 } else {
@@ -353,4 +398,50 @@ fn unplugging_ends_the_session() {
     assert!(s.is_closed() && s.receiving().is_none());
     assert!(s.start_rx(433_920_000).is_err());
     assert!(s.transmit(&princeton(), 433_920_000, None).is_err());
+}
+
+/// The external CC1101 asked for (Momentum's console: its `rx_raw` takes no radio): sending moves
+/// to the module, receiving stays on the built-in radio and starts again at once, and the probe
+/// sends nothing.
+#[test]
+fn the_external_radio_sends_and_receiving_stays_built_in() {
+    let (mut fake, log, _) = FakeFlipper::new(Vec::new());
+    fake.driver = true;
+    fake.module = true;
+    let mut s = FlipperSession::open(fake).unwrap();
+    s.start_rx(433_920_000).unwrap();
+    let report = s.use_radio(true).expect("probed");
+    assert_eq!((report.rx, report.tx), (0, 1));
+    assert!(report.summary.starts_with("external CC1101 for sending"), "{}", report.summary);
+    assert_eq!(s.receiving(), Some(433_920_000), "receiving starts again");
+    s.transmit(&princeton(), 433_920_000, None).expect("sent");
+    let _ = s.stop_rx();
+    let log = log.lock().unwrap();
+    assert_eq!(log.tx_devices, ["1"]);
+    assert!(log.commands.iter().any(|c| c == "subghz rx 433920000 1"));
+    let before_tx = log.commands.iter().position(|c| c.starts_with("subghz tx_from_file")).unwrap();
+    assert!(log.commands[..before_tx].iter().all(|c| !c.starts_with("subghz tx_from_file")));
+    assert!(log.commands.iter().filter(|c| *c == "subghz rx_raw 433920000").count() >= 2, "{:?}", log.commands);
+    assert!(!log.crashed);
+}
+
+/// No driver on the SD card: no command asks for radio 1, sending stays on the built-in radio, and
+/// the report says why; the probe's lines have the firmware but not the Flipper's name or ID.
+#[test]
+fn without_its_driver_the_external_radio_is_never_asked_for() {
+    let (mut fake, log, _) = FakeFlipper::new(Vec::new());
+    fake.module = true;
+    let mut s = FlipperSession::open(fake).unwrap();
+    let report = s.use_radio(true).unwrap();
+    assert_eq!((report.rx, report.tx), (0, 0));
+    assert!(report.summary.contains("driver is not on the SD card"), "{}", report.summary);
+    s.transmit(&princeton(), 433_920_000, None).expect("sent");
+    let probe = s.probe().unwrap();
+    let text = probe.report.join("\n");
+    assert!(text.contains("Momentum mntm-009 (dev, 1a2b3c4)"), "{text}");
+    assert!(!text.contains("Kitty") && !text.contains("0123456789ABCDEF"), "{text}");
+    let log = log.lock().unwrap();
+    assert!(!log.commands.iter().any(|c| c.starts_with("subghz rx ") && c.ends_with(" 1")), "{:?}", log.commands);
+    assert_eq!(log.tx_devices, ["0"]);
+    assert!(!log.crashed);
 }

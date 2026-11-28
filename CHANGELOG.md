@@ -2,6 +2,22 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.34.0] - 2026-11-28
+
+A Flipper Zero's external CC1101 module, and a probe of what a Flipper offers (KAT 1.34.0's core).
+
+### Added
+
+- **An external CC1101 on a Flipper Zero** (Settings, FLIPPER ZERO): ask the Flipper for a CC1101
+  module on its GPIO header, falling back to its built-in radio. Every firmware sends on the module;
+  only doctor-firmware's `rx_raw` also receives on it. Before asking for the module, the app checks
+  that its driver is on the Flipper's SD card (without it, the official firmware, Momentum, FoxFW and
+  Flipper-ARF restart when a command asks for the module) and that a module answers. A desktop
+  `config.ini`'s `flipper_radio = external` imports too.
+- **Probe the Flipper**: what its firmware and radios offer (the firmware, without the Flipper's
+  name or hardware ID; the external driver and module; which commands can use the module), without
+  receiving or sending.
+
 ## [1.33.0] - 2026-11-28
 
 KAT 1.33.0's core: Fiat remotes are read more often, three more fixed-code remotes transmit, and the

@@ -44,6 +44,35 @@ class FlipperDeviceTest {
         assertTrue(console.commands.toString(),console.commands.indexOfFirst{it.startsWith("subghz tx_from_file /ext/apps_data/kat/tx.sub 1 0")}>0)
         assertFalse("rx_raw left running",console.streaming)
     }
+    @Test fun theExternalRadioIsProbedAndUsedOverJni(){
+        val console=FakeFlipperConsole(ByteArray(0)).apply{driver=true;module=true}
+        NativeFlipper.open(console).use{session->
+            session.startRx(433_920_000)
+            val radio=session.useRadio(true)
+            assertEquals(0,radio.rx);assertEquals(1,radio.tx)
+            assertTrue(radio.summary,radio.summary.startsWith("external CC1101 for sending"))
+            session.transmit(TxPlan(pulses=princeton(),fsk=false),433_920_000)
+            val probe=session.probe()
+            assertTrue(probe.report.toString(),probe.report.any{it=="Firmware: Momentum mntm-009 (dev, 1a2b3c4)"})
+            assertFalse(probe.report.toString(),probe.report.any{"Kitty" in it||"0123456789ABCDEF" in it})
+        }
+        assertTrue(console.commands.toString(),"subghz rx 433920000 1" in console.commands)
+        assertTrue(console.commands.toString(),console.commands.any{it=="subghz tx_from_file /ext/apps_data/kat/tx.sub 1 1"})
+        assertFalse("rx_raw left running",console.streaming)
+        assertFalse(console.crashed)
+    }
+    @Test fun withoutTheDriverTheExternalRadioIsNeverAskedFor(){
+        val console=FakeFlipperConsole(ByteArray(0)).apply{module=true}
+        NativeFlipper.open(console).use{session->
+            val radio=session.useRadio(true)
+            assertEquals(0,radio.tx)
+            assertTrue(radio.summary,radio.summary.contains("driver is not on the SD card"))
+            session.transmit(TxPlan(pulses=princeton(),fsk=false),433_920_000)
+        }
+        assertFalse(console.commands.toString(),console.commands.any{it.startsWith("subghz rx ")&&it.endsWith(" 1")})
+        assertTrue(console.commands.toString(),console.commands.any{it=="subghz tx_from_file /ext/apps_data/kat/tx.sub 1 0"})
+        assertFalse(console.crashed)
+    }
     @Test fun refusalsAndAPortThatNeverAnswersAreErrorsNotCrashes(){
         val busy=FakeFlipperConsole(ByteArray(0)).apply{subghzRefusal="subghz command cannot be run while an application is open"}
         NativeFlipper.open(busy).use{session->
@@ -122,6 +151,11 @@ private class FakeFlipperConsole(val rxScript:ByteArray):FlipperSerial {
     var subghzRefusal:String?=null
     var refuseTx=false
     var mute=false
+    /** The external CC1101's driver on the SD card, and a module on the GPIO header. */
+    var driver=false
+    var module=false
+    /** A command asked for radio 1 without the driver (Momentum and the official firmware restart there). */
+    var crashed=false
     @Volatile var unplugged=false
     private val files=HashMap<String,java.io.ByteArrayOutputStream>()
     private val out=ArrayDeque<Byte>()
@@ -167,11 +201,19 @@ private class FakeFlipperConsole(val rxScript:ByteArray):FlipperSerial {
         if(subghzRefusal!=null&&words.firstOrNull()=="subghz"){say("\u001b[31m$subghzRefusal\u001b[0m");prompt();return}
         when{
             words.isEmpty()->{}
+            words==listOf("info","device")->say("hardware.name                 : Kitty\r\nhardware.uid                  : 0123456789ABCDEF\r\nfirmware.commit.hash          : 1a2b3c4\r\nfirmware.branch.name          : dev\r\nfirmware.version              : mntm-009\r\nfirmware.origin.fork          : Momentum\r\n")
+            words==listOf("subghz")->say("Usage:\r\nsubghz <cmd> <args>\r\nCmd list:\r\n\trx <frequency:in Hz> <device: 0 - CC1101_INT, 1 - CC1101_EXT>\t - Receive\r\n\trx_raw <frequency:in Hz>\t - Receive RAW\r\n\ttx_from_file <file_name: path_file> <repeat: count> <device: 0 - CC1101_INT, 1 - CC1101_EXT>\t - Transmitting from file\r\n")
+            words==listOf("storage","list","/ext/apps_data/subghz/plugins")->say(if(driver)"\t[F] radio_device_cc1101_ext.fal 9940b\r\n" else "Storage error: file/dir not exist\r\n")
+            words.size==4&&words[0]=="subghz"&&words[1]=="rx"->{
+                if(words[3]=="1"&&!driver){crashed=true;unplugged=true;return}
+                say("Listening at frequency: ${words[2]} device: ${if(words[3]=="1"&&module)1 else 0}. Press CTRL+C to stop\r\n");stream=ArrayDeque();return
+            }
             words.size==3&&words[0]=="subghz"&&words[1]=="rx_raw"->{say("Listening at ${words[2]}. Press CTRL+C to stop\r\n");stream=ArrayDeque(rxScript.toList());return}
             words.size==3&&words[0]=="storage"&&words[1]=="mkdir"->say("Storage error: File/Dir already exists\r\n")
             words.size==3&&words[0]=="storage"&&words[1]=="remove"->files.remove(words[2])
             words.size==4&&words[0]=="storage"&&words[1]=="write_chunk"->{say("Ready\r\n");chunk=words[2] to words[3].toInt();return}
             words.size==5&&words[0]=="subghz"&&words[1]=="tx_from_file"->{
+                if(words[4]=="1"&&!driver){crashed=true;unplugged=true;return}
                 if(refuseTx)say("Transmission on this frequency is restricted in your settings/region\r\n")
                 else{transmitted+=files[words[2]]?.toString(Charsets.UTF_8).orEmpty();say("Listening at \u001b[0;33m${words[2]}\u001b[0m. Frequency=433920000, Protocol=RAW\r\n\r\nPress CTRL+C to stop\r\n\r\n..")}
             }

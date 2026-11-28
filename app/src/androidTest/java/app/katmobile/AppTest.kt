@@ -266,6 +266,13 @@ class AppTest {
         compose.onNodeWithText("RTL-SDR sample rate: 2000000").assertExists()
         compose.onNodeWithText("Auto tuner gain (AGC)").assertExists()
     }
+    @Test fun flipperSettingsOfferTheExternalRadioAndAProbe(){
+        compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
+        compose.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("flipper-settings"))
+        compose.onNodeWithTag("flipper-settings").assertIsDisplayed()
+        compose.onNodeWithText("External CC1101 module, if fitted").assertExists()
+        compose.onNodeWithText("Probe the Flipper").assertExists()
+    }
     @Test fun nativeCoreRecognizesUnsignedCu8IqForRtlSdr(){
         assertTrue(NativeDecoder.available)
         val cs8=princetonIq(225000.0)
