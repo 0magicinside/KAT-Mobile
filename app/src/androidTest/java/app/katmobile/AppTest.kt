@@ -15,6 +15,8 @@ class AppTest {
     @get:Rule val compose=createAndroidComposeRule<MainActivity>()
     @Before fun reset(){
         check(InstrumentationRegistry.getInstrumentation().targetContext.packageName.endsWith(".qa")){"Destructive test setup is restricted to the separate QA app"}
+        // The saved session is read off the main thread at start; the app is shown once it is in.
+        compose.waitUntil(15000){!Hub.loading.value}
         compose.runOnIdle{compose.activity.requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;Hub.notice.value="";Hub.restore(Saved())}
         compose.waitUntil(15000){compose.activity.resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT}
     }

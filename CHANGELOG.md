@@ -2,6 +2,17 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.34.3] - 2026-11-29
+
+A faster start with a big saved session (KAT 1.34.3's core).
+
+### Fixed
+
+- **A slow start with a big saved session**: the session was decrypted and read on the main thread before the first
+  screen, for seconds on a full one, long enough for Android to report the app as not responding. It is read in the
+  background while the app shows "Opening the saved session…"; nothing is saved over it until it is in, and
+  reception waits for it.
+
 ## [1.34.2] - 2026-11-28
 
 "Send next code" from LATEST RECEIVED SIGNAL after a repeated press (KAT 1.34.2's core).

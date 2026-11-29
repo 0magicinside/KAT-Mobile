@@ -74,7 +74,8 @@ class MainActivity:ComponentActivity(){
         if(!NativeDecoder.available)Hub.notice.value="The native KAT core could not be loaded. Only basic decoders are available; check the APK architecture."
         val filter=IntentFilter().apply{addAction(permissionAction);addAction(txPermissionAction);addAction(probePermissionAction)}
         androidx.core.content.ContextCompat.registerReceiver(this,receiver,filter,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
-        setContent{MaterialTheme(colorScheme=colors){App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe)}}
+        // The saved session is read off the main thread (Hub.startLoad); nothing can change it until it is in.
+        setContent{MaterialTheme(colorScheme=colors){val opening by Hub.loading.collectAsStateWithLifecycle();if(opening)Opening() else App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe)}}
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
     private fun startRadio(){
@@ -443,6 +444,8 @@ class MainActivity:ComponentActivity(){
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Faster start with a big saved session",color=Green,fontWeight=FontWeight.Bold)
+        Text("A big saved session was decrypted and read on the main thread before the first screen, long enough on a full one for Android to report the app as not responding. It is read in the background now while the app shows \"Opening the saved session…\"; nothing is saved over it until it is in, and reception waits for it.")
         Text("Next code after a repeated press",color=Green,fontWeight=FontWeight.Bold)
         Text("\"Send next code\" from LATEST RECEIVED SIGNAL sent the same code again once a repeat of the press had come in, and a car ignores a code it has seen. The panel now shows the list entry the repeat joined, and follows it after a send.")
         Text("Bug fixes",color=Green,fontWeight=FontWeight.Bold)
@@ -501,6 +504,16 @@ class MainActivity:ComponentActivity(){
             }
         }
     },confirmButton={TextButton(onClick=close){Text("Close")}})
+}
+/** While the saved session is read at start ([Hub.startLoad]). */
+@Composable private fun Opening(){
+    Surface(Modifier.fillMaxSize().testTag("opening")){
+        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+            CircularProgressIndicator(color=Green)
+            Spacer(Modifier.height(16.dp))
+            Text("Opening the saved session…",color=Dim,fontFamily=FontFamily.Monospace)
+        }
+    }
 }
 @Composable private fun Choice(label:String,value:String,values:List<String>,enabled:Boolean,change:(String)->Unit){var open by remember{mutableStateOf(false)};Box{OutlinedButton(onClick={open=true},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text("$label: $value",modifier=Modifier.weight(1f));Icon(Icons.Outlined.ExpandMore,null)};DropdownMenu(expanded=open,onDismissRequest={open=false}){values.forEach{v->DropdownMenuItem(text={Text(v)},onClick={change(v);open=false})}}}}
 @Composable private fun Toggle(label:String,value:Boolean,enabled:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,modifier=Modifier.weight(1f),fontSize=13.sp);Switch(checked=value,onCheckedChange=change,enabled=enabled)}}

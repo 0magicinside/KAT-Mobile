@@ -29,6 +29,14 @@ object Hub {
     private var removed:List<Capture> = emptyList()
     private var readable=true
     private var analysis:Job?=null
+    /** The saved session is being read (decrypted and parsed off the main thread at start); the app shows
+     * that it is opening it, and nothing is saved over it meanwhile. */
+    val loading=MutableStateFlow(false)
+    private var load:Job?=null
+    /** Bumped by [restore]: a load that ends after a restore does not replace what was restored. */
+    private var generation=0
+    /** A save asked for while loading, written once the load is in. */
+    private var saveWhenLoaded=false
     private fun bounded(items:List<Capture>):List<Capture>{
         var pulseCount=0;var metadataSize=0
         return items.asReversed().take(settings.value.maxCaptures).takeWhile{c->
@@ -36,15 +44,41 @@ object Hub {
             pulseCount<=200_000&&metadataSize<=4*1024*1024
         }.asReversed()
     }
-    @Synchronized fun initialize(context:Context){if(vault!=null)return;vault=Vault(context.applicationContext)
-        runCatching{vault!!.load()}.onSuccess{settings.value=it.settings;captures.value=it.captures.takeLast(it.settings.maxCaptures)}.onFailure{e->
-            // Kept aside, saving goes on: with `readable` false for good, every later save was dropped while the app said "Settings saved".
-            val kept=runCatching{vault!!.keepAside()}.getOrNull()
-            if(kept!=null)notice.value="The saved session could not be read (${e.message}). It is kept as $kept in the app's files; new captures are saved again."
-            else{readable=false;notice.value="The saved session could not be read. The original is preserved; export it before resetting."}}
+    @Synchronized fun initialize(context:Context){
+        if(vault!=null)return
+        val v=Vault(context.applicationContext);vault=v
+        startLoad(v::load,v::keepAside)
     }
+    /** Read the saved session on a worker thread: on the main thread, the Keystore's AES-GCM and up to 32 MB of
+     * JSON held the first screen for seconds on a full session, long enough for Android to report the app as not
+     * responding. Saves wait for it (one written before it would replace the saved session with a part of it), and
+     * what arrived meanwhile is kept after the saved captures; a [restore] meanwhile wins over the file. */
+    @Synchronized internal fun startLoad(read:()->Saved,keepAside:()->String?){
+        loading.value=true
+        val started=generation
+        load=scope.launch{
+            val result=runCatching{read()}
+            synchronized(this@Hub){
+                result.onSuccess{
+                    if(generation==started){
+                        settings.value=it.settings
+                        captures.value=bounded(it.captures.takeLast(it.settings.maxCaptures)+captures.value)
+                    }
+                }.onFailure{e->
+                    // Kept aside, saving goes on: with `readable` false for good, every later save was dropped while the app said "Settings saved".
+                    val kept=runCatching{keepAside()}.getOrNull()
+                    if(kept!=null)notice.value="The saved session could not be read (${e.message}). It is kept as $kept in the app's files; new captures are saved again."
+                    else{readable=false;notice.value="The saved session could not be read. The original is preserved; export it before resetting."}
+                }
+                loading.value=false
+                if(saveWhenLoaded){saveWhenLoaded=false;persist()}
+            }
+        }
+    }
+    /** Until the saved session is in (or could not be read). */
+    suspend fun awaitLoaded(){load?.join()}
     @Synchronized fun log(text:String){logs.value=(logs.value+"${java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.US).format(java.util.Date())} $text").takeLast(200)}
-    @Synchronized fun configure(s:RadioSettings){check(!status.value.running&&!offlineBusy.value){"Stop reception or analysis before changing settings"};s.validate();settings.value=s;persist()}
+    @Synchronized fun configure(s:RadioSettings){check(!loading.value){"The saved session is still opening"};check(!status.value.running&&!offlineBusy.value){"Stop reception or analysis before changing settings"};s.validate();settings.value=s;persist()}
     @Synchronized fun add(c:Capture){
         val identity=c.identity
         val same=captures.value.lastOrNull{it.frequency==c.frequency&&it.modulation==c.modulation&&it.identity==identity}
@@ -80,16 +114,18 @@ object Hub {
     @Synchronized fun undo(){captures.value=bounded((captures.value+removed).distinctBy{it.id}.sortedBy{it.time});removed=emptyList();persist()}
     @Synchronized fun persist(){
         if(!readable)return
+        // Never over a session still being read: once it is in.
+        if(loading.value){saveWhenLoaded=true;return}
         pending?.cancel();val snapshot=Saved(settings.value,captures.value.toList())
         pending=scope.launch{delay(250);writer.withLock{runCatching{vault?.save(snapshot)}.onFailure{notice.value="Could not save: ${it.message}"}}}
     }
     /** The last save, waited for (end of reception). A failure is a notice, as in [persist]: it used to throw out of the receive job and crash the app (storage full, Keystore failure). */
-    suspend fun flush(){pending?.join();writer.withLock{if(readable)runCatching{vault?.save(Saved(settings.value,captures.value))}.onFailure{notice.value="Could not save: ${it.message}"}}}
+    suspend fun flush(){load?.join();pending?.join();writer.withLock{if(readable)runCatching{vault?.save(Saved(settings.value,captures.value))}.onFailure{notice.value="Could not save: ${it.message}"}}}
     @Synchronized fun importCapture(c:Capture){
         // Imported metadata is kept as supplied; raw pulses never replace its saved counter.
         captures.value=bounded(captures.value+c);persist()
     }
-    @Synchronized fun restore(state:Saved){check(!status.value.running&&!offlineBusy.value){"Stop reception or the IQ analysis before importing a session"};state.settings.validate();settings.value=state.settings;captures.value=bounded(state.captures);latestReception.value=null;persist()}
+    @Synchronized fun restore(state:Saved){check(!status.value.running&&!offlineBusy.value){"Stop reception or the IQ analysis before importing a session"};state.settings.validate();generation++;settings.value=state.settings;captures.value=bounded(state.captures);latestReception.value=null;persist()}
     fun cancelAnalysis(){analysis?.cancel()}
     fun analyze(context:Context,uri:android.net.Uri){
         check(!status.value.running&&!offlineBusy.value){"Reception or analysis is already running"}

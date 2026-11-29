@@ -42,6 +42,8 @@ class RadioService:Service() {
             // Started with startForegroundService: Android requires startForeground() before the
             // service stops, even when the device turns out to be gone (it crashed the app).
             try{startForeground(8,notification())}catch(e:Exception){Hub.notice.value=e.message?:"Reception did not start";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
+            // Not before the saved session is in: its settings (frequency, gains) and captures are what is used.
+            if(Hub.loading.value){Hub.notice.value="The saved session is still opening; try again in a moment";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
             val manager=getSystemService(UsbManager::class.java)
             val device=manager.deviceList.values.firstOrNull{
                 it.deviceName==intent?.getStringExtra("device")&&when(action){
