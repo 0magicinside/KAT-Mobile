@@ -3,19 +3,20 @@ package app.katmobile
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 
-/** Supported USB SDR hardware families. */
-enum class RadioKind(val label:String,val supportsTx:Boolean) {
-    HACKRF("HackRF",true),
-    RTLSDR("RTL-SDR",false)
+/** Supported USB SDR / transceiver hardware families. */
+enum class RadioKind(val label:String,val supportsTx:Boolean,val hasIq:Boolean=true) {
+    HACKRF("HackRF",true,true),
+    RTLSDR("RTL-SDR",false,true),
+    FLIPPER("Flipper Zero",true,false)
 }
 
-/** Raw interleaved 8-bit IQ sample format delivered by a USB SDR. */
+/** Raw interleaved 8-bit IQ sample format delivered by an IQ SDR. */
 enum class IqFormat(val extension:String,val label:String,val unsigned:Boolean) {
     CS8("cs8","CS8",false),
     CU8("cu8","CU8",true)
 }
 
-/** Common receive interface for USB OTG SDRs (HackRF and RTL-SDR) over Android's USB Host API. */
+/** Common receive interface for IQ USB OTG SDRs (HackRF and RTL-SDR) over Android's USB Host API. */
 interface SdrUsb:AutoCloseable {
     val kind:RadioKind
     val iqFormat:IqFormat
@@ -29,7 +30,7 @@ interface SdrUsb:AutoCloseable {
     fun stop()
 }
 
-/** Discovery and classification of supported USB SDR devices (HackRF and RTL2832U-based RTL-SDRs). */
+/** Discovery and classification of supported USB radio devices (HackRF, RTL-SDR, and Flipper Zero). */
 object SdrDevices {
     /** Known RTL2832U VID/PID pairs (matching native/src/rtlsdr/device/constants.rs and usb_devices.xml). */
     val RTL_SDR_IDS:Set<Pair<Int,Int>> = setOf(
@@ -52,19 +53,30 @@ object SdrDevices {
 
     val HACKRF_IDS:Set<Pair<Int,Int>> = setOf(0x1d50 to 0x6089, 0x1d50 to 0x604b, 0x1d50 to 0xcc15)
 
-    fun kindOf(vendorId:Int,productId:Int):RadioKind? = when {
+    fun kindOf(vendorId:Int,productId:Int,manufacturer:String?=null,product:String?=null):RadioKind? = when {
         (vendorId to productId) in HACKRF_IDS -> RadioKind.HACKRF
         (vendorId to productId) in RTL_SDR_IDS -> RadioKind.RTLSDR
+        FlipperUsb.supported(vendorId,productId,manufacturer,product) -> RadioKind.FLIPPER
         else -> null
     }
 
-    fun kindOf(d:UsbDevice):RadioKind? = kindOf(d.vendorId,d.productId)
+    fun kindOf(d:UsbDevice):RadioKind? = kindOf(
+        d.vendorId,
+        d.productId,
+        runCatching{d.manufacturerName}.getOrNull(),
+        runCatching{d.productName}.getOrNull()
+    )
     fun isHackRf(d:UsbDevice):Boolean = kindOf(d)==RadioKind.HACKRF
     fun isRtlSdr(d:UsbDevice):Boolean = kindOf(d)==RadioKind.RTLSDR
+    fun isFlipper(d:UsbDevice):Boolean = kindOf(d)==RadioKind.FLIPPER
+    fun supportsTx(d:UsbDevice):Boolean = kindOf(d)?.supportsTx==true
     fun supported(d:UsbDevice):Boolean = kindOf(d)!=null
 
     fun devices(manager:UsbManager):List<UsbDevice> =
         manager.deviceList.values.filter(::supported).sortedBy{it.deviceName}
+
+    fun txDevices(manager:UsbManager):List<UsbDevice> =
+        manager.deviceList.values.filter(::supportsTx).sortedWith(compareBy<UsbDevice>{if(isHackRf(it))0 else 1}.thenBy{it.deviceName})
 
     fun displayName(d:UsbDevice):String {
         val kind=kindOf(d)?.label?:"SDR"
@@ -72,6 +84,7 @@ object SdrDevices {
         return when {
             product.isBlank() -> kind
             product.contains(kind,ignoreCase=true) -> product
+            kind==RadioKind.FLIPPER.label&&product.contains("Flipper",ignoreCase=true) -> product
             else -> "$kind · $product"
         }
     }
@@ -79,6 +92,7 @@ object SdrDevices {
     fun open(manager:UsbManager,device:UsbDevice):SdrUsb = when(kindOf(device)) {
         RadioKind.HACKRF -> HackRfUsb(manager,device)
         RadioKind.RTLSDR -> RtlSdrUsb(manager,device)
-        null -> error("Unsupported USB SDR device")
+        RadioKind.FLIPPER -> error("Flipper Zero uses pulse-stream session (FlipperUsb + PpBridgeSession), not IQ SdrUsb")
+        null -> error("Unsupported USB radio device")
     }
 }

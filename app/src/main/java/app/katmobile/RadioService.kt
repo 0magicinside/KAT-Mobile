@@ -16,6 +16,8 @@ class RadioService:Service() {
     /** Receiving stopped for a transmission and starts again after it: the receiver's end does not stop the service. */
     @Volatile private var pausedForTx=false
     @Volatile private var radio:SdrUsb?=null
+    @Volatile private var activeFlipper:PpBridgeSession?=null
+    private val flipperStop=java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var activeDeviceName=""
     @Volatile private var activeIqFormat=IqFormat.CS8
     @Volatile private var activeSampleRate=2_000_000
@@ -34,7 +36,7 @@ class RadioService:Service() {
         if(action=="START"||action=="TX"){
             val manager=getSystemService(UsbManager::class.java)
             val device=manager.deviceList.values.firstOrNull{
-                it.deviceName==intent.getStringExtra("device")&&if(action=="TX")HackRfUsb.supported(it)else SdrDevices.supported(it)
+                it.deviceName==intent.getStringExtra("device")&&if(action=="TX")SdrDevices.supportsTx(it)else SdrDevices.supported(it)
             }
             if(device==null||!manager.hasPermission(device)){Hub.notice.value="The USB device is no longer available";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
             try{startForeground(8,notification())}catch(e:Exception){Hub.notice.value=e.message?:"Reception did not start";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
@@ -43,13 +45,18 @@ class RadioService:Service() {
             "START"->if(!busy())startReceiver(intent.getStringExtra("device").orEmpty())
             "TX"->transmit(intent.getStringExtra("device").orEmpty())
             "RECORD"->toggleRecording()
-            else->{radio?.stop();job?.cancel();txJob?.cancel();closeRecording();stopSelf()}
+            else->{stopActiveRadio();job?.cancel();txJob?.cancel();closeRecording();stopSelf()}
         }
         return START_NOT_STICKY
     }
+    private fun stopActiveRadio(){
+        radio?.stop()
+        flipperStop.set(true)
+        activeFlipper?.close()
+    }
     private fun busy()=job?.isActive==true||txJob?.isActive==true
     private fun stopIfIdle(){if(!busy())stopSelf()}
-    /** One transmission (Hub.pendingTx). Receiving pauses for it and resumes, as desktop KAT does with one HackRF. */
+    /** One transmission (Hub.pendingTx) through HackRF or Flipper Zero (`pp_bridge`). Receiving pauses and resumes cleanly. */
     private fun transmit(name:String){
         val request=Hub.pendingTx.getAndSet(null)?:run{stopIfIdle();return}
         if(txJob?.isActive==true){Hub.notice.value="A transmission is already on air";return}
@@ -61,13 +68,37 @@ class RadioService:Service() {
             Hub.txMessage.value="Transmitting ${request.what}…"
             var resume=receiving
             try{
-                // The samples first: nothing is keyed until they are ready.
-                val iq=NativeTx.iq(request.plan)
-                if(receiving){pausedForTx=true;radio?.stop();job?.cancelAndJoin()}
                 val manager=getSystemService(UsbManager::class.java)
-                val device=manager.deviceList.values.firstOrNull{it.deviceName==name&&HackRfUsb.supported(it)}?:error("HackRF is unavailable")
+                val device=manager.deviceList.values.firstOrNull{it.deviceName==name&&SdrDevices.supportsTx(it)}?:error("No HackRF or Flipper Zero available to transmit")
+                val txKind=SdrDevices.kindOf(device)
                 val s=Hub.settings.value
-                HackRfUsb(manager,device).use{usb->usb.transmit(iq,request.carrier,s.txVga,s.txAmp){!isActive}}
+                when(txKind){
+                    RadioKind.HACKRF -> {
+                        // Generate IQ samples first: nothing is keyed until they are ready.
+                        val iq=NativeTx.iq(request.plan)
+                        if(receiving){pausedForTx=true;stopActiveRadio();job?.cancelAndJoin()}
+                        HackRfUsb(manager,device).use{usb->usb.transmit(iq,request.carrier,s.txVga,s.txAmp){!isActive}}
+                    }
+                    RadioKind.FLIPPER -> {
+                        require(request.plan.pulses.isNotEmpty()){"No pulses to transmit on Flipper Zero"}
+                        val txPreset=FlipperPreset.fromTxPlan(request.plan)
+                        if(receiving){pausedForTx=true;stopActiveRadio();job?.cancelAndJoin()}
+                        FlipperUsb(manager,device).use{serial->
+                            PpBridgeSession(serial).use{session->
+                                session.openSession()
+                                session.transmitPulses(
+                                    freqHz=request.carrier,
+                                    externalRadio=s.flipperExternalRadio,
+                                    repeat=1,
+                                    preset=txPreset,
+                                    pulses=request.plan.pulses,
+                                    airUs=request.plan.air_us
+                                )
+                            }
+                        }
+                    }
+                    else -> error("Selected USB device does not support transmitting")
+                }
                 Hub.transmitted(request)
             }catch(e:CancellationException){resume=false;throw e}
             catch(e:Exception){
@@ -93,7 +124,11 @@ class RadioService:Service() {
         val manager=getSystemService(UsbManager::class.java)
         val device=manager.deviceList.values.firstOrNull{it.deviceName==name&&SdrDevices.supported(it)}
         val kind=device?.let(SdrDevices::kindOf)
-        if(device==null||kind==null||!manager.hasPermission(device)){Hub.notice.value="USB SDR device is unavailable or permission is missing";stopSelf();return}
+        if(device==null||kind==null||!manager.hasPermission(device)){Hub.notice.value="USB radio device is unavailable or permission is missing";stopSelf();return}
+        if(kind==RadioKind.FLIPPER){
+            startFlipperReceiver(manager,device)
+            return
+        }
         val s=Hub.settings.value
         val rate=if(kind==RadioKind.RTLSDR)s.rtlSampleRate else s.sampleRate
         activeDeviceName=device.deviceName
@@ -174,10 +209,114 @@ class RadioService:Service() {
             }
         }
     }
+    /** Flipper Zero CC1101 pulse-stream reception via the `ProtoPirate Bridge` FAP (`pp_bridge`). */
+    private fun startFlipperReceiver(manager:UsbManager,device:android.hardware.usb.UsbDevice){
+        val s=Hub.settings.value
+        val preset=FlipperPreset.byName(s.flipperPreset)
+        activeDeviceName=device.deviceName
+        activeSampleRate=0
+        flipperStop.set(false)
+        Hub.status.value=RadioStatus(running=true,device=SdrDevices.displayName(device),radioKind=RadioKind.FLIPPER,activeSampleRate=0,frequency=s.frequency,message="Connecting to ProtoPirate Bridge on Flipper Zero…")
+        wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"KAT:rx").apply{acquire(24*60*60*1000L)}
+        job=scope.launch {
+            var engine:PulseReceivePipeline?=null
+            try{
+                FlipperUsb(manager,device).use{serial->
+                    PpBridgeSession(serial).use{session->
+                        activeFlipper=session
+                        val ver=session.openSession()
+                        val hopFrequencies=if(s.hopping)s.frequencies()else emptyList()
+                        lastFrequency=hopFrequencies.firstOrNull()?:s.frequency
+                        val tunedHz=session.startRx(lastFrequency,s.flipperExternalRadio,preset)
+                        val radioTag=if(s.flipperExternalRadio)"Ext CC1101" else "Int CC1101"
+                        val firmwareInfo="pp_bridge v$ver · ${preset.wireName} · $radioTag"
+                        engine=PulseReceivePipeline(s.copy(frequency=lastFrequency),preset.modulation,RadioKind.FLIPPER.label,Hub::add)
+                        Hub.status.value=Hub.status.value.copy(
+                            radioKind=RadioKind.FLIPPER,
+                            firmware=firmwareInfo,
+                            frequency=lastFrequency,
+                            hopIndex=if(s.hopping)1 else 0,
+                            hopTotal=hopFrequencies.size,
+                            hopSwitches=0,
+                            spectrum=emptyList(),
+                            message="Flipper Bridge RX active (${preset.label})"
+                        )
+                        Hub.log("Flipper Zero Bridge RX opened · $firmwareInfo · tuned $tunedHz Hz")
+                        var prevBytes=serial.bytesReceived
+                        var refresh=SystemClock.elapsedRealtime()
+                        var latestRssi=-100f
+                        val pendingFrequency=java.util.concurrent.atomic.AtomicReference<Long?>(null)
+                        val switching=java.util.concurrent.atomic.AtomicBoolean(false)
+                        coroutineScope {
+                            val hopper=if(s.hopping)launch(Dispatchers.Default){
+                                val schedule=HopSchedule(hopFrequencies,s.hopDwellMs,SystemClock.elapsedRealtime())
+                                runHopTimer(schedule,SystemClock::elapsedRealtime){hop->
+                                    ensureActive()
+                                    switching.set(true)
+                                    try{
+                                        session.tuneRx(hop.frequency)
+                                        pendingFrequency.set(hop.frequency)
+                                        Hub.status.update{it.copy(frequency=hop.frequency,hopIndex=hop.index+1,hopTotal=hop.frequencies.size,hopSwitches=hop.switches)}
+                                    }finally{switching.set(false)}
+                                }
+                            }else null
+                            try{
+                                session.streamRx(
+                                    shouldStop={flipperStop.get()||!isActive},
+                                    onPulses={pulses,overrun->
+                                        if(switching.get())return@streamRx
+                                        pendingFrequency.getAndSet(null)?.let{target->
+                                            engine!!.flush()
+                                            lastFrequency=target
+                                            engine=PulseReceivePipeline(s.copy(frequency=target),preset.modulation,RadioKind.FLIPPER.label,Hub::add)
+                                        }
+                                        if(switching.get())return@streamRx
+                                        engine!!.feed(pulses,overrun)
+                                        val now=SystemClock.elapsedRealtime()
+                                        if(now-refresh>=200){
+                                            val total=serial.bytesReceived
+                                            val rateBps=(total-prevBytes)*1000/(now-refresh).coerceAtLeast(1)
+                                            prevBytes=total;refresh=now
+                                            Hub.status.update{it.copy(bytes=total,bytesPerSecond=rateBps,powerDb=latestRssi,spectrum=emptyList())}
+                                        }
+                                    },
+                                    onRssi={rssi->
+                                        latestRssi=rssi
+                                        val now=SystemClock.elapsedRealtime()
+                                        if(now-refresh>=200){
+                                            val total=serial.bytesReceived
+                                            val rateBps=(total-prevBytes)*1000/(now-refresh).coerceAtLeast(1)
+                                            prevBytes=total;refresh=now
+                                            Hub.status.update{it.copy(bytes=total,bytesPerSecond=rateBps,powerDb=rssi,spectrum=emptyList())}
+                                        }
+                                    }
+                                )
+                            }finally{
+                                withContext(NonCancellable){
+                                    hopper?.cancelAndJoin()
+                                    runCatching{if(!flipperStop.get())session.stopRx()}
+                                }
+                            }
+                        }
+                    }
+                }
+            }catch(_:CancellationException){}
+            catch(e:Exception){Hub.log("Flipper RX stopped: ${e.message}");Hub.notice.value=e.message?:"Flipper Zero reception interrupted"}
+            finally{
+                runCatching{engine?.flush()}.onFailure{Hub.log("KAT pulse stream finalization: ${it.message}")}
+                engine?.close()
+                activeFlipper=null
+                Hub.status.value=Hub.status.value.copy(running=false,message="Reception stopped",bytesPerSecond=0,recording="",spectrum=emptyList())
+                withContext(NonCancellable){Hub.flush()}
+                if(!pausedForTx)stopSelf()
+            }
+        }
+    }
     private fun toggleRecording(){
         try{synchronized(fileLock){
             if(recording!=null){closeRecording();return}
             check(Hub.status.value.running){"Start reception first"}
+            check(Hub.status.value.radioKind!=RadioKind.FLIPPER){"Flipper Zero streams CC1101 pulses, not raw IQ. IQ recording requires HackRF or RTL-SDR."}
             val s=Hub.settings.value;check(!s.hopping){"Disable Hop before IQ recording; recordings require a fixed frequency"}
             val dir=File(getExternalFilesDir(null),"recordings").apply{mkdirs()}
             check(dir.usableSpace>100L*1024*1024){"Not enough storage"}
@@ -194,7 +333,7 @@ class RadioService:Service() {
         }}catch(e:Exception){Hub.notice.value=e.message?:"Recording did not start"}
     }
     private fun closeRecording(){synchronized(fileLock){runCatching{recording?.close()};if(recordFile!=null)Hub.log("IQ recording complete · $recorded bytes");recording=null;recordFile=null;Hub.status.value=Hub.status.value.copy(recording="")}}
-    override fun onDestroy(){radio?.stop();job?.cancel();scope.cancel();closeRecording();wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
+    override fun onDestroy(){stopActiveRadio();job?.cancel();txJob?.cancel();scope.cancel();closeRecording();wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
     companion object {
         fun action(context:Context,action:String,device:String=""){context.startForegroundService(Intent(context,RadioService::class.java).setAction(action).putExtra("device",device))}
     }

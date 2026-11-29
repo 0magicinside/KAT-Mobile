@@ -21,7 +21,9 @@ data class RadioSettings(
     val txVga:Int=47, val txAmp:Boolean=true,
     /** RTL-SDR receive-only settings (2.0 MS/s matches desktop KAT; gain in tenths of dB). */
     val rtlSampleRate:Int=2_000_000, val rtlAutoGain:Boolean=true,
-    val rtlGainTenthsDb:Int=402, val rtlPpm:Int=0, val rtlBiasTee:Boolean=false
+    val rtlGainTenthsDb:Int=402, val rtlPpm:Int=0, val rtlBiasTee:Boolean=false,
+    /** Flipper Zero (ProtoPirate Bridge FAP) CC1101 preset and internal/external radio selection. */
+    val flipperPreset:String="AM650", val flipperExternalRadio:Boolean=false
 ) {
     fun frequencies()=hopFrequencies.split(',').filter{it.isNotBlank()}.map{mhz(it)}.also{require(it.size in 1..32)}
     fun validate(){
@@ -37,6 +39,7 @@ data class RadioSettings(
         require(rtlSampleRate in RtlSdrUsb.SAMPLE_RATES){"Unsupported RTL-SDR sample rate"}
         require(rtlGainTenthsDb in RtlSdrUsb.R82XX_GAINS_TENTHS_DB){"Unsupported RTL-SDR tuner gain"}
         require(rtlPpm in -100..100){"RTL-SDR PPM correction must be −100 to 100"}
+        require(FlipperPreset.entries.any{it.wireName==flipperPreset}){"Unsupported Flipper CC1101 preset"}
     }
     companion object {fun mhz(s:String):Long=s.trim().replace(',','.').toBigDecimal().multiply(1_000_000.toBigDecimal()).longValueExact().also{require(it in 1_000_000L..6_000_000_000L)}}
 }
@@ -66,7 +69,7 @@ data class Saved(val settings:RadioSettings=RadioSettings(),val captures:List<Ca
 data class IqSpec(val rate:Int,val center:Long,val target:Long){val offsetHz get()=(target-center).toDouble()}
 data class RadioStatus(val running:Boolean=false,val device:String="No device",val firmware:String="",
     val radioKind:RadioKind?=null,val activeSampleRate:Int=2_000_000,
-    val message:String="Connect HackRF or RTL-SDR using USB OTG",val frequency:Long=433_920_000,
+    val message:String="Connect HackRF, RTL-SDR or Flipper Zero using USB OTG",val frequency:Long=433_920_000,
     val hopIndex:Int=0,val hopTotal:Int=0,val hopSwitches:Long=0,
     val bytes:Long=0,val bytesPerSecond:Long=0,val gaps:Long=0,val powerDb:Float=-100f,
     val spectrum:List<Float> = emptyList(),val recording:String="",val recordingBytes:Long=0,val transmitting:Boolean=false)

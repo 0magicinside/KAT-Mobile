@@ -206,7 +206,7 @@ class MainActivity:ComponentActivity(){
         Box(Modifier.weight(1f).fillMaxHeight()) { when(tab){
             0->LazyColumn(verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=20.dp)){
                 item{
-                    val radioTitle=when(status.radioKind){RadioKind.HACKRF->"RADIO / HACKRF";RadioKind.RTLSDR->"RADIO / RTL-SDR";null->"RADIO / SDR"}
+                    val radioTitle=when(status.radioKind){RadioKind.HACKRF->"RADIO / HACKRF";RadioKind.RTLSDR->"RADIO / RTL-SDR";RadioKind.FLIPPER->"RADIO / FLIPPER ZERO";null->"RADIO / SDR"}
                     val radioSummary=if(status.radioKind==RadioKind.RTLSDR){
                         val rtlRate=if(status.running)status.activeSampleRate else s.rtlSampleRate
                         "${"%.2f".format(Locale.US,rtlRate/1e6)} MS/s   GAIN ${RtlSdrUsb.gainLabel(s.rtlAutoGain,s.rtlGainTenthsDb)}   PPM ${s.rtlPpm}${if(s.rtlBiasTee)"   BIAS-T"else""}"
