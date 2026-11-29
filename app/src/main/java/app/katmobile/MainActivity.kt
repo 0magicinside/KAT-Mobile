@@ -443,6 +443,8 @@ class MainActivity:ComponentActivity(){
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Next code after a repeated press",color=Green,fontWeight=FontWeight.Bold)
+        Text("\"Send next code\" from LATEST RECEIVED SIGNAL sent the same code again once a repeat of the press had come in, and a car ignores a code it has seen. The panel now shows the list entry the repeat joined, and follows it after a send.")
         Text("Bug fixes",color=Green,fontWeight=FontWeight.Bold)
         Text("Stop and Record no longer crash the app. An export no longer leaves an empty file when the screen is rebuilt while the file picker is open, the app imports its own session exports up to the 32 MB it saves, and a desktop config.ini imports as KAT writes it. A capture is never sent outside 300–928 MHz.")
         Text("External CC1101 on a Flipper Zero",color=Green,fontWeight=FontWeight.Bold)

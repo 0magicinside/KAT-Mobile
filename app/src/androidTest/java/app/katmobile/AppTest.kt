@@ -41,7 +41,9 @@ class AppTest {
         compose.runOnIdle{Hub.add(second)}
         compose.onNodeWithTag("protocol-group-Monitor B").assertExists()
         val duplicate=second.copy(id="monitor-duplicate",time=second.time+1000)
-        compose.runOnIdle{Hub.add(duplicate);assertEquals(2,Hub.captures.value.size);assertEquals(2,Hub.captures.value.last().repeats);assertEquals(duplicate,Hub.latestReception.value);assertEquals(second.pulses,Hub.captures.value.last().pulses)}
+        // The latest reception is the entry the repeat joined (a send from it advances that entry; the
+        // repeat's own copy is in no list).
+        compose.runOnIdle{Hub.add(duplicate);assertEquals(2,Hub.captures.value.size);assertEquals(2,Hub.captures.value.last().repeats);assertEquals(Hub.captures.value.last(),Hub.latestReception.value);assertEquals(second.pulses,Hub.captures.value.last().pulses)}
         compose.onNodeWithText("Receive",useUnmergedTree=true).performClick()
         compose.onNodeWithTag("latest-reception").assertIsDisplayed()
         compose.onNodeWithText("Details",useUnmergedTree=true).performClick()

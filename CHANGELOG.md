@@ -2,6 +2,16 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.34.2] - 2026-11-28
+
+"Send next code" from LATEST RECEIVED SIGNAL after a repeated press (KAT 1.34.2's core).
+
+### Fixed
+
+- **"Send next code" from LATEST RECEIVED SIGNAL sent the same code again** after a repeat of the press had come
+  in: the panel showed the repeat's own copy, which is in no list, so the frame sent was dropped and the next press
+  sent a code the car had seen. The panel shows the entry the repeat joined, and follows it after a send.
+
 ## [1.34.1] - 2026-11-28
 
 Fixes from a hunt for bugs (KAT 1.34.1's core).

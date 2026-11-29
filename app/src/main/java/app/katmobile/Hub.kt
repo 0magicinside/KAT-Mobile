@@ -46,20 +46,31 @@ object Hub {
     @Synchronized fun log(text:String){logs.value=(logs.value+"${java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.US).format(java.util.Date())} $text").takeLast(200)}
     @Synchronized fun configure(s:RadioSettings){check(!status.value.running&&!offlineBusy.value){"Stop reception or analysis before changing settings"};s.validate();settings.value=s;persist()}
     @Synchronized fun add(c:Capture){
-        latestReception.value=c
         val identity=c.identity
         val same=captures.value.lastOrNull{it.frequency==c.frequency&&it.modulation==c.modulation&&it.identity==identity}
         // A repeat counts on the first reception, whose pulses the entry keeps: its measurement (SNR, offset) stays with them.
-        if(same!=null&&(settings.value.ignoreDuplicates||c.time-same.time<500))captures.value=captures.value.map{if(it.id==same.id)it.copy(repeats=it.repeats+1,
-            protocol=if(c.protocol!="Unknown")c.protocol else it.protocol,recognition=it.recognition.ifBlank{c.recognition},offsetHz=it.offsetHz?:c.offsetHz)
-            .let{merged->if(merged.decode.isBlank())merged.withDecode(c.decode)else merged} else it}
-        else captures.value=bounded(captures.value+c)
+        if(same!=null&&(settings.value.ignoreDuplicates||c.time-same.time<500)){
+            captures.value=captures.value.map{if(it.id==same.id)it.copy(repeats=it.repeats+1,
+                protocol=if(c.protocol!="Unknown")c.protocol else it.protocol,recognition=it.recognition.ifBlank{c.recognition},offsetHz=it.offsetHz?:c.offsetHz)
+                .let{merged->if(merged.decode.isBlank())merged.withDecode(c.decode)else merged} else it}
+            // The panel shows the entry the repeat joined, so a send from it reaches that entry. It showed the
+            // repeat's own copy, whose id is in no list: the frame sent was dropped, and "Send next code" sent the
+            // same code again, which a car ignores.
+            latestReception.value=captures.value.firstOrNull{it.id==same.id}?:c
+        }else{
+            captures.value=bounded(captures.value+c)
+            latestReception.value=c
+        }
         if(settings.value.autosave)persist()
     }
     /** A transmission went out. A rolling code's capture keeps the frame sent (desktop KAT's `store_sent_frame`), so the next press sends the code after. */
     @Synchronized fun transmitted(r:TxRequest){
         val sent=r.plan.sent
-        if(sent!=null)captures.value=captures.value.map{if(it.id==r.captureId)it.withDecode(sent.toString())else it}
+        if(sent!=null){
+            captures.value=captures.value.map{if(it.id==r.captureId)it.withDecode(sent.toString())else it}
+            // The panel too when it shows that entry: it is sent from as well.
+            if(latestReception.value?.id==r.captureId)captures.value.firstOrNull{it.id==r.captureId}?.let{latestReception.value=it}
+        }
         val counter=sent?.get("counter")?.takeIf{it.isJsonPrimitive}?.asLong?.let{" · counter %04X".format(java.util.Locale.US,it)}.orEmpty()
         txMessage.value="Sent ${r.what}$counter · ${r.plan.modulation} · ${"%.3f".format(java.util.Locale.US,r.carrier/1e6)} MHz"
         log(txMessage.value)

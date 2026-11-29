@@ -32,6 +32,21 @@ class CaptureListTest {
         assertEquals(thirdSend,Hub.latestReception.value)
     }
 
+    /** LATEST RECEIVED SIGNAL after a repeat is the entry the repeat joined, so a send from it advances that
+     * entry: it was the repeat's own copy, whose id is in no list, so the frame sent was dropped and the next
+     * press sent the same code again. */
+    @Test fun aSendFromTheLatestReceptionOfARepeatAdvancesItsEntry(){
+        val lock=press(1,0x10);val repeat=press(1,0x10,time=1_200)
+        Hub.add(lock);Hub.add(repeat)
+        assertEquals(listOf(lock.id to 2),Hub.captures.value.map{it.id to it.repeats})
+        val latest=Hub.latestReception.value!!
+        assertEquals(lock.id,latest.id)
+        val sent=com.google.gson.JsonParser.parseString(latest.decode.replace("\"counter\":16","\"counter\":17")).asJsonObject
+        Hub.transmitted(Hub.TxRequest(latest.id,"the next code",433_920_000L,TxPlan(sent=sent)))
+        assertEquals("0011",Hub.captures.value.single().counter)
+        assertEquals(Hub.captures.value.single(),Hub.latestReception.value)
+    }
+
     @Test fun undecodedSignalsAreComparedOverTheirWholePulseTrain(){
         val a=Capture(pulses=fordV1(0));val b=Capture(pulses=fordV1(1))
         assertNotEquals(a.identity,b.identity)
