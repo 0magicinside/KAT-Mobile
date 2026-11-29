@@ -2,6 +2,34 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.34.1] - 2026-11-28
+
+Fixes from a hunt for bugs (KAT 1.34.1's core).
+
+### Changed
+
+- **No transmission outside 300–928 MHz**, desktop KAT's band: a capture goes out on the frequency its file names,
+  and a typo there keyed the radio far from it. The app says why nothing was sent.
+
+### Fixed
+
+- **Crashes**: Stop and Record asked Android for a foreground service that never came up, and Android ended the app;
+  a transmission that ran out of memory; a save that failed at the end of reception (storage full, a Keystore
+  failure), which is now a notice.
+- **Wake locks** stayed held after each transmission that resumed reception, and reception could start again while
+  the service was closing.
+- **An export left an empty file** when the screen was rebuilt while the file picker was open (dark mode, language,
+  split screen): the file is written from the capture or session that was chosen.
+- **Sessions**: the app could not import its own session exports over 4 MB (it saves up to 32 MB); an import while
+  receiving is refused, and a failed one says why. A saved session the app cannot decrypt is kept aside
+  (`session-unreadable-<time>.enc`) and saving goes on: every later save was dropped while the app said "Settings
+  saved". A Flipper capture that ended on a pulse longer than 60 s no longer makes the saved session unreadable at
+  the next start.
+- **A desktop `config.ini`** imports as KAT writes it (hop lists in MHz, a 100 ms dwell).
+- **The IQ analyzer** refuses 16-bit IQ files (`.c16`, `.cs16`, a PortaPack's `.C16`): it read them as 8-bit and
+  reported noise as a complete analysis.
+- KAT 1.34.1's core fixes: key files with a non-ASCII value, overflows in two decoders, NaN samples.
+
 ## [1.34.0] - 2026-11-28
 
 A Flipper Zero's external CC1101 module, and a probe of what a Flipper offers (KAT 1.34.0's core).

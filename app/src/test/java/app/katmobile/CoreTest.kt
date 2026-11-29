@@ -148,6 +148,18 @@ class CoreTest {
         assertEquals("0001234",signal["serial"].asString);assertEquals("0000000000000064",signal["data_extra"].asString);assertTrue(signal["encoder_capable"].asBoolean)
         assertEquals(c,c.withDecode(""))
     }
+    /** A config.ini as desktop KAT writes it (hop list in MHz, a 100 ms dwell) imports: it failed with "Failed requirement." (the list was divided by a million, the dwell below the app's 250 ms). */
+    @Test fun transmissionsStayInKatsBand(){
+        listOf(300_000_000L,315_000_000L,433_920_000L,868_350_000L,928_000_000L).forEach{assertEquals(null,TxBand.refusal(it))}
+        assertTrue(TxBand.refusal(43_392_000L)!!.contains("43.392 MHz"))
+        listOf(0L,299_999_999L,928_000_001L,2_400_000_000L,-1L).forEach{assertTrue(TxBand.refusal(it)!=null)}
+    }
+    @Test fun desktopConfigIniImports(){
+        val s=StateFormat.ini("[radio]\ndefault_frequency = 433920000\nhop_frequencies = 315.00, 433.92, 430.50, 868.35\nhop_dwell_ms = 100\n",RadioSettings())
+        assertEquals("315,433.92,430.5,868.35",s.hopFrequencies);assertEquals(250,s.hopDwellMs);assertEquals(433_920_000L,s.frequency)
+        val hz=StateFormat.ini("[radio]\ndefault_frequency = 315\nhop_frequencies = 433920000, 315000000\n",RadioSettings())
+        assertEquals("433.92,315",hz.hopFrequencies);assertEquals(315_000_000L,hz.frequency)
+    }
     @Test fun iniImportOnlyAppliesReceptionAndHistoryPreferences(){val s=StateFormat.ini("[radio]\ndefault_frequency=315000000\ndefault_lna_gain=40\ndefault_vga_gain=40\n[general]\nmax_captures=0\nignore_duplicates=false\nautobf=true",RadioSettings());assertEquals(315_000_000,s.frequency);assertEquals(40,s.lna);assertEquals(2000,s.maxCaptures);assertFalse(s.ignoreDuplicates)}
 
     @Test fun sdrDeviceClassificationMatchesHackRfAndRtlSdrVidPids(){

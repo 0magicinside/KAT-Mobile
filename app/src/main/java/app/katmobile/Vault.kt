@@ -24,6 +24,16 @@ class Vault(private val context:Context) {
         val encrypted=cipher.iv+cipher.doFinal(StateFormat.gson.toJson(state).toByteArray())
         val out=file.startWrite();try{out.write(encrypted);file.finishWrite(out)}catch(e:Exception){file.failWrite(out);throw e}
     }
+    /** Move a session that cannot be read out of the way, kept beside it in the app's files, so new captures are saved again; its new name, or null. The file moved is the one [load] read: AtomicFile restores a leftover `.bak` over the base file. */
+    @Synchronized fun keepAside():String? {
+        val stamp=java.text.SimpleDateFormat("yyyyMMdd-HHmmss",java.util.Locale.US).format(java.util.Date())
+        val name="session-unreadable-$stamp.enc"
+        val backup=File(file.baseFile.path+".bak")
+        val source=if(backup.exists())backup else file.baseFile
+        if(!source.exists()||!source.renameTo(File(context.filesDir,name)))return null
+        if(source==backup)file.baseFile.delete() else backup.delete()
+        return name
+    }
     @Synchronized fun load():Saved {
         if(!file.baseFile.exists()&&!File(file.baseFile.path+".bak").exists())return Saved()
         val bytes=file.openRead().use{it.readBytes()};require(bytes.size in 28..32*1024*1024)

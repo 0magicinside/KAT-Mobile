@@ -38,17 +38,19 @@ class RadioService:Service() {
     override fun onCreate(){super.onCreate();Hub.initialize(this);getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("radio","USB radio reception",NotificationManager.IMPORTANCE_LOW))}
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         val action=intent?.action
-        if(action=="START"||action=="TX"||action=="PROBE"){
+        if(action in FOREGROUND_ACTIONS){
+            // Started with startForegroundService: Android requires startForeground() before the
+            // service stops, even when the device turns out to be gone (it crashed the app).
+            try{startForeground(8,notification())}catch(e:Exception){Hub.notice.value=e.message?:"Reception did not start";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
             val manager=getSystemService(UsbManager::class.java)
             val device=manager.deviceList.values.firstOrNull{
-                it.deviceName==intent.getStringExtra("device")&&when(action){
+                it.deviceName==intent?.getStringExtra("device")&&when(action){
                     "TX"->HackRfUsb.supported(it)||SdrDevices.isFlipper(it)
                     "PROBE"->SdrDevices.isFlipper(it)
                     else->SdrDevices.supported(it)
                 }
             }
             if(device==null||!manager.hasPermission(device)){Hub.notice.value="The USB device is no longer available";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
-            try{startForeground(8,notification())}catch(e:Exception){Hub.notice.value=e.message?:"Reception did not start";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
         }else if(!busy()){stopSelf();return START_NOT_STICKY}
         when(action){
             "START"->if(probeJob?.isActive==true)Hub.notice.value="The Flipper Zero is being probed; start reception in a moment" else if(!busy())startReceiver(intent.getStringExtra("device").orEmpty())
@@ -64,6 +66,7 @@ class RadioService:Service() {
     /** One transmission (Hub.pendingTx). Receiving pauses for it and resumes, as desktop KAT does with one HackRF. */
     private fun transmit(name:String){
         val request=Hub.pendingTx.getAndSet(null)?:run{stopIfIdle();return}
+        TxBand.refusal(request.carrier)?.let{Hub.notice.value=it;Hub.txMessage.value=it;stopIfIdle();return}
         if(txJob?.isActive==true||flipperTx.get()!=null){Hub.notice.value="A transmission is already on air";return}
         if(recording!=null){Hub.notice.value="Stop the IQ recording before transmitting";stopIfIdle();return}
         val flipper=getSystemService(UsbManager::class.java).deviceList.values.firstOrNull{it.deviceName==name&&SdrDevices.isFlipper(it)}
@@ -88,10 +91,18 @@ class RadioService:Service() {
                 Hub.log("TX failed: ${e.message}")
                 Hub.txMessage.value="Transmission failed: ${e.message}"
                 Hub.notice.value="Transmission failed: ${e.message}"
+            }catch(e:OutOfMemoryError){
+                // An Error, not an Exception: it crashed the app (a send near the 10 s cap needs a 40 MB IQ array).
+                Hub.log("TX failed: out of memory")
+                Hub.txMessage.value="Transmission failed: too long for this phone's memory"
+                Hub.notice.value=Hub.txMessage.value
             }finally{
                 pausedForTx=false
                 Hub.status.update{it.copy(transmitting=false,message=Hub.txMessage.value)}
-                if(resume&&scope.isActive)startReceiver(resumeDevice) else if(job?.isActive!=true)stopSelf()
+                // Not after Stop: cancelling the send aborts it with an ordinary exception, not a
+                // CancellationException, so `resume` stayed true and reception restarted into a
+                // service being destroyed (the UI then stayed on LIVE RX).
+                if(resume&&isActive&&scope.isActive)startReceiver(resumeDevice) else if(job?.isActive!=true)stopSelf()
             }
         }
     }
@@ -172,12 +183,14 @@ class RadioService:Service() {
         flipperReceiving=device.deviceName
         lastFrequency=frequency
         Hub.status.value=RadioStatus(running=true,device=SdrDevices.displayName(device),radioKind=RadioKind.FLIPPER,frequency=frequency,message="Opening the Flipper Zero's console…")
-        wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"KAT:rx").apply{acquire(24*60*60*1000L)}
+        holdWakeLock()
         job=scope.launch{
             val recognizer=ProtocolRecognizer()
             fun accept(b:NativeFlipper.Burst){
                 if(b.pulses.size !in 8..32768||b.pulses.any{it==0||it==Int.MIN_VALUE})return
-                val pulses=b.pulses.map{Pulse(it>0,kotlin.math.abs(it))}
+                // At most 60 s a pulse, as a saved session allows: a longer one (the silence a burst
+                // ended on) made the session unreadable at the next start.
+                val pulses=b.pulses.map{Pulse(it>0,minOf(kotlin.math.abs(it),60_000_000))}
                 val match=recognizer.identify(pulses,"AM",frequency,receiverPath=true)
                 if(match==null&&!s.showUnknown)return
                 Hub.add(Capture(frequency=frequency,modulation="AM",protocol=match?.name?:"Unknown",source=RadioKind.FLIPPER.label,
@@ -214,6 +227,7 @@ class RadioService:Service() {
                 flipperReceiving=null
                 flipperTx.getAndSet(null)?.let{txFailed(IllegalStateException("the Flipper stopped receiving before it was sent"));Hub.status.update{it.copy(transmitting=false)}}
                 Hub.status.value=Hub.status.value.copy(running=false,message="Reception stopped",bytesPerSecond=0,recording="")
+                releaseWakeLock()
                 withContext(NonCancellable){Hub.flush()};if(txJob?.isActive!=true)stopSelf()
             }
         }
@@ -238,7 +252,7 @@ class RadioService:Service() {
         activeSampleRate=rate
         activeIqFormat=if(kind==RadioKind.RTLSDR)IqFormat.CU8 else IqFormat.CS8
         Hub.status.value=RadioStatus(running=true,device=SdrDevices.displayName(device),radioKind=kind,activeSampleRate=rate,frequency=s.frequency,message="Opening ${kind.label} USB reception…")
-        wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"KAT:rx").apply{acquire(24*60*60*1000L)}
+        holdWakeLock()
         job=scope.launch {
             var engine:ReceivePipeline?=null
             try{
@@ -308,6 +322,7 @@ class RadioService:Service() {
             catch(e:Exception){Hub.log("RX stopped: ${e.message}");Hub.notice.value=e.message?:"USB reception interrupted"}
             finally{
                 runCatching{engine?.flush()}.onFailure{Hub.log("KAT DSP finalization: ${it.message}")};engine?.close();radio=null;closeRecording();Hub.status.value=Hub.status.value.copy(running=false,message="Reception stopped",bytesPerSecond=0,recording="")
+                releaseWakeLock()
                 withContext(NonCancellable){Hub.flush()};if(!pausedForTx)stopSelf()
             }
         }
@@ -333,8 +348,16 @@ class RadioService:Service() {
         }}catch(e:Exception){Hub.notice.value=e.message?:"Recording did not start"}
     }
     private fun closeRecording(){synchronized(fileLock){runCatching{recording?.close()};if(recordFile!=null)Hub.log("IQ recording complete · $recorded bytes");recording=null;recordFile=null;Hub.status.value=Hub.status.value.copy(recording="")}}
-    override fun onDestroy(){radio?.stop();job?.cancel();scope.cancel();closeRecording();wake?.let{if(it.isHeld)it.release()};super.onDestroy()}
+    /** One wake lock while receiving: each start (and each resume after a HackRF transmission) took a new 24 h lock without releasing the last, and they stayed held once the app was idle. */
+    private fun holdWakeLock(){releaseWakeLock();wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"KAT:rx").apply{acquire(24*60*60*1000L)}}
+    private fun releaseWakeLock(){wake?.let{if(it.isHeld)it.release()};wake=null}
+    override fun onDestroy(){radio?.stop();job?.cancel();scope.cancel();closeRecording();releaseWakeLock();super.onDestroy()}
     companion object {
-        fun action(context:Context,action:String,device:String=""){context.startForegroundService(Intent(context,RadioService::class.java).setAction(action).putExtra("device",device))}
+        /** The actions that start foreground work. STOP and RECORD only act on a running service: sent with startForegroundService, a new instance for them would have to call startForeground() or Android crashes the app (a second tap on Stop while reception winds down did). */
+        private val FOREGROUND_ACTIONS=setOf("START","TX","PROBE")
+        fun action(context:Context,action:String,device:String=""){
+            val intent=Intent(context,RadioService::class.java).setAction(action).putExtra("device",device)
+            if(action in FOREGROUND_ACTIONS)context.startForegroundService(intent) else context.startService(intent)
+        }
     }
 }

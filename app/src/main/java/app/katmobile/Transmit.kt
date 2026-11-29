@@ -1,5 +1,16 @@
 package app.katmobile
 
+/**
+ * The band desktop KAT transmits in (its `:freq` / `default_frequency` range, 300–928 MHz). A capture
+ * carries the frequency its file named, and a typo there (`Frequency: 43392000`) keyed the radio at
+ * 43 MHz: [refusal] says why a carrier is not sent, null when it is in the band.
+ */
+object TxBand {
+    val RANGE=300_000_000L..928_000_000L
+    fun refusal(carrier:Long):String?=if(carrier in RANGE) null else
+        "Not sending at ${"%.3f".format(java.util.Locale.US,carrier/1e6)} MHz: KAT transmits only between 300 and 928 MHz (is the capture's frequency right?)"
+}
+
 /** Where the IQ goes: the HackRF's bulk OUT endpoint. [capacity] bytes can be queued before [write] waits for the HackRF. */
 interface TxSink {
     val capacity:Int

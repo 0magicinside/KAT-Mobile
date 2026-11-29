@@ -554,7 +554,12 @@ pub extern "system" fn Java_app_katmobile_NativeTx_nativeIq(
     match result.and_then(|bytes| env.byte_array_from_slice(&bytes).map_err(|e| e.to_string())) {
         Ok(array) => array.into_raw(),
         Err(e) => {
-            let _ = env.throw_new("java/lang/IllegalArgumentException", e);
+            // The array's allocation can fail with an OutOfMemoryError already pending (a send near
+            // the 10 s cap is a 40 MB array): throwing a second exception on top of it is JNI misuse
+            // (CheckJNI aborts the app); Kotlin gets the pending one.
+            if !env.exception_check().unwrap_or(false) {
+                let _ = env.throw_new("java/lang/IllegalArgumentException", e);
+            }
             std::ptr::null_mut()
         }
     }

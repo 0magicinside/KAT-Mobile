@@ -161,7 +161,10 @@ object StateFormat {
         val frequency=Regex("(?m)^Frequency:\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toLong()?:error("Missing frequency")
         require(Regex("(?m)^Protocol:\\s*RAW\\s*$").containsMatchIn(text)){"Analysis supports RAW .sub files"}
         val values=text.lineSequence().filter{it.startsWith("RAW_Data:")}.flatMap{it.substringAfter(':').trim().split(Regex("\\s+")).asSequence()}.map{it.toLong()}.toList()
-        require(values.size in 2..32768&&values.all{it in -60_000_000L..60_000_000L&&it!=0L})
+        // In words: a long recording (192 of the 468 public RAW files) failed with "Failed requirement.".
+        require(values.size>=2){"No RAW_Data pulses in the file"}
+        require(values.size<=32768){"The recording has ${values.size} pulses; the app imports up to 32 768 per file (desktop KAT reads longer ones)"}
+        require(values.all{it in -60_000_000L..60_000_000L&&it!=0L}){"A pulse is 0 µs or longer than 60 s"}
         val preset=Regex("(?m)^Preset:\\s*(.*)$").find(text)?.groupValues?.get(1).orEmpty()
         val modulation=if(preset.contains("FSK",true)||preset.contains("FM",true))"FM"else"AM"
         val c=Capture(frequency=frequency,modulation=modulation,source="RAW import",pulses=values.map{Pulse(it>0,kotlin.math.abs(it).toInt())})
@@ -180,10 +183,15 @@ object StateFormat {
         val values=text.lineSequence().map{it.substringBefore(';').substringBefore('#').trim()}.filter{'=' in it}.associate{it.substringBefore('=').trim() to it.substringAfter('=').trim()}
         fun i(k:String,d:Int)=values[k]?.toIntOrNull()?:d
         fun b(k:String,d:Boolean)=values[k]?.lowercase()?.let{it in listOf("true","yes","1","on")}?:d
-        return base.copy(frequency=values["default_frequency"]?.toLongOrNull()?:base.frequency,
+        // Hz as desktop writes it, or MHz below 10 000 as its parser also reads (a hand-edited "433.92" was ignored).
+        return base.copy(frequency=values["default_frequency"]?.trim()?.toBigDecimalOrNull()?.let{v->(if(v<10_000.toBigDecimal())v.movePointRight(6) else v).toLong()}?:base.frequency,
             lna=i("default_lna_gain",base.lna),vga=i("default_vga_gain",base.vga),amp=b("default_amp",base.amp),
-            hopFrequencies=values["hop_frequencies"]?.split(',')?.joinToString(","){(it.trim().toBigDecimal()/1_000_000.toBigDecimal()).toPlainString()}?:base.hopFrequencies,
-            hopDwellMs=i("hop_dwell_ms",base.hopDwellMs),maxCaptures=i("max_captures",base.maxCaptures).let{if(it==0)2000 else it},
+            // Desktop writes MHz ("433.92"), as its parser reads a value under 10 000 (Hz above): these were
+            // divided by a million ("0.00", the import failed), and a list in Hz lost its decimals (BigDecimal `/`).
+            hopFrequencies=values["hop_frequencies"]?.split(',')?.filter{it.isNotBlank()}?.joinToString(","){
+                val v=it.trim().toBigDecimal();(if(v>=10_000.toBigDecimal())v.movePointLeft(6) else v).stripTrailingZeros().toPlainString()}?:base.hopFrequencies,
+            // Desktop's dwell can be as short as 20 ms (its default 100); the app's runs from 250 ms.
+            hopDwellMs=i("hop_dwell_ms",base.hopDwellMs).coerceIn(250,30_000),maxCaptures=i("max_captures",base.maxCaptures).let{if(it==0)2000 else it},
             showUnknown=b("show_unknown_signals",base.showUnknown),ignoreDuplicates=b("ignore_duplicates",base.ignoreDuplicates),
             autosave=b("session_autosave",base.autosave),includeRaw=b("include_raw_pairs",base.includeRaw),
             txVga=i("tx_vga_gain",base.txVga),txAmp=b("tx_amp",base.txAmp),

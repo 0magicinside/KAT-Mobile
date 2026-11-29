@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -154,17 +155,37 @@ class MainActivity:ComponentActivity(){
     BackHandler(enabled=tab==1&&protocolFilter!=null&&selected==null){protocolFilter=null}
     var clear by remember{mutableStateOf(false)}
     var exportData by remember{mutableStateOf<ByteArray?>(null)}
+    // What the file picker is open for ("session", or "<format>:<capture id>"), kept when the activity is
+    // recreated while it is open (dark mode, locale, multi-window): the bytes above are lost then, and the
+    // file the picker made was left empty without a word. They are made again from it.
+    var exportWhat by rememberSaveable{mutableStateOf<String?>(null)}
     var importBusy by remember{mutableStateOf(false)}
     var sessionImport by remember{mutableStateOf<Saved?>(null)}
+    fun captureBytes(c:Capture,format:String)=when(format){"sub"->StateFormat.rawSub(c);"fob"->StateFormat.fob(c);else->StateFormat.captureJson(c,s.includeRaw)}.toByteArray()
+    fun exportAgain(what:String):ByteArray?{
+        if(what=="session")return StateFormat.gson.toJson(Saved(s,captures)).toByteArray()
+        val id=what.substringAfter(':')
+        val c=captures.firstOrNull{it.id==id}?:latestReception?.takeIf{it.id==id}?:return null
+        return runCatching{captureBytes(c,what.substringBefore(':'))}.getOrNull()
+    }
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
-        val bytes=exportData;if(uri!=null&&bytes!=null)scope.launch{runCatching{withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri,"wt")!!.use{it.write(bytes)}}}.onSuccess{Hub.notice.value="File exported"}.onFailure{Hub.notice.value="Export failed"};exportData=null}
+        val what=exportWhat;val held=exportData;exportWhat=null;exportData=null
+        if(uri!=null)scope.launch{
+            val bytes=held?:what?.let{withContext(Dispatchers.Default){exportAgain(it)}}
+            if(bytes==null){
+                runCatching{withContext(Dispatchers.IO){android.provider.DocumentsContract.deleteDocument(context.contentResolver,uri)}}
+                Hub.notice.value="Nothing exported: that capture is no longer in the list";return@launch
+            }
+            runCatching{withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri,"wt")!!.use{it.write(bytes)}}}.onSuccess{Hub.notice.value="File exported"}.onFailure{Hub.notice.value="Export failed"}
+        }
     }
     val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{
         importBusy=true
         try{
             val text=withContext(Dispatchers.IO){context.contentResolver.openInputStream(uri)!!.use{input->
                 val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192)
-                while(true){val n=input.read(buffer);if(n<0)break;require(out.size()+n<=4*1024*1024){"File is too large"};out.write(buffer,0,n)}
+                // As large as a saved session may be (StateFormat.decode): the app's own big session exports failed to import at 4 MB.
+                while(true){val n=input.read(buffer);if(n<0)break;require(out.size()+n<=32*1024*1024){"File is too large"};out.write(buffer,0,n)}
                 out.toString("UTF-8")
             }}
             when{
@@ -174,7 +195,7 @@ class MainActivity:ComponentActivity(){
             };if(sessionImport==null)Hub.notice.value="Import complete"
         }catch(e:Exception){Hub.notice.value=e.message?:"Import failed"}finally{importBusy=false}
     }}
-    fun exportCapture(c:Capture,format:String){try{exportData=when(format){"sub"->StateFormat.rawSub(c);"fob"->StateFormat.fob(c);else->StateFormat.captureJson(c,s.includeRaw)}.toByteArray();export.launch("KAT_${c.heardFrequency}_${c.id.take(8)}.$format")}catch(e:Exception){Hub.notice.value=e.message?:"Export failed"}}
+    fun exportCapture(c:Capture,format:String){try{exportData=captureBytes(c,format);exportWhat="$format:${c.id}";export.launch("KAT_${c.heardFrequency}_${c.id.take(8)}.$format")}catch(e:Exception){Hub.notice.value=e.message?:"Export failed"}}
     // KAT's core plans the transmission (Replay, or its encoder with the copies KAT sends); the radio service sends it.
     fun send(c:Capture,action:String,button:TxButton?){scope.launch{
         try{
@@ -192,7 +213,9 @@ class MainActivity:ComponentActivity(){
         }}
     }},confirmButton={TextButton(onClick=dismissDevices){Text("Cancel")}})
     if(clear)AlertDialog(onDismissRequest={clear=false},title={Text("Clear signal history?")},text={Text("Clears captured signal history. Settings and IQ files are retained.")},confirmButton={TextButton(onClick={Hub.delete(captures.map{it.id}.toSet());selected=null;clear=false}){Text("Delete")}},dismissButton={TextButton(onClick={clear=false}){Text("Cancel")}})
-    if(sessionImport!=null)AlertDialog(onDismissRequest={sessionImport=null},title={Text("Import a saved session?")},text={Text("Replaces the current signal history and settings with the contents of the file.")},confirmButton={TextButton(onClick={Hub.restore(sessionImport!!);sessionImport=null}){Text("Import")}},dismissButton={TextButton(onClick={sessionImport=null}){Text("Cancel")}})
+    if(sessionImport!=null)AlertDialog(onDismissRequest={sessionImport=null},title={Text("Import a saved session?")},text={Text("Replaces the current signal history and settings with the contents of the file.")},confirmButton={TextButton(onClick={
+        // A notice, not a crash: restore refuses while reception or an IQ analysis runs.
+        try{Hub.restore(sessionImport!!);Hub.notice.value="Import complete"}catch(e:Exception){Hub.notice.value=e.message?:"The session was not imported"};sessionImport=null}){Text("Import")}},dismissButton={TextButton(onClick={sessionImport=null}){Text("Cancel")}})
     if(selected!=null){val c=captures.firstOrNull{it.id==selected?.id}?:selected!!;AlertDialog(onDismissRequest={selected=null},title={Text("Signal details",fontFamily=FontFamily.Monospace)},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text("${frequency(c.frequency)} · ${c.modulation}\n${c.protocol} · ${c.source}",color=Cyan)
         Text("Received: ${dateTime(c.time)}",color=Dim,fontSize=12.sp)
@@ -251,7 +274,7 @@ class MainActivity:ComponentActivity(){
                 if(status.running||offline)Text(if(status.running)"● RX active · history updates automatically"else"● IQ analysis · history updates automatically",color=Green,fontSize=12.sp,modifier=Modifier.padding(bottom=8.dp))
                 if(protocolFilter!=null)TextButton(onClick={protocolFilter=null}){Icon(Icons.Outlined.ArrowBack,null);Spacer(Modifier.width(6.dp));Text("All protocols")}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(protocolFilter?:"Signals (${captures.size})",fontSize=23.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f));IconButton(onClick={Hub.undo()}){Icon(Icons.Outlined.Undo,"Undo deletion")};IconButton(onClick={clear=true},enabled=captures.isNotEmpty()){Icon(Icons.Outlined.DeleteSweep,"Clear history")}}
-                Row{TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running){Text("Import RAW / FOB")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures)).toByteArray();export.launch("KAT-session.json")}){Text("Export session")}}
+                Row{TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running){Text("Import RAW / FOB")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures)).toByteArray();exportWhat="session";export.launch("KAT-session.json")}){Text("Export session")}}
                 if(protocolFilter==null){
                     OutlinedTextField(protocolSearch,{protocolSearch=it},label={Text("Search protocols")},leadingIcon={Icon(Icons.Outlined.Search,null)},trailingIcon={if(protocolSearch.isNotEmpty())IconButton(onClick={protocolSearch=""}){Icon(Icons.Outlined.Close,"Clear search")}},singleLine=true,modifier=Modifier.fillMaxWidth().padding(bottom=12.dp))
                     val shown=grouped.filter{it.protocol.contains(protocolSearch.trim(),true)}
@@ -420,6 +443,8 @@ class MainActivity:ComponentActivity(){
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Bug fixes",color=Green,fontWeight=FontWeight.Bold)
+        Text("Stop and Record no longer crash the app. An export no longer leaves an empty file when the screen is rebuilt while the file picker is open, the app imports its own session exports up to the 32 MB it saves, and a desktop config.ini imports as KAT writes it. A capture is never sent outside 300–928 MHz.")
         Text("External CC1101 on a Flipper Zero",color=Green,fontWeight=FontWeight.Bold)
         Text("Settings, FLIPPER ZERO: ask the Flipper for a CC1101 module on its GPIO header, falling back to its built-in radio. Every firmware sends on the module; doctor-firmware also receives on it. \"Probe the Flipper\" shows what its firmware and radios offer, without receiving or sending.")
         Text("Fiat remotes read more often",color=Green,fontWeight=FontWeight.Bold)
@@ -483,14 +508,16 @@ class MainActivity:ComponentActivity(){
     val context=androidx.compose.ui.platform.LocalContext.current;val scope=rememberCoroutineScope()
     var refresh by remember{mutableIntStateOf(0)}
     val files=remember(refresh,status.recording){File(context.getExternalFilesDir(null),"recordings").listFiles().orEmpty().filter{it.extension in listOf("cs8","cu8")}.sortedByDescending{it.lastModified()}}
-    var selected by remember{mutableStateOf<File?>(null)};var busy by remember{mutableStateOf(false)}
+    // The recording the picker is open for, by path: kept when the activity is recreated meanwhile (it was
+    // lost, and the picked file left empty).
+    var selected by rememberSaveable{mutableStateOf<String?>(null)};var busy by remember{mutableStateOf(false)}
     val offline by Hub.offlineBusy.collectAsStateWithLifecycle()
     val iqImport=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{Hub.analyze(context,uri)}.onFailure{Hub.notice.value=it.message.orEmpty()}}
-    val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->val file=selected;if(uri!=null&&file!=null)scope.launch{busy=true;try{withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri,"wt")!!.use{out->file.inputStream().use{it.copyTo(out)}}};Hub.notice.value="IQ recording exported"}catch(e:Exception){Hub.notice.value=e.message?:"Export failed"}finally{busy=false}}}
+    val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->val file=selected?.let(::File);selected=null;if(uri!=null&&file!=null)scope.launch{busy=true;try{withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri,"wt")!!.use{out->file.inputStream().use{it.copyTo(out)}}};Hub.notice.value="IQ recording exported"}catch(e:Exception){Hub.notice.value=e.message?:"Export failed"}finally{busy=false}}}
     LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=20.dp)){
         item{Text("IQ archive",fontSize=28.sp,fontWeight=FontWeight.Bold);Text("CS8 / CU8 · raw complex samples",color=Dim,fontSize=12.sp);Row{TextButton(onClick={refresh++}){Text("Refresh")};TextButton(onClick={if(offline)Hub.cancelAnalysis()else iqImport.launch(arrayOf("*/*"))},enabled=!status.running){Text(if(offline)"Cancel analysis"else"Analyze IQ file")}}}
         if(files.isEmpty())item{EmptyState("No IQ recordings","Enable recording during USB reception.")}
-        items(files,key={it.path}){file->Frame(file.name){Text(size(file.length()),color=Dim);Row{TextButton(onClick={runCatching{Hub.analyze(context,android.net.Uri.fromFile(file))}.onFailure{Hub.notice.value=it.message.orEmpty()}},enabled=!status.running&&!offline&&file.name!=status.recording){Text("Analyze")};TextButton(onClick={selected=file;export.launch(file.name)},enabled=!busy&&file.name!=status.recording){Text("Export")};TextButton(onClick={if(file.name!=status.recording){file.delete();File(file.path+".json").delete();refresh++}},enabled=file.name!=status.recording){Text("Delete",color=MaterialTheme.colorScheme.error)}}}}
+        items(files,key={it.path}){file->Frame(file.name){Text(size(file.length()),color=Dim);Row{TextButton(onClick={runCatching{Hub.analyze(context,android.net.Uri.fromFile(file))}.onFailure{Hub.notice.value=it.message.orEmpty()}},enabled=!status.running&&!offline&&file.name!=status.recording){Text("Analyze")};TextButton(onClick={selected=file.path;export.launch(file.name)},enabled=!busy&&file.name!=status.recording){Text("Export")};TextButton(onClick={if(file.name!=status.recording){file.delete();File(file.path+".json").delete();refresh++}},enabled=file.name!=status.recording){Text("Delete",color=MaterialTheme.colorScheme.error)}}}}
         item{Frame("DIAGNOSTICS"){val logs by Hub.logs.collectAsStateWithLifecycle();Text(logs.takeLast(12).joinToString("\n").ifBlank{"No entries"},fontFamily=FontFamily.Monospace,fontSize=11.sp,color=Dim)}}
     }
 }

@@ -126,7 +126,7 @@ pub fn load_jlr_keys(config_dir: &std::path::Path) -> Option<String> {
         panic!("a test must not load the user's JLR keys: the tests share one process");
     }
     let path = config_dir.join(JLR_KEYS_FILE);
-    let text = std::fs::read_to_string(&path).ok()?;
+    let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
     let (keys, errors) = parse_jlr_keys(&text);
     let n = keys.len();
     crate::protocols::keys::get_keystore_mut().load_jlr_keys(keys);
@@ -169,7 +169,7 @@ pub fn append_jlr_key(config_dir: &std::path::Path, name: &str, key: &[u8; 16]) 
     let path = config_dir.join(JLR_KEYS_FILE);
     let hex: String = key.iter().map(|b| format!("{b:02X}")).collect();
     let line = format!("{hex}:{name}");
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
     if existing.lines().any(|l| l.split(':').next().map(str::trim) == Some(hex.as_str())) {
         return Ok(path);
     }
@@ -227,7 +227,7 @@ pub fn load_audi_bcm2_keys(config_dir: &std::path::Path) -> Option<String> {
         panic!("a test must not load the user's Audi BCM2 keys: the tests share one process");
     }
     let path = config_dir.join(AUDI_BCM2_KEYS_FILE);
-    let text = std::fs::read_to_string(&path).ok()?;
+    let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
     let (cars, errors) = parse_audi_bcm2_keys(&text);
     let n = cars.len();
     crate::protocols::keys::get_keystore_mut().load_audi_bcm2_keys(cars);
@@ -293,7 +293,7 @@ pub fn load_bmw_cas3_keys(config_dir: &std::path::Path) -> Option<String> {
         panic!("a test must not load the user's BMW CAS3 keys: the tests share one process");
     }
     let path = config_dir.join(BMW_CAS3_KEYS_FILE);
-    let text = std::fs::read_to_string(&path).ok()?;
+    let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
     let (fobs, errors) = parse_bmw_cas3_keys(&text);
     let n = fobs.len();
     crate::protocols::keys::get_keystore_mut().load_bmw_cas3_fobs(fobs);
@@ -357,7 +357,7 @@ pub fn load_bmw_cas4_keys(config_dir: &std::path::Path) -> Option<String> {
         panic!("a test must not load the user's BMW CAS4 keys: the tests share one process");
     }
     let path = config_dir.join(BMW_CAS4_KEYS_FILE);
-    let text = std::fs::read_to_string(&path).ok()?;
+    let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
     let (cars, errors) = parse_bmw_cas4_keys(&text);
     let n = cars.len();
     crate::protocols::keys::get_keystore_mut().load_bmw_cas4_keys(cars);
@@ -413,7 +413,7 @@ pub fn load_psa_bsi_key(config_dir: &std::path::Path) -> Option<String> {
         panic!("a test must not load the PSA BSI key: the tests share one process");
     }
     let path = config_dir.join(PSA_BSI_KEY_FILE);
-    let file = std::fs::read_to_string(&path).ok();
+    let file = std::fs::read(&path).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
     let (table, errors) = psa_table_for(file.as_deref());
     crate::protocols::keys::get_keystore_mut().load_psa_bsi_table(Some(table));
     let Some(text) = file.as_deref() else {
@@ -439,7 +439,7 @@ pub fn load_psa_2button_key(config_dir: &std::path::Path) -> Option<String> {
         panic!("a test must not load the PSA 2-Button key: the tests share one process");
     }
     let path = config_dir.join(PSA_2BUTTON_KEY_FILE);
-    let file = std::fs::read_to_string(&path).ok();
+    let file = std::fs::read(&path).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
     let (table, errors) = match file.as_deref() {
         None => (PSA_2BUTTON_TABLE, Vec::new()),
         Some(text) => {
@@ -708,6 +708,25 @@ mod user_keystore_tests {
         let (entries, errors) = parse_user_keystore(&text).unwrap();
         assert!(errors.is_empty());
         assert_eq!(entries[1], ("BF_0C49A51".to_string(), 6, 0x6D2A_91C3));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A key file with a byte that is not UTF-8 (a Latin-1 name): appending to it finds its header
+    /// (a second one was written: the file read as empty), and its keys still parse.
+    #[test]
+    fn a_latin1_byte_does_not_hide_the_file() {
+        let dir = std::env::temp_dir().join(format!("kat-user-keystore-latin1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(USER_KEYSTORE_FILE);
+        let mut bytes = b"Filetype: Flipper SubGhz Keystore File\nVersion: 0\nEncryption: 0\n0123456789ABCDEF:2:Caf".to_vec();
+        bytes.extend_from_slice(b"\xe9 gate\n");
+        std::fs::write(&path, &bytes).unwrap();
+        append_user_key(&dir, "BF_0C49A51", 6, 0x6D2A_91C3).unwrap();
+        let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+        assert_eq!(text.matches("Filetype: Flipper SubGhz Keystore File").count(), 1, "{text}");
+        let (entries, _) = parse_user_keystore(&text).unwrap();
+        assert_eq!(entries.iter().map(|e| e.2).collect::<Vec<_>>(), [0x0123_4567_89AB_CDEF, 0x6D2A_91C3]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

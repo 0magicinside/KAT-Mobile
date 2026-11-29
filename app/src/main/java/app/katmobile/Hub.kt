@@ -37,7 +37,11 @@ object Hub {
         }.asReversed()
     }
     @Synchronized fun initialize(context:Context){if(vault!=null)return;vault=Vault(context.applicationContext)
-        runCatching{vault!!.load()}.onSuccess{settings.value=it.settings;captures.value=it.captures.takeLast(it.settings.maxCaptures)}.onFailure{readable=false;notice.value="The saved session could not be read. The original is preserved; export it before resetting."}
+        runCatching{vault!!.load()}.onSuccess{settings.value=it.settings;captures.value=it.captures.takeLast(it.settings.maxCaptures)}.onFailure{e->
+            // Kept aside, saving goes on: with `readable` false for good, every later save was dropped while the app said "Settings saved".
+            val kept=runCatching{vault!!.keepAside()}.getOrNull()
+            if(kept!=null)notice.value="The saved session could not be read (${e.message}). It is kept as $kept in the app's files; new captures are saved again."
+            else{readable=false;notice.value="The saved session could not be read. The original is preserved; export it before resetting."}}
     }
     @Synchronized fun log(text:String){logs.value=(logs.value+"${java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.US).format(java.util.Date())} $text").takeLast(200)}
     @Synchronized fun configure(s:RadioSettings){check(!status.value.running&&!offlineBusy.value){"Stop reception or analysis before changing settings"};s.validate();settings.value=s;persist()}
@@ -68,12 +72,13 @@ object Hub {
         pending?.cancel();val snapshot=Saved(settings.value,captures.value.toList())
         pending=scope.launch{delay(250);writer.withLock{runCatching{vault?.save(snapshot)}.onFailure{notice.value="Could not save: ${it.message}"}}}
     }
-    suspend fun flush(){pending?.join();writer.withLock{if(readable)vault?.save(Saved(settings.value,captures.value))}}
-    fun importCapture(c:Capture){
+    /** The last save, waited for (end of reception). A failure is a notice, as in [persist]: it used to throw out of the receive job and crash the app (storage full, Keystore failure). */
+    suspend fun flush(){pending?.join();writer.withLock{if(readable)runCatching{vault?.save(Saved(settings.value,captures.value))}.onFailure{notice.value="Could not save: ${it.message}"}}}
+    @Synchronized fun importCapture(c:Capture){
         // Imported metadata is kept as supplied; raw pulses never replace its saved counter.
         captures.value=bounded(captures.value+c);persist()
     }
-    fun restore(state:Saved){check(!status.value.running&&!offlineBusy.value);state.settings.validate();settings.value=state.settings;captures.value=bounded(state.captures);latestReception.value=null;persist()}
+    @Synchronized fun restore(state:Saved){check(!status.value.running&&!offlineBusy.value){"Stop reception or the IQ analysis before importing a session"};state.settings.validate();settings.value=state.settings;captures.value=bounded(state.captures);latestReception.value=null;persist()}
     fun cancelAnalysis(){analysis?.cancel()}
     fun analyze(context:Context,uri:android.net.Uri){
         check(!status.value.running&&!offlineBusy.value){"Reception or analysis is already running"}
@@ -82,7 +87,8 @@ object Hub {
             val s=settings.value;var receiver:ReceivePipeline?=null
             try{
                 val name=context.contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else""}.orEmpty().ifBlank{uri.lastPathSegment.orEmpty()}
-                require(!name.endsWith(".cf32",true)){"This version analyzes CS8 and CU8 IQ files"}
+                // 16-bit files too (a PortaPack .C16): read as 8-bit they analyzed to garbage, reported as complete.
+                require(listOf(".cf32",".c16",".cs16").none{name.endsWith(it,true)}){"This version analyzes 8-bit IQ files (CS8, CU8, a PortaPack .C8)"}
                 val unsigned=name.endsWith(".cu8",true)
                 val iqFormat=if(unsigned)IqFormat.CU8 else IqFormat.CS8
                 val spec=StateFormat.iqSpec(name,s)
