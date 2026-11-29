@@ -20,6 +20,8 @@ mod radio {
 
 mod mobile_rx;
 pub use mobile_rx::{ReceiveSession,ReceiveOutput};
+pub mod mobile_pulse_rx;
+pub use mobile_pulse_rx::{PulseBurst,PulseStreamSession};
 pub use radio::dsp::IqFormat;
 pub mod rtlsdr;
 pub mod mobile_rtlsdr;
@@ -43,12 +45,17 @@ pub struct Recognition {pub name:String,pub bits:usize,pub integrity:String}
 static ENGINE:OnceLock<Mutex<ProtocolRegistry>>=OnceLock::new();
 fn engine()->&'static Mutex<ProtocolRegistry>{ENGINE.get_or_init(||Mutex::new(new_registry()))}
 
+/// Ensure KAT's embedded decryption keys are loaded once before creating any decoder registry.
+pub(crate) fn ensure_keys_loaded(){
+    static KEYS:std::sync::Once=std::sync::Once::new();
+    KEYS.call_once(protocols::keys::load_keystore_from_embedded);
+}
+
 /// A registry with KAT's embedded keys loaded first, as desktop KAT loads them at start
 /// (`App::new`): the Kia V3/V4, V5 and V6, VAG, PSA, Ford V1, BMW V3, Audi V3 and AUT64 decoders
 /// decrypt with them, and their encoders encrypt with them.
 pub(crate) fn new_registry()->ProtocolRegistry{
-    static KEYS:std::sync::Once=std::sync::Once::new();
-    KEYS.call_once(protocols::keys::load_keystore_from_embedded);
+    ensure_keys_loaded();
     ProtocolRegistry::new()
 }
 
