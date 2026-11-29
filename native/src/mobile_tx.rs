@@ -273,7 +273,9 @@ fn encode(decode: &Decode, button: Option<u8>) -> Result<(Vec<LevelDuration>, u8
         if !p.supports_encoding() {
             return Err(format!("Protocol {} does not support encoding", decode.protocol));
         }
-        crate::protocols::transmission(p, &from, button, None)
+        // A Mobile `Decode` carries no raw pulses, so there is no captured clock to transmit at
+        // (KAT's desktop `Capture::tx_clock_te`): Mobile sends at the encoder's nominal timing.
+        crate::protocols::transmission(p, &from, button, None, None)
             .ok_or_else(|| format!("{}: the encoder made no frame for this capture", decode.protocol))?
     };
     let pressed = button.or(from.button).unwrap_or(0);

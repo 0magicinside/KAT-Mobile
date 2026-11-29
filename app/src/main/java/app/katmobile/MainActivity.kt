@@ -444,6 +444,8 @@ class MainActivity:ComponentActivity(){
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("KAT 1.34.4's receive core",color=Green,fontWeight=FontWeight.Bold)
+        Text("Updated to KAT 1.34.4's core. KAT 1.34.4 transmits at the captured remote's clock and keeps the Fiat V1 key the same across a counter wrap, both on the desktop; KAT Mobile tracks the same receive core.")
         Text("Faster start with a big saved session",color=Green,fontWeight=FontWeight.Bold)
         Text("A big saved session was decrypted and read on the main thread before the first screen, long enough on a full one for Android to report the app as not responding. It is read in the background now while the app shows \"Opening the saved session…\"; nothing is saved over it until it is in, and reception waits for it.")
         Text("Next code after a repeated press",color=Green,fontWeight=FontWeight.Bold)

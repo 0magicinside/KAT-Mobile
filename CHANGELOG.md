@@ -2,6 +2,14 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.34.4] - 2026-11-29
+
+Tracks KAT 1.34.4's receive core.
+
+### Changed
+
+- **KAT 1.34.4's core**: KAT 1.34.4 transmits at the captured remote's clock and holds the Fiat V1 key the same across a counter wrap. Both are in KAT's desktop paths (a Mobile capture carries no raw pulses to measure a clock from, and Mobile keeps no saved keys), so this release keeps Mobile's receive core, decoders and encoders in step with KAT 1.34.4 without changing what Mobile does.
+
 ## [1.34.3] - 2026-11-29
 
 A faster start with a big saved session (KAT 1.34.3's core).
