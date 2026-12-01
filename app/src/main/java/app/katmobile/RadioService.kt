@@ -211,7 +211,10 @@ class RadioService:Service() {
                             flipperTx.getAndSet(null)?.let{sendOnFlipper(session,it)}
                             val out=session.pump()
                             out.bursts.forEach(::accept)
-                            if(out.closed)error(out.error?:"The Flipper's console closed (unplugged?)")
+                            if(out.closed){
+                                val base=out.error?:"The Flipper's console closed (unplugged?)"
+                                error(usb.readFailure?.let{"$base: $it"}?:base)
+                            }
                             out.error?.let{error("Flipper Zero: $it")}
                             val now=SystemClock.elapsedRealtime()
                             if(now-refresh>=200){

@@ -142,15 +142,36 @@ class RtlSdrUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
                 val h=requireOpen()
                 NativeRtlSdr.resetBuffer(h)
             }
-            repeat(8) {
-                val request=UsbRequest()
-                check(request.initialize(connection,endpoint)){"Could not open the RTL-SDR USB RX queue"}
-                val buffer=ByteBuffer.allocateDirect(capacity)
-                request.clientData=buffer
-                buffers.add(buffer)
-                synchronized(queued){queued.add(request)}
-                generations[request]=tuneGeneration
-                check(request.queue(buffer)){"The RTL-SDR USB buffer was rejected"}
+            // A dongle that is still settling right after open/configure (brief brown-out on a
+            // marginal OTG supply, or the port power-cycling on attach) can refuse the very first
+            // queue(): UsbRequest.queue() returns false, not an exception, for an endpoint the host
+            // controller did not accept. One soft interface re-claim plus a short settle delay and a
+            // single retry of the whole batch, the same recovery librtlsdr's own dummy-write falls
+            // back to on open (native/src/rtlsdr/device/mod.rs: test_write) — then give up for real.
+            var primeAttempt=0
+            while(true) {
+                val primed=ArrayList<UsbRequest>()
+                try {
+                    repeat(8) {
+                        val request=UsbRequest()
+                        check(request.initialize(connection,endpoint)){"Could not open the RTL-SDR USB RX queue"}
+                        val buffer=ByteBuffer.allocateDirect(capacity)
+                        request.clientData=buffer
+                        buffers.add(buffer)
+                        primed.add(request)
+                        generations[request]=tuneGeneration
+                        check(request.queue(buffer)){"The RTL-SDR USB buffer was rejected"}
+                    }
+                    synchronized(queued){queued.addAll(primed)}
+                    break
+                } catch(e:IllegalStateException) {
+                    primed.forEach{runCatching{it.cancel()};runCatching{it.close()}}
+                    primed.forEach(generations::remove)
+                    if(primeAttempt>=1||!bridge.resetInterface())throw e
+                    primeAttempt++
+                    synchronized(controlLock){runCatching{NativeRtlSdr.resetBuffer(requireOpen())}}
+                    Thread.sleep(150)
+                }
             }
             val bytes=ByteArray(capacity)
             var last=android.os.SystemClock.elapsedRealtime()

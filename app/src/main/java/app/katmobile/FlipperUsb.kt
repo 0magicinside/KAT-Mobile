@@ -73,6 +73,9 @@ class FlipperUsb(manager:UsbManager,private val device:UsbDevice):FlipperSerial,
     val description:String=runCatching{device.productName}.getOrNull()?.takeIf{it.isNotBlank()}?:"Flipper Zero"
     /** Bytes received since it was opened: how fast the console streams. */
     val bytesReceived get()=received.get()
+    /** Why the reader thread ended on its own (not through [close]); null while it runs or after a normal close. */
+    @Volatile var readFailure:String?=null
+        private set
 
     init {
         try{
@@ -81,32 +84,67 @@ class FlipperUsb(manager:UsbManager,private val device:UsbDevice):FlipperSerial,
             val index=(controlIface?:dataIface).id
             connection.controlTransfer(CDC_OUT,SET_LINE_CODING,0,index,lineCoding(115_200),7,1000)
             check(connection.controlTransfer(CDC_OUT,SET_CONTROL_LINE_STATE,DTR or RTS,index,null,0,1000)>=0){"The Flipper did not take DTR, so its console did not open"}
-            repeat(QUEUED){
-                val r=UsbRequest()
-                check(r.initialize(connection,epIn)){"Could not read from the Flipper"}
-                val b=ByteBuffer.allocateDirect(BUFFER)
-                r.clientData=b
-                requests.add(r)
-                check(r.queue(b)){"Could not read from the Flipper"}
-            }
+            primeReads()
             reader=Thread(::readLoop,"kat-flipper-usb").apply{isDaemon=true;start()}
         }catch(e:Exception){close();throw e}
+    }
+
+    /**
+     * Queues the [QUEUED] reads on the bulk IN endpoint. `UsbRequest.queue` returns false (it does not
+     * throw) when the host stack refuses a transfer, which a device that has only just enumerated or
+     * re-attached can do. One retry of the whole batch after a soft re-claim of the data interface
+     * (DTR raised again, as the console only opens with it) and a short settle delay, then give up
+     * with the original error. A failed batch is cancelled and closed, so nothing is left queued.
+     */
+    private fun primeReads(){
+        var attempt=0
+        while(true){
+            val primed=ArrayList<UsbRequest>()
+            try{
+                repeat(QUEUED){
+                    val r=UsbRequest()
+                    primed.add(r)
+                    check(r.initialize(connection,epIn)){"Could not read from the Flipper"}
+                    val b=ByteBuffer.allocateDirect(BUFFER)
+                    r.clientData=b
+                    check(r.queue(b)){"Could not read from the Flipper"}
+                }
+                requests.addAll(primed)
+                return
+            }catch(e:IllegalStateException){
+                primed.forEach{runCatching{it.cancel()};runCatching{it.close()}}
+                if(attempt>=1||stopped.get())throw e
+                attempt++
+                val reclaimed=runCatching{connection.releaseInterface(dataIface);connection.claimInterface(dataIface,true)}.getOrDefault(false)
+                if(!reclaimed)throw e
+                runCatching{connection.controlTransfer(CDC_OUT,SET_CONTROL_LINE_STATE,DTR or RTS,(controlIface?:dataIface).id,null,0,1000)}
+                Thread.sleep(150)
+            }
+        }
     }
 
     private fun readLoop(){
         val bytes=ByteArray(BUFFER)
         try{
             while(!stopped.get()){
-                val r=try{connection.requestWait(250)}catch(_:java.util.concurrent.TimeoutException){continue}?:break
+                val r=try{connection.requestWait(250)}catch(_:java.util.concurrent.TimeoutException){continue}
+                if(r==null){fail("a USB read from the Flipper failed");break}
                 if(stopped.get())break
                 val b=r.clientData as ByteBuffer
                 val n=b.position()
                 if(n>0){b.flip();b.get(bytes,0,n);inbox.put(bytes,n);received.addAndGet(n.toLong())}
                 b.clear()
-                if(!r.queue(b))break
+                if(!r.queue(b)){fail("the USB read from the Flipper could not be queued again");break}
             }
-        }catch(_:Exception){}
+        }catch(e:Exception){fail("the USB reader failed: $e")}
         finally{inbox.close()}
+    }
+
+    /** Records why the reader ended on its own; nothing when [close] ended it. Set before the inbox closes, so a reader of -1 sees it. */
+    private fun fail(reason:String){
+        if(stopped.get())return
+        readFailure=reason
+        android.util.Log.w("KatFlipperUsb",reason)
     }
 
     override fun read(buf:ByteArray,timeoutMs:Int):Int=inbox.read(buf,timeoutMs)
@@ -114,9 +152,13 @@ class FlipperUsb(manager:UsbManager,private val device:UsbDevice):FlipperSerial,
     override fun write(data:ByteArray,length:Int):Int {
         if(stopped.get())return -1
         var sent=0
+        var stalls=0
         while(sent<length){
             val n=connection.bulkTransfer(epOut,data,sent,minOf(length-sent,BUFFER),2000)
             if(n<0)return if(sent>0)sent else -1
+            // No progress and no error: give up after a few tries instead of spinning for ever.
+            if(n==0){if(++stalls>=MAX_STALLS)return if(sent>0)sent else -1;continue}
+            stalls=0
             sent+=n
         }
         return sent
@@ -149,6 +191,7 @@ class FlipperUsb(manager:UsbManager,private val device:UsbDevice):FlipperSerial,
         private const val RTS=0x02
         private const val BUFFER=16384
         private const val QUEUED=4
+        private const val MAX_STALLS=3
         private fun bulk(i:UsbInterface,direction:Int)=(0 until i.endpointCount).map(i::getEndpoint).firstOrNull{it.type==UsbConstants.USB_ENDPOINT_XFER_BULK&&it.direction==direction}
         /** CDC SET_LINE_CODING's 7 bytes: the rate (little endian), 1 stop bit, no parity, 8 data bits. */
         fun lineCoding(baud:Int)=byteArrayOf(baud.toByte(),(baud shr 8).toByte(),(baud shr 16).toByte(),(baud shr 24).toByte(),0,0,8)
