@@ -2,6 +2,20 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.37.3] - 2026-12-02
+
+The VAG transmission fix (KAT 1.37.3's core): "Send next code" now sends the long preamble a real
+car needs to wake up. 1.37.1 and 1.37.2 were desktop-only releases with nothing for Mobile.
+
+### Fixed
+
+- **"Send next code" for a VAG remote (VW / Audi / SEAT / Škoda) now transmits the long preamble a
+  car's receiver needs.** The Type 3/4 waveform copied ProtoPirate's 45-pair (~45 ms) preamble and
+  10 ms repeat gap; a Flipper re-reads that, but a car stays asleep and never hears the (correct)
+  frame, so it did nothing. Every real Type 3/4 fob sends a 126-pair (~126 ms) preamble and repeats
+  ~1 ms apart — Mobile now does the same. This is the missing half of 1.37.0's +3-counter fix: the
+  counter made the value right, the preamble makes the car listen.
+
 ## [1.37.0] - 2026-12-01
 
 The VAG rolling-counter fix (KAT 1.37.0's core). The version jumps to match KAT; 1.35 and 1.36 were
