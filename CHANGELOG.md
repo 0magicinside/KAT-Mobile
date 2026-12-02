@@ -2,6 +2,18 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.37.0] - 2026-12-01
+
+The VAG rolling-counter fix (KAT 1.37.0's core). The version jumps to match KAT; 1.35 and 1.36 were
+desktop-only releases (the recording library and firmware pages) with nothing for Mobile.
+
+### Fixed
+
+- **"Send next code" for a VAG remote (VW / Audi / SEAT / Škoda) advanced the counter by 1, but these
+  fobs step by 3 per press.** A next code built with +1 is a counter the fob never sends, so the car
+  ignores it even though the capture decoded and the cipher is right. Mobile now re-encrypts at
+  counter + 3, in step with KAT 1.37.0's core, so the next code is the one the fob would send next.
+
 ## [1.34.4] - 2026-11-29
 
 Tracks KAT 1.34.4's receive core.
