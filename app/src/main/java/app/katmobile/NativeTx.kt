@@ -31,6 +31,8 @@ object NativeTx {
             if(action=="replay")add("pulses",gson.toJsonTree(c.pulses.map{if(it.level)it.duration_us else -it.duration_us}))
             addProperty("frequency",c.frequency)
             addProperty("received",c.modulation)
+            // An imported file's own preset (its deviation), which desktop KAT sends with too.
+            if(c.subPreset.isNotBlank())addProperty("preset",c.subPreset)
         }
         val out=JsonParser.parseString(nativePlan(gson.toJson(request))).asJsonObject
         if(!out["ok"].asBoolean)error(out["error"]?.asString?:"This capture cannot be sent")
@@ -40,8 +42,26 @@ object NativeTx {
     fun iq(plan:TxPlan):ByteArray=nativeIq(plan.pulses,plan.fsk,plan.deviation_hz)
     /** The decode a KAT .fob file holds ("" when it has none). */
     fun fobDecode(text:String):String=if(NativeDecoder.available)runCatching{nativeFobDecode(text)}.getOrDefault("")else ""
+    /**
+     * The `.sub` preset lines KAT's core writes for [c] (`native/src/mobile_tx.rs` `export_preset`, desktop KAT's
+     * `choose_export_preset`): its own preset, unless an FM-only protocol was received with OOK; else its protocol's
+     * preset for the path that received it. Null without the core.
+     */
+    fun exportPreset(c:Capture):String?{
+        if(!NativeDecoder.available)return null
+        // The decode's protocol (a display name KAT resolves); the listed name can join several ("Kia V5 + Kia V6").
+        val protocol=c.decode.takeIf{it.isNotBlank()}?.let{runCatching{JsonParser.parseString(it).asJsonObject["protocol"]?.asString}.getOrNull()}
+        val request=JsonObject().apply{
+            if(c.subPreset.isNotBlank())addProperty("preset",c.subPreset)
+            protocol?.let{addProperty("protocol",it)}
+            addProperty("received",c.modulation)
+        }
+        return runCatching{nativeExportPreset(gson.toJson(request)).takeIf{it.isNotBlank()}
+            ?.let{JsonParser.parseString(it).asJsonObject["lines"]?.asString}?.takeIf{it.startsWith("Preset:")}}.getOrNull()
+    }
     @JvmStatic private external fun nativeActions(decode:String):String
     @JvmStatic private external fun nativePlan(request:String):String
+    @JvmStatic private external fun nativeExportPreset(request:String):String
     @JvmStatic private external fun nativeIq(pulses:IntArray,fsk:Boolean,deviationHz:Double):ByteArray
     @JvmStatic private external fun nativeFobDecode(text:String):String
 }

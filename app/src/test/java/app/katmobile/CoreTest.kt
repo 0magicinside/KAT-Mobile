@@ -206,4 +206,42 @@ class CoreTest {
         val cu8Spec=StateFormat.iqSpec("kat_433670000Hz_2000000sps_rx433920000Hz_1794365554491.cu8",RadioSettings())
         assertEquals(2_000_000,cu8Spec.rate);assertEquals(433_670_000,cu8Spec.center);assertEquals(433_920_000,cu8Spec.target);assertEquals(250_000.0,cu8Spec.offsetHz,0.0)
     }
+
+    /** A custom CC1101 preset is FM or AM by its MDMCFG2 register, not by its name: every custom 2-FSK file (Honda1, F4 — the Ford / JLR keys) was read as AM. */
+    @Test fun aCustomPresetIsReadByItsRegisters(){
+        val honda1="Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: 02 0D 0B 06 08 32 07 04 14 00 13 02 12 04 11 36 10 69 15 32 18 18 19 16 1D 91 1C 00 1B 07 20 FB 22 10 21 56 00 00 C0 00 00 00 00 00 00 00"
+        val customOok="Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: 02 0D 0B 06 08 32 07 04 14 00 13 00 12 30 11 32 10 17 18 18 19 18 1D 91 1C 00 1B 07 20 FB 22 11 21 B6 00 00 00 C0 00 00 00 00 00 00"
+        assertEquals("FM",Presets.rf(honda1));assertEquals("AM",Presets.rf(customOok))
+        assertEquals("FM",Presets.rf("Preset: FuriHalSubGhzPreset2FSKDev476Async"));assertEquals("FM",Presets.rf("Preset: FM20K"))
+        assertEquals("AM",Presets.rf("Preset: FuriHalSubGhzPresetOok270Async"));assertEquals("AM",Presets.rf("Preset: AM650"))
+        assertNull(Presets.rf("Preset: FuriHalSubGhzPresetCustom"));assertNull(Presets.rf(""))
+        // A RAW file with it imports as FM, keeps its preset and writes it back, registers and all.
+        val sub="Filetype: Flipper SubGhz RAW File\r\nVersion: 1\r\nFrequency: 433920000\r\n${honda1.replace("\n","\r\n")}\r\nProtocol: RAW\r\nRAW_Data: 400 -800 400 -800\r\n"
+        val c=StateFormat.importRawSub(sub)
+        assertEquals("FM",c.modulation);assertEquals(honda1,c.subPreset)
+        assertTrue(StateFormat.rawSub(c),StateFormat.rawSub(c).contains("\nFrequency: 433920000\n$honda1\nProtocol: RAW\n"))
+        // Its .fob carries the preset, which a re-import (and desktop KAT) reads back.
+        val signal=com.google.gson.JsonParser.parseString(StateFormat.fob(c)).asJsonObject["signal"].asJsonObject
+        assertEquals("FuriHalSubGhzPresetCustom",signal["preset"].asString);assertEquals("CC1101",signal["custom_preset_module"].asString)
+        assertTrue(signal["custom_preset_data"].asString.startsWith("02 0D 0B 06"))
+        val back=StateFormat.importFob(StateFormat.fob(c));assertEquals("FM",back.modulation);assertEquals(honda1,back.subPreset)
+    }
+    /** An FM capture exports with an FSK preset (the RAW .sub said OOK650 for everything, and a .fob of an FM capture had none). */
+    @Test fun anFmCaptureIsNeverWrittenOok(){
+        val c=Capture(modulation="FM",pulses=listOf(Pulse(true,400),Pulse(false,800)))
+        assertTrue(StateFormat.rawSub(c).contains("\nPreset: FuriHalSubGhzPreset2FSKDev476Async\nProtocol: RAW\n"))
+        val signal=com.google.gson.JsonParser.parseString(StateFormat.fob(c)).asJsonObject["signal"].asJsonObject
+        assertEquals("FuriHalSubGhzPreset2FSKDev476Async",signal["preset"].asString)
+        assertTrue(StateFormat.rawSub(c.copy(modulation="AM")).contains("\nPreset: FuriHalSubGhzPresetOok650Async\n"))
+    }
+    /** A desktop KAT .fob of an imported file has no `received_rf` and says the line coding in `modulation`: its preset decides FM. */
+    @Test fun aDesktopFobIsReadByItsPreset(){
+        val fob="""{"version":"2.0","format":"kat-fob","signal":{"protocol":"Ford V1","frequency":433920000,"modulation":"Manchester","rf_modulation":"FM",
+            "preset":"FuriHalSubGhzPresetCustom","custom_preset_module":"CC1101","custom_preset_data":"02 0D 0B 06 08 32 07 04 14 00 13 02 12 04 11 83 10 6A 15 31 18 18 19 16 1D 91 1C 00 1B 07 20 FB 22 10 21 56 00 00 C0 00 00 00 00 00 00 00"},
+            "capture":{"timestamp":"2026-12-03T10:00:00Z","raw_pairs":[{"level":true,"duration_us":400},{"level":false,"duration_us":800}]}}"""
+        val c=StateFormat.importFob(fob)
+        assertEquals("FM",c.modulation)
+        assertTrue(c.subPreset,c.subPreset.startsWith("Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: 02 0D"))
+        assertEquals("AM",StateFormat.importFob("""{"protocol":"X","modulation":"PWM","raw_pairs":[{"level":true,"duration_us":400}]}""").modulation)
+    }
 }

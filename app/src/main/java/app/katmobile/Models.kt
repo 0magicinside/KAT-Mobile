@@ -51,7 +51,9 @@ data class Capture(
     /** KAT's decode of the remote (native/src/mobile_tx.rs `Decode`, JSON): what its encoder sends from. A rolling code's advances with every transmission. */
     val decode:String="",
     /** Where KAT's receiver measured the burst, in Hz from [frequency] (the carrier, or the centre of the two FSK tones); null when nothing measured it (an imported file, a session saved by an earlier version). */
-    val offsetHz:Double?=null
+    val offsetHz:Double?=null,
+    /** The preset an imported `.sub` / `.fob` was recorded with, as `.sub` header lines (`Preset:`, and for a custom CC1101 preset `Custom_preset_module` / `Custom_preset_data`); empty for the app's own receptions. Transmissions and exports keep it, as desktop KAT keeps a capture's `rf_preset`. */
+    val subPreset:String=""
 ){
     val durationUs get()=pulses.sumOf{it.duration_us.toLong()}
     /** The whole pulse train (from the first pulse, without the trailing gap) in 20 µs steps. */
@@ -72,6 +74,38 @@ fun Capture.withDecode(json:String):Capture{
     return copy(decode=json,serial=number("serial")?.let{"%07X".format(java.util.Locale.US,it)}?:serial,
         button=number("button")?.let{"0x%02X".format(java.util.Locale.US,it)}?:button,
         counter=number("counter")?.let{"%04X".format(java.util.Locale.US,it)}?:counter)
+}
+
+/** A `.sub` file's RF preset, as desktop KAT reads and writes it (`radio/preset.rs`). */
+object Presets {
+    const val OOK650="Preset: FuriHalSubGhzPresetOok650Async"
+    const val FM476="Preset: FuriHalSubGhzPreset2FSKDev476Async"
+    /** The preset lines of a `.sub` header: `Preset:`, and a custom preset's `Custom_preset_module` / `Custom_preset_data`. */
+    fun header(text:String):String=text.lineSequence().map{it.trim()}.takeWhile{!it.startsWith("RAW_Data:")}
+        .filter{it.startsWith("Preset:")||it.startsWith("Custom_preset_module:")||it.startsWith("Custom_preset_data:")}.joinToString("\n")
+    /**
+     * "AM" (OOK) or "FM" (2-FSK) for preset lines; null when unknown. Stock and short names say it; a
+     * custom preset's name does not, its MDMCFG2 register does (0x12, MOD_FORMAT in bits 6:4: 3 ASK/OOK;
+     * 0 2-FSK, 1 GFSK, 4 4-FSK, 7 MSK). The name alone read every custom 2-FSK file (Honda1, F4, F3, the
+     * Audi A4's) as AM: its FM protocols were not decoded and it was written back OOK650.
+     */
+    fun rf(lines:String):String?{
+        val name=Regex("(?m)^Preset:\\s*(.*)$").find(lines)?.groupValues?.get(1)?.trim().orEmpty()
+        if(name.contains("Custom",true)){
+            val regs=Regex("(?m)^Custom_preset_data:\\s*(.*)$").find(lines)?.groupValues?.get(1)?.trim()
+                ?.split(Regex("\\s+"))?.map{it.toIntOrNull(16)?:return null}.orEmpty()
+            var i=0
+            while(i+1<regs.size&&!(regs[i]==0&&regs[i+1]==0)){
+                if(regs[i]==0x12)return when((regs[i+1] shr 4) and 7){3->"AM";0,1,4,7->"FM";else->null}
+                i+=2
+            }
+            return null
+        }
+        val upper=name.uppercase(java.util.Locale.US)
+        return when{upper.contains("FSK")||upper.startsWith("FM")->"FM";upper.contains("OOK")||upper.startsWith("AM")->"AM";else->null}
+    }
+    /** The preset lines a `.sub` / `.fob` of [c] carries. KAT's core decides as desktop KAT's export does: the capture's own preset, unless an FM-only protocol was received with OOK (a Flipper's `rx_raw`), else its protocol's preset for the path that received it — so a file of an FM protocol is never OOK. Without the core: its own preset, else by its path. */
+    fun forFile(c:Capture):String=NativeTx.exportPreset(c)?:c.subPreset.takeIf{it.isNotBlank()}?:if(c.modulation=="FM")FM476 else OOK650
 }
 
 /** Desktop KAT's TX power steps (TX gain dB, RF amplifier). */
@@ -110,9 +144,18 @@ object StateFormat {
         val pulses=(c["raw_pairs"]?:c["pulses"])?.takeIf{it.isJsonArray}?.asJsonArray?.map{val p=it.asJsonObject;Pulse(p["level"].asBoolean,p["duration_us"].asInt)}.orEmpty()
         require(pulses.size<=32768&&pulses.all{it.duration_us in 1..60_000_000})
         val recordedTime=str("time").toLongOrNull()?:runCatching{java.time.Instant.parse(str("timestamp")).toEpochMilli()}.getOrNull()?:System.currentTimeMillis()
+        // The preset it was recorded with: the app's own JSON keeps the lines, a desktop KAT .fob `preset` and a custom preset's registers.
+        val preset=c["subPreset"]?.takeIf{it.isJsonPrimitive}?.asString?.takeIf{it.isNotBlank()}
+            ?:str("preset").takeIf{it.isNotBlank()}?.let{name->listOfNotNull("Preset: $name",
+                str("custom_preset_module").takeIf{it.isNotBlank()}?.let{"Custom_preset_module: $it"},
+                str("custom_preset_data").takeIf{it.isNotBlank()}?.let{"Custom_preset_data: $it"}).joinToString("\n")}.orEmpty()
+        // The path that received it, else what its preset modulates. (Desktop KAT's `modulation` is the line coding, "PWM" or
+        // "Manchester": read as the path, it left a desktop .fob without one, sent with its protocol's first preset.)
+        fun path(v:String)=v.uppercase(java.util.Locale.US).takeIf{it=="AM"||it=="FM"}
+        val modulation=path(str("received_rf"))?:Presets.rf(preset)?:path(str("modulation"))?:"AM"
         // A desktop KAT .fob holds its capture's decode (after each transmission's counter too), which the encoders send from.
         return Capture(time=recordedTime,frequency=str("frequency").toLongOrNull()?:433_920_000,protocol=str("protocol").ifBlank{"Imported"},
-            modulation=str("received_rf").ifBlank{str("modulation")}.ifBlank{"AM"}.uppercase(java.util.Locale.US),source="FOB import",pulses=pulses,
+            modulation=modulation,source="FOB import",pulses=pulses,subPreset=preset,
             serial=str("serial"),button=str("button"),counter=str("counter"),metadata=text).withDecode(NativeTx.fobDecode(text))
     }
     /** KAT v2 interchange. A waveform export always carries every saved pair. */
@@ -128,7 +171,13 @@ object StateFormat {
                 addProperty("encryption","Unknown");addProperty("data_bits",0);addProperty("data_hex","")
                 addProperty("serial","-");addProperty("key","");addProperty("button_name","-")
                 addProperty("crc_valid",false);addProperty("encoder_capable",false)
-                if(c.modulation=="AM")addProperty("preset","FuriHalSubGhzPresetOok650Async")
+                // The preset desktop KAT reads back as the capture's own: FM captures carry theirs too (they had none,
+                // and every AM one said OOK650, an FM-only remote's included).
+                val preset=Presets.forFile(c)
+                fun line(key:String)=Regex("(?m)^$key:\\s*(.*)$").find(preset)?.groupValues?.get(1)?.trim()?.takeIf{it.isNotEmpty()}
+                line("Preset")?.let{addProperty("preset",it)}
+                line("Custom_preset_module")?.let{addProperty("custom_preset_module",it)}
+                line("Custom_preset_data")?.let{addProperty("custom_preset_data",it)}
             })
             add("vehicle",JsonObject().apply{addProperty("make","")})
             add("capture",JsonObject().apply{addProperty("timestamp",java.time.Instant.ofEpochMilli(c.time).toString())})
@@ -165,13 +214,15 @@ object StateFormat {
         require(values.size>=2){"No RAW_Data pulses in the file"}
         require(values.size<=32768){"The recording has ${values.size} pulses; the app imports up to 32 768 per file (desktop KAT reads longer ones)"}
         require(values.all{it in -60_000_000L..60_000_000L&&it!=0L}){"A pulse is 0 µs or longer than 60 s"}
-        val preset=Regex("(?m)^Preset:\\s*(.*)$").find(text)?.groupValues?.get(1).orEmpty()
-        val modulation=if(preset.contains("FSK",true)||preset.contains("FM",true))"FM"else"AM"
-        val c=Capture(frequency=frequency,modulation=modulation,source="RAW import",pulses=values.map{Pulse(it>0,kotlin.math.abs(it).toInt())})
+        // The file's preset decides FM or AM (a custom preset by its registers) and stays with the capture.
+        val preset=Presets.header(text)
+        val modulation=Presets.rf(preset)?:"AM"
+        val c=Capture(frequency=frequency,modulation=modulation,source="RAW import",subPreset=preset,pulses=values.map{Pulse(it>0,kotlin.math.abs(it).toInt())})
         val match=ProtocolRecognizer().identify(c.pulses,c.modulation,c.frequency)
         return if(match==null)c else c.copy(protocol=match.name,recognition=match.evidence).withDecode(match.decode)
     }
-    fun rawSub(c:Capture):String="Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: ${c.heardFrequency}\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: RAW\n"+
+    /** A Flipper RAW `.sub` of [c]: the preset KAT sends it with ([Presets.forFile]; it always said OOK650, an FM remote's too). */
+    fun rawSub(c:Capture):String="Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: ${c.heardFrequency}\n${Presets.forFile(c)}\nProtocol: RAW\n"+
         c.pulses.chunked(512).joinToString("\n"){batch->"RAW_Data: "+batch.joinToString(" "){((if(it.level)1 else -1)*it.duration_us).toString()}}+"\n"
     fun captureJson(c:Capture,includeRaw:Boolean):String {
         val root=if(c.metadata.isNotBlank())JsonParser.parseString(c.metadata).asJsonObject else gson.toJsonTree(c).asJsonObject

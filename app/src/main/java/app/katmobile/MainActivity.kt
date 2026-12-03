@@ -230,7 +230,7 @@ class MainActivity:ComponentActivity(){
         Text("PULSE DURATION",color=Dim,fontSize=11.sp)
         Text(groups.joinToString("\n"){"${it.key} µs  × ${it.value}"},fontFamily=FontFamily.Monospace,fontSize=12.sp)
         Text("KAT FOB and RAW SUB preserve all saved pulses. The pulse count describes this capture; repeats are never added artificially.",color=Dim,fontSize=11.sp)
-        Row{TextButton(onClick={exportCapture(c,"fob")},enabled=c.pulses.isNotEmpty()){Text("KAT FOB")};TextButton(onClick={exportCapture(c,"sub")},enabled=c.modulation=="AM"&&c.pulses.isNotEmpty()){Text("RAW SUB")};TextButton(onClick={exportCapture(c,"json")}){Text("JSON")}}
+        Row{TextButton(onClick={exportCapture(c,"fob")},enabled=c.pulses.isNotEmpty()){Text("KAT FOB")};TextButton(onClick={exportCapture(c,"sub")},enabled=c.pulses.isNotEmpty()){Text("RAW SUB")};TextButton(onClick={exportCapture(c,"json")}){Text("JSON")}}
         TextButton(onClick={Hub.delete(setOf(c.id));selected=null}){Text("Delete signal",color=MaterialTheme.colorScheme.error)}
     }},confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
     Scaffold(containerColor=Bg,bottomBar={NavigationBar(containerColor=Bg){

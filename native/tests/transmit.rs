@@ -2,7 +2,9 @@
 //! through the receive pipeline. Synthetic signals and KAT's "Add manually" remotes only: no
 //! recording of a real remote.
 
-use kat_rx::mobile_tx::{decode, embedded_keys_loaded, manual_remotes, plan, tx_actions, tx_iq, Decode, TxRequest};
+use kat_rx::mobile_tx::{
+    decode, embedded_keys_loaded, export_preset, manual_remotes, plan, tx_actions, tx_iq, Decode, PresetRequest, TxRequest,
+};
 use kat_rx::ReceiveSession;
 
 const F433: u32 = 433_920_000;
@@ -27,6 +29,7 @@ fn request(action: &str, decode: Option<&Decode>, button: Option<u8>) -> TxReque
         pulses: Vec::new(),
         frequency: F433,
         received: Some("AM".into()),
+        preset: None,
     }
 }
 
@@ -234,4 +237,88 @@ fn absent_fields_are_left_out_of_the_json() {
     for absent in ["sent", "button", "button_label"] {
         assert!(!fields.contains_key(absent), "{absent} in {json}");
     }
+}
+
+/// A decode of `protocol` as the app keeps it (only the protocol matters for the preset).
+fn decode_of(protocol: &str) -> Decode {
+    Decode {
+        protocol: protocol.into(),
+        serial: None,
+        button: None,
+        counter: None,
+        crc_valid: true,
+        data: "0".into(),
+        bits: 64,
+        encoder_capable: false,
+        extra: None,
+    }
+}
+
+const OOK650: &str = "Preset: FuriHalSubGhzPresetOok650Async";
+const HONDA1: &str = "Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: 02 0D 0B 06 08 32 07 04 14 00 13 02 12 04 11 36 10 69 15 32 18 18 19 16 1D 91 1C 00 1B 07 20 FB 22 10 21 56 00 00 C0 00 00 00 00 00 00 00";
+
+/// An FM-only protocol (Ford V1: F4, Kia V5: FM476) received through the AM path — a Flipper's
+/// OOK `rx_raw` — or recorded with an OOK preset goes out 2-FSK, as the car's receiver hears it.
+#[test]
+fn an_fm_only_protocol_never_goes_out_ook() {
+    let mut req = request("replay", Some(&decode_of("Ford V1")), None);
+    req.pulses = princeton();
+    let p = plan(&req).unwrap();
+    assert!(p.fsk, "{p:?}");
+    assert_eq!(p.preset, "F4");
+    req.preset = Some(OOK650.into());
+    let p = plan(&req).unwrap();
+    assert!(p.fsk && p.preset == "F4", "an OOK recording of it too: {p:?}");
+    // An AM/FM protocol keeps the path's (or the file's) OOK, and an AM one stays OOK.
+    let mut am = request("replay", Some(&decode_of("Fiat V1")), None);
+    am.pulses = princeton();
+    assert!(!plan(&am).unwrap().fsk);
+    am.decode = Some(decode_of("Princeton"));
+    assert!(!plan(&am).unwrap().fsk);
+}
+
+/// The capture's own preset is sent as desktop KAT sends it: an imported Honda1 file keeps ±15.87 kHz.
+#[test]
+fn an_imported_files_own_preset_is_sent() {
+    let mut req = request("replay", Some(&decode_of("Honda Static")), None);
+    req.pulses = princeton();
+    req.received = Some("FM".into());
+    req.preset = Some(HONDA1.into());
+    let p = plan(&req).unwrap();
+    assert_eq!(p.preset, "Honda1");
+    assert!((p.deviation_hz - 15869.14).abs() < 0.01, "{p:?}");
+}
+
+/// The preset the app's `.sub` / `.fob` export writes ([export_preset]).
+#[test]
+fn exports_write_the_preset_kat_sends_never_ook_for_an_fm_protocol() {
+    let ask = |preset: Option<&str>, protocol: Option<&str>, received: Option<&str>| {
+        export_preset(&PresetRequest {
+            preset: preset.map(str::to_string),
+            protocol: protocol.map(str::to_string),
+            received: received.map(str::to_string),
+        })
+    };
+    // A Flipper's AM reception of an FM-only remote (Kia V5) is written FM476, not OOK650.
+    let r = ask(None, Some("Kia V5"), Some("AM"));
+    assert_eq!((r.lines.as_str(), r.label.as_str(), r.rf.as_deref()), ("Preset: FuriHalSubGhzPreset2FSKDev476Async", "FM476", Some("FM")));
+    // ... and so is one recorded with OOK650.
+    assert_eq!(ask(Some(OOK650), Some("Kia V5"), None).label, "FM476");
+    // A custom 2-FSK preset of its own is written back verbatim (registers and all).
+    let r = ask(Some(HONDA1), Some("Honda Static"), Some("FM"));
+    assert_eq!((r.lines.as_str(), r.rf.as_deref()), (HONDA1, Some("FM")));
+    // A protocol with OOK remotes keeps the OOK it was received with; FM goes out FSK.
+    assert_eq!(ask(None, Some("Fiat V1"), Some("AM")).lines, OOK650);
+    assert_eq!(ask(None, Some("Fiat V1"), Some("FM")).label, "FM476");
+    assert_eq!(ask(Some(OOK650), Some("Princeton"), None).lines, OOK650);
+    // FM-only Ford V1 without a preset: its own F4, as custom registers any firmware loads.
+    let r = ask(None, Some("Ford V1"), Some("FM"));
+    assert!(r.lines.starts_with("Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: "), "{r:?}");
+    assert_eq!(r.label, "F4");
+    // AM/FM protocols whose recordings are all FSK put it first: Mazda V2, Audi V3.
+    assert_eq!(ask(None, Some("Mazda V2"), None).label, "FM476");
+    assert_eq!(ask(None, Some("Audi V3"), None).label, "FM476");
+    // Unknown signal: by its path.
+    assert_eq!(ask(None, None, Some("FM")).label, "FM476");
+    assert_eq!(ask(None, None, Some("AM")).lines, OOK650);
 }

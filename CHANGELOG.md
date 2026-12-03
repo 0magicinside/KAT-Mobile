@@ -2,6 +2,26 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.37.4] - 2026-12-03
+
+FM remotes are read, written and sent FSK (KAT 1.37.4's core, and the app's own file handling).
+
+### Fixed
+
+- **A `.sub` recorded with a custom FSK preset is read as FM.** The app told FM from AM by the preset's
+  name, so every `FuriHalSubGhzPresetCustom` file — Honda1, F4 (Ford, Jaguar Land Rover), F3, the
+  Audi A4's — was taken for AM: its FM protocols were not decoded and it was sent and saved OOK. The
+  preset's registers decide now, as on the desktop, and the file's own preset stays with the capture.
+- **RAW `.sub` export writes the capture's real preset.** It wrote OOK650 for every capture, and was
+  greyed out for FM ones; it now writes the preset KAT sends the capture with (an FM remote's FSK
+  preset, an imported file's own), and FM captures can be exported.
+- **`.fob` export carries the preset for FM captures too**, and an imported desktop `.fob` is read by
+  its preset (its `modulation` field is the line coding, which the app took for the receive path).
+- **An FM-only remote received with a Flipper is sent FSK** (KAT 1.37.4's core fix), and an imported
+  file's own preset (its deviation) is used for transmitting, as on the desktop.
+- Audi V3, Ford V3 and Mazda V0/V1/V2 put their FSK preset first, and SantaFe 13-16 is AM/FM with
+  FM476 first (KAT 1.37.4's core).
+
 ## [1.37.3] - 2026-12-02
 
 The VAG transmission fix (KAT 1.37.3's core): "Send next code" now sends the long preamble a real

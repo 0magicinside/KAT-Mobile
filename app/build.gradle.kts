@@ -8,7 +8,7 @@ plugins {
 
 // KAT Mobile's version follows KAT's. The version code is major * 10000 + minor * 100 + patch
 // (1.34.4 is 13404; 0.8.0 was 9).
-val katMobileVersion = "1.37.3"
+val katMobileVersion = "1.37.4"
 // The KAT release the receive core comes from: native/Cargo.toml's package version.
 val katCoreVersion = Regex("""(?m)^version\s*=\s*"([^"]+)"""")
     .find(rootProject.file("native/Cargo.toml").readText())?.groupValues?.get(1)

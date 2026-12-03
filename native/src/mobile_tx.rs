@@ -26,7 +26,9 @@ use serde::{Deserialize, Serialize};
 use crate::capture::RfModulation;
 use crate::protocols::info::Category;
 use crate::protocols::{gate_buttons, DecodedSignal, ProtocolRegistry};
-use crate::radio::preset::{choose_tx_preset, TxModulation};
+use crate::radio::preset::{
+    choose_export_preset, choose_tx_preset, format_hex_bytes, parse_hex_bytes, RfPreset, TxModulation, CUSTOM_PRESET_MODULE,
+};
 use crate::radio::tx::{check_tx_air_time, generate_tx_iq, TX_LO_OFFSET_HZ, TX_SAMPLE_RATE};
 use crate::radio::LevelDuration;
 
@@ -177,6 +179,77 @@ pub struct TxRequest {
     /// The demodulator path that received the capture: "AM" or "FM".
     #[serde(default)]
     pub received: Option<String>,
+    /// The preset the capture was recorded with, as its `.sub` header lines (`Preset:`, and for a
+    /// custom CC1101 preset `Custom_preset_module` / `Custom_preset_data`): an imported file's.
+    #[serde(default)]
+    pub preset: Option<String>,
+}
+
+/// What [export_preset] is asked: a capture's own preset, protocol and receive path.
+#[derive(Deserialize, Debug, Default)]
+pub struct PresetRequest {
+    /// The capture's own preset as `.sub` header lines (an imported file's), if any.
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// The protocol KAT decoded (the decode's protocol, a display name such as "KeeLoq (DoorHan)").
+    #[serde(default)]
+    pub protocol: Option<String>,
+    /// The demodulator path that received the capture: "AM" or "FM".
+    #[serde(default)]
+    pub received: Option<String>,
+}
+
+/// The preset a file KAT writes for a capture carries ([export_preset]).
+#[derive(Serialize, Debug, PartialEq)]
+pub struct PresetReply {
+    /// The `.sub` header lines, joined by "\n" (no trailing newline).
+    pub lines: String,
+    /// Its short name ("AM650", "F4", "Custom 2-FSK ±9.52 kHz", …).
+    pub label: String,
+    /// Its modulation: "AM" (OOK) or "FM" (2-FSK); absent when KAT cannot read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rf: Option<String>,
+}
+
+/// A capture's own preset from its `.sub` header lines; None without a `Preset:` line.
+fn own_preset(lines: Option<&str>) -> Option<RfPreset> {
+    let (mut name, mut module, mut data) = (None, None, None);
+    for line in lines?.lines().map(str::trim) {
+        if let Some(v) = line.strip_prefix("Preset:") {
+            name = Some(v.trim().to_string()).filter(|n| !n.is_empty());
+        } else if let Some(v) = line.strip_prefix("Custom_preset_module:") {
+            module = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("Custom_preset_data:") {
+            data = parse_hex_bytes(v);
+        }
+    }
+    Some(RfPreset { name: name?, module, data })
+}
+
+fn received_rf(received: Option<&str>) -> Option<RfModulation> {
+    match received {
+        Some(r) if r.eq_ignore_ascii_case("FM") => Some(RfModulation::FM),
+        Some(r) if r.eq_ignore_ascii_case("AM") => Some(RfModulation::AM),
+        _ => None,
+    }
+}
+
+/// The preset a `.sub` / `.fob` KAT Mobile writes for a capture carries, as desktop KAT's export
+/// does (`choose_export_preset`): its own preset verbatim, unless KAT sends it with another (an
+/// FM-only protocol received with OOK — a Flipper's `rx_raw` — goes out FSK); else the protocol's
+/// preset for the path that received it. A file of an FM protocol is never OOK.
+pub fn export_preset(req: &PresetRequest) -> PresetReply {
+    let own = own_preset(req.preset.as_deref());
+    let presets = req.protocol.as_deref().and_then(crate::protocols::protocol_info).map(|i| i.presets);
+    let preset = choose_export_preset(own.as_ref(), received_rf(req.received.as_deref()), presets);
+    let mut lines = vec![format!("Preset: {}", preset.name)];
+    if let (true, Some(data)) = (preset.is_custom(), &preset.data) {
+        let module = preset.module.as_deref().unwrap_or(CUSTOM_PRESET_MODULE);
+        lines.push(format!("Custom_preset_module: {module}"));
+        lines.push(format!("Custom_preset_data: {}", format_hex_bytes(data)));
+    }
+    let rf = preset.rf().map(|r| if r == RfModulation::FM { "FM" } else { "AM" }.to_string());
+    PresetReply { lines: lines.join("\n"), label: preset.label(), rf }
 }
 
 /// One transmission, ready for [tx_iq] and the radio.
@@ -207,13 +280,11 @@ pub struct TxPlan {
 
 /// Plan one transmission (desktop's `replay_capture`, `transmit_one_command` and `transmit_button`).
 pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
-    let received = match req.received.as_deref() {
-        Some(r) if r.eq_ignore_ascii_case("FM") => Some(RfModulation::FM),
-        Some(r) if r.eq_ignore_ascii_case("AM") => Some(RfModulation::AM),
-        _ => None,
-    };
+    let received = received_rf(req.received.as_deref());
     let presets = req.decode.as_ref().and_then(|d| crate::protocols::protocol_info(&d.protocol)).map(|i| i.presets);
-    let (preset, modulation) = choose_tx_preset(None, received, presets);
+    // The capture's own preset first (an imported file's: its deviation), as desktop KAT sends it.
+    let own = own_preset(req.preset.as_deref());
+    let (preset, modulation) = choose_tx_preset(own.as_ref(), received, presets);
     let (signal, button, sent) = match req.action.as_str() {
         "replay" => (pulses_of(&req.pulses)?, None, None),
         "next" | "button" => {
@@ -538,6 +609,19 @@ pub extern "system" fn Java_app_katmobile_NativeTx_nativePlan(mut env: JNIEnv, _
         Err(e) => PlanResult { ok: false, plan: None, error: Some(e) },
     };
     jstring_of(&mut env, json(&out))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_katmobile_NativeTx_nativeExportPreset(mut env: JNIEnv, _class: JClass, request: JString) -> jstring {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<PresetReply, String> {
+        let text = string_arg(&mut env, &request)?;
+        let request: PresetRequest = serde_json::from_str(&text).map_err(|e| format!("Invalid request: {e}"))?;
+        Ok(export_preset(&request))
+    }))
+    .unwrap_or_else(|_| Err("rejected".into()));
+    // "" tells the app to fall back to its own choice.
+    let text = result.map(|r| json(&r)).unwrap_or_default();
+    jstring_of(&mut env, text)
 }
 
 #[no_mangle]
