@@ -2,6 +2,33 @@ package app.katmobile
 
 import kotlin.math.*
 
+/** Keeps one actual IQ window from the strongest sampled part of each display interval. */
+internal class SpectrumWindow(private val unsigned:Boolean){
+    private val samples=ByteArray(2048)
+    private var best=-1L
+    fun clear(){best=-1L}
+    fun observe(data:ByteArray,length:Int){
+        var start=0
+        while(start+samples.size<=length){
+            var energy=0L
+            var i=start
+            while(i<start+samples.size){
+                val a=if(unsigned)(data[i].toInt() and 255)-128 else data[i].toInt()
+                val b=if(unsigned)(data[i+1].toInt() and 255)-128 else data[i+1].toInt()
+                energy+=a*a+b*b
+                i+=64
+            }
+            if(energy>best){best=energy;data.copyInto(samples,0,start,start+samples.size)}
+            start+=samples.size
+        }
+    }
+    fun finish():List<Float>{
+        if(best<0)return emptyList()
+        clear()
+        return Spectrum.fft(samples,unsigned=unsigned)
+    }
+}
+
 object Spectrum {
     fun fft(bytes:ByteArray,length:Int=bytes.size,unsigned:Boolean=false):List<Float>{
         val size=1024;if(length<size*2)return emptyList()

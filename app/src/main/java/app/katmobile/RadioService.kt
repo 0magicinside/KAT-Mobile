@@ -184,6 +184,7 @@ class RadioService:Service() {
         activeDeviceName=device.deviceName
         flipperReceiving=device.deviceName
         lastFrequency=frequency
+        Hub.lastRecognized.value=null
         Hub.status.value=RadioStatus(running=true,device=SdrDevices.displayName(device),radioKind=RadioKind.FLIPPER,frequency=frequency,message="Opening the Flipper Zero's console…")
         holdWakeLock()
         job=scope.launch{
@@ -253,6 +254,7 @@ class RadioService:Service() {
         activeDeviceName=device.deviceName
         activeSampleRate=rate
         activeIqFormat=if(kind==RadioKind.RTLSDR)IqFormat.CU8 else IqFormat.CS8
+        Hub.lastRecognized.value=null
         Hub.status.value=RadioStatus(running=true,device=SdrDevices.displayName(device),radioKind=kind,activeSampleRate=rate,frequency=s.frequency,message="Opening ${kind.label} USB reception…")
         holdWakeLock()
         job=scope.launch {
@@ -262,6 +264,7 @@ class RadioService:Service() {
                     radio=usb
                     val usbRate=usb.sampleRate(s)
                     val iqFormat=usb.iqFormat
+                    val displayWindow=SpectrumWindow(iqFormat.unsigned)
                     activeSampleRate=usbRate
                     activeIqFormat=iqFormat
                     val hopFrequencies=if(s.hopping)s.frequencies()else emptyList()
@@ -292,11 +295,23 @@ class RadioService:Service() {
                         try{
                             usb.read(hopping=s.hopping)receive@{chunk,n,generation->
                                 ensureActive()
+                                Hub.manualTune.getAndSet(null)?.let{target->
+                                    synchronized(fileLock){
+                                        if(s.hopping||recording!=null)Hub.notice.value="Stop hopping or IQ recording before tuning"
+                                        else{
+                                            usb.tune(Wire.liveCenter(target,usbRate));pendingFrequency.set(target);lastFrequency=target
+                                            Hub.settings.update{it.copy(frequency=target)}
+                                            Hub.status.update{it.copy(frequency=target)}
+                                            Hub.persist()
+                                        }
+                                    }
+                                }
                                 if(switching.get()||!usb.isCurrentGeneration(generation))return@receive
                                 pendingFrequency.getAndSet(null)?.let{target->
                                     // Only this RX thread owns the decoder; the timer never waits for it.
                                     engine!!.flush()
                                     lastFrequency=target
+                                    displayWindow.clear()
                                     val targetCenter=Wire.liveCenter(target,usbRate)
                                     engine=ReceivePipeline(s.copy(sampleRate=usbRate,frequency=target),(target-targetCenter).toDouble(),iqFormat,usb.kind.label,Hub::add)
                                 }
@@ -306,14 +321,15 @@ class RadioService:Service() {
                                         if(recorded+n>recordLimit||recordFile!!.usableSpace<100L*1024*1024){closeRecording();Hub.notice.value="IQ recording stopped: quota or low storage"}
                                         else{out.write(chunk,0,n);recorded+=n}
                                     }}
+                                    displayWindow.observe(chunk,n)
                                     engine!!.process(chunk,n)
                                     val now=SystemClock.elapsedRealtime()
                                     if(now-refresh>=200){
                                         val rateBps=intervalBytes*1000/(now-refresh).coerceAtLeast(1)
                                         // Hop owns frequency/status fields, so an in-flight block cannot overwrite them.
-                                        val power=engine!!.powerDb;val spectrum=Spectrum.fft(chunk,n,iqFormat.unsigned)
+                                        val power=engine!!.powerDb;val spectrum=displayWindow.finish()
                                         Hub.status.update{it.copy(bytes=bytes,bytesPerSecond=rateBps,
-                                            powerDb=power,spectrum=spectrum,recording=recordFile?.name.orEmpty(),recordingBytes=recorded)}
+                                            powerDb=power,spectrum=spectrum,spectrumCenter=Wire.liveCenter(lastFrequency,usbRate),recording=recordFile?.name.orEmpty(),recordingBytes=recorded)}
                                         refresh=now;intervalBytes=0
                                     }
                             }
@@ -323,7 +339,7 @@ class RadioService:Service() {
             }catch(_:CancellationException){}
             catch(e:Exception){Hub.log("RX stopped: ${e.message}");Hub.notice.value=e.message?:"USB reception interrupted"}
             finally{
-                runCatching{engine?.flush()}.onFailure{Hub.log("KAT DSP finalization: ${it.message}")};engine?.close();radio=null;closeRecording();Hub.status.value=Hub.status.value.copy(running=false,message="Reception stopped",bytesPerSecond=0,recording="")
+                Hub.manualTune.set(null);runCatching{engine?.flush()}.onFailure{Hub.log("KAT DSP finalization: ${it.message}")};engine?.close();radio=null;closeRecording();Hub.status.value=Hub.status.value.copy(running=false,message="Reception stopped",bytesPerSecond=0,recording="")
                 releaseWakeLock()
                 withContext(NonCancellable){Hub.flush()};if(!pausedForTx)stopSelf()
             }

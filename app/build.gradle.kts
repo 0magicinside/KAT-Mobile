@@ -31,8 +31,9 @@ android {
     buildTypes {
         // The instrumentation tests reset the saved session, so the debug build is a separate
         // ".qa" app; -PinspectPhone=true builds it under the real application ID instead.
-        debug { if (providers.gradleProperty("inspectPhone").orNull != "true") applicationIdSuffix = ".qa" }
+        debug { if (providers.gradleProperty("cookiePreview").isPresent) { applicationIdSuffix = ".cookie.qa"; versionNameSuffix = "-studio" } else if (providers.gradleProperty("inspectPhone").orNull != "true") applicationIdSuffix = ".qa" }
         release {
+            if (providers.gradleProperty("cookiePreview").isPresent) { applicationIdSuffix = ".cookie"; versionNameSuffix = "-studio" }
             isMinifyEnabled = false
             // Debug-signed until KAT Mobile has a release key. The release workflow signs with one
             // fixed debug key, so that releases can update each other.

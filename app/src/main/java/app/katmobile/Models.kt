@@ -118,7 +118,7 @@ data class RadioStatus(val running:Boolean=false,val device:String="No device",v
     val message:String="Connect HackRF or RTL-SDR using USB OTG",val frequency:Long=433_920_000,
     val hopIndex:Int=0,val hopTotal:Int=0,val hopSwitches:Long=0,
     val bytes:Long=0,val bytesPerSecond:Long=0,val gaps:Long=0,val powerDb:Float=-100f,
-    val spectrum:List<Float> = emptyList(),val recording:String="",val recordingBytes:Long=0,val transmitting:Boolean=false)
+    val spectrum:List<Float> = emptyList(),val spectrumCenter:Long=0L,val recording:String="",val recordingBytes:Long=0,val transmitting:Boolean=false)
 
 object StateFormat {
     val gson=Gson()

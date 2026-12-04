@@ -10,6 +10,10 @@ object Hub {
     val settings=MutableStateFlow(RadioSettings())
     val captures=MutableStateFlow<List<Capture>>(emptyList())
     // Session-only monitoring: never substitute a duplicate for the archived waveform.
+    val detections=kotlinx.coroutines.flow.MutableSharedFlow<Boolean>(extraBufferCapacity=32,onBufferOverflow=kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    val manualTune=java.util.concurrent.atomic.AtomicReference<Long?>(null)
+    val lastHeard=MutableStateFlow<Map<String,Long>>(emptyMap())
+    val lastRecognized=MutableStateFlow<Capture?>(null)
     val latestReception=MutableStateFlow<Capture?>(null)
     val status=MutableStateFlow(RadioStatus())
     val logs=MutableStateFlow<List<String>>(emptyList())
@@ -22,6 +26,8 @@ object Hub {
     val txMessage=MutableStateFlow("")
     /** The last Flipper Zero probe's lines (Settings, FLIPPER ZERO). */
     val flipperProbe=MutableStateFlow<List<String>>(emptyList())
+    internal var library:SignalLibrary?=null
+        private set
     private var vault:Vault?=null
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private var pending:Job?=null
@@ -47,7 +53,8 @@ object Hub {
     @Synchronized fun initialize(context:Context){
         if(vault!=null)return
         val v=Vault(context.applicationContext);vault=v
-        startLoad(v::load,v::keepAside)
+        library=SignalLibrary(context.applicationContext)
+        startLoad({v.load().also{state->runCatching{library?.migrate(state.captures)}.onFailure{notice.value="Signal library could not be opened: "+it.message}}},v::keepAside)
     }
     /** Read the saved session on a worker thread: on the main thread, the Keystore's AES-GCM and up to 32 MB of
      * JSON held the first screen for seconds on a full session, long enough for Android to report the app as not
@@ -77,6 +84,7 @@ object Hub {
     }
     /** Until the saved session is in (or could not be read). */
     suspend fun awaitLoaded(){load?.join()}
+    @Synchronized fun clearLog(){logs.value=emptyList()}
     @Synchronized fun log(text:String){logs.value=(logs.value+"${java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.US).format(java.util.Date())} $text").takeLast(200)}
     @Synchronized fun configure(s:RadioSettings){check(!loading.value){"The saved session is still opening"};check(!status.value.running&&!offlineBusy.value){"Stop reception or analysis before changing settings"};s.validate();settings.value=s;persist()}
     @Synchronized fun add(c:Capture){
@@ -95,6 +103,18 @@ object Hub {
             captures.value=bounded(captures.value+c)
             latestReception.value=c
         }
+        latestReception.value?.let{entry->runCatching{library?.put(entry,c.time)}.onFailure{notice.value="Signal not saved to library: "+it.message}}
+        if(!offlineBusy.value){
+            val entry=latestReception.value
+            if(entry!=null){
+                val liveReading=entry.copy(time=c.time,offsetHz=c.offsetHz)
+                    latestReception.value=liveReading
+                    if(entry.protocol.isNotBlank()&&!entry.protocol.equals("Unknown",true))lastRecognized.value=liveReading
+                val times=lastHeard.value
+                lastHeard.value=(if(times.size>=settings.value.maxCaptures)captures.value.mapNotNull{item->times[item.id]?.let{item.id to it}}.toMap() else times)+(entry.id to c.time)
+                detections.tryEmit(c.repeats==1 && entry.id==c.id && same==null)
+            }
+        }
         if(settings.value.autosave)persist()
     }
     /** A transmission went out. A rolling code's capture keeps the frame sent (desktop KAT's `store_sent_frame`), so the next press sends the code after. */
@@ -110,8 +130,8 @@ object Hub {
         log(txMessage.value)
         persist()
     }
-    @Synchronized fun delete(ids:Set<String>){removed=captures.value.filter{it.id in ids};captures.value=captures.value.filterNot{it.id in ids};persist()}
-    @Synchronized fun undo(){captures.value=bounded((captures.value+removed).distinctBy{it.id}.sortedBy{it.time});removed=emptyList();persist()}
+    @Synchronized fun delete(ids:Set<String>,all:Boolean=false){library?.hide(if(all)null else ids);if(all||lastRecognized.value?.id in ids)lastRecognized.value=null;removed=captures.value.filter{it.id in ids};captures.value=captures.value.filterNot{it.id in ids};persist()}
+    @Synchronized fun undo(){library?.hide(null,true);captures.value=bounded((captures.value+removed).distinctBy{it.id}.sortedBy{it.time});removed=emptyList();persist()}
     @Synchronized fun persist(){
         if(!readable)return
         // Never over a session still being read: once it is in.
@@ -123,14 +143,15 @@ object Hub {
     suspend fun flush(){load?.join();pending?.join();writer.withLock{if(readable)runCatching{vault?.save(Saved(settings.value,captures.value))}.onFailure{notice.value="Could not save: ${it.message}"}}}
     @Synchronized fun importCapture(c:Capture){
         // Imported metadata is kept as supplied; raw pulses never replace its saved counter.
-        captures.value=bounded(captures.value+c);persist()
+        library?.put(c);captures.value=bounded(captures.value+c);persist()
     }
-    @Synchronized fun restore(state:Saved){check(!status.value.running&&!offlineBusy.value){"Stop reception or the IQ analysis before importing a session"};state.settings.validate();generation++;settings.value=state.settings;captures.value=bounded(state.captures);latestReception.value=null;persist()}
+    @Synchronized fun restore(state:Saved){check(!status.value.running&&!offlineBusy.value){"Stop reception or the IQ analysis before importing a session"};state.settings.validate();library?.replace(state.captures);generation++;settings.value=state.settings;captures.value=bounded(state.captures);latestReception.value=null;lastRecognized.value=null;persist()}
     fun cancelAnalysis(){analysis?.cancel()}
     fun analyze(context:Context,uri:android.net.Uri){
         check(!status.value.running&&!offlineBusy.value){"Reception or analysis is already running"}
         offlineBusy.value=true
         analysis=scope.launch{
+            val batch=java.util.UUID.randomUUID().toString();var complete=false
             val s=settings.value;var receiver:ReceivePipeline?=null
             try{
                 val name=context.contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else""}.orEmpty().ifBlank{uri.lastPathSegment.orEmpty()}
@@ -139,20 +160,21 @@ object Hub {
                 val unsigned=name.endsWith(".cu8",true)
                 val iqFormat=if(unsigned)IqFormat.CU8 else IqFormat.CS8
                 val spec=StateFormat.iqSpec(name,s)
-                val engine=ReceivePipeline(s.copy(sampleRate=spec.rate,frequency=spec.target),spec.offsetHz,iqFormat,"IQ file",::add);receiver=engine
+                val counts=mutableMapOf<String,Int>();val measurements=mutableMapOf<String,SignalMeasurement>();var totalBytes=0L
+                val engine=ReceivePipeline(s.copy(sampleRate=spec.rate,frequency=spec.target),spec.offsetHz,iqFormat,"IQ file"){c->library?.put(c,heard=totalBytes*500/spec.rate,collection=batch);counts[c.protocol]=(counts[c.protocol]?:0)+1;measurements[c.protocol]=SignalMeasurement(c.heardFrequency,c.modulation,c.pulses.size,c.durationUs);add(c)};receiver=engine
                 status.value=RadioStatus(device="IQ file",activeSampleRate=spec.rate,frequency=engine.frequency,message="Analyzing: $name")
                 context.contentResolver.openInputStream(uri)!!.use{input->
                     val buffer=ByteArray(32768);var carry=0;var read=0L;var refreshed=0L
                     while(true){ensureActive();val n=input.read(buffer,carry,buffer.size-carry);if(n<0){require(carry==0){"The IQ file contains an incomplete sample pair"};break}
                         val all=n+carry;val length=all and -2;val odd=if(all%2==1)buffer[all-1]else 0.toByte()
-                        engine.process(buffer,length);read+=length
-                        if(System.currentTimeMillis()-refreshed>200){status.value=status.value.copy(bytes=read,powerDb=engine.powerDb,spectrum=Spectrum.fft(buffer,length,unsigned));refreshed=System.currentTimeMillis()}
+                        read+=length;totalBytes=read;engine.process(buffer,length)
+                        if(System.currentTimeMillis()-refreshed>200){status.value=status.value.copy(bytes=read,powerDb=engine.powerDb,spectrumCenter=spec.target-spec.offsetHz.toLong(),spectrum=Spectrum.fft(buffer,length,unsigned));refreshed=System.currentTimeMillis()}
                         carry=all%2;if(carry==1)buffer[0]=odd
                     }
-                };engine.flush();log("IQ analysis complete");status.value=status.value.copy(message="IQ analysis is complete")
+                };engine.flush();val previous=AnalysisHistory.read(context,uri)?.collection;AnalysisHistory.save(context,uri,AnalysisResult(name,totalBytes,spec.rate,spec.target,counts.toMap(),measurements.toMap(),batch,true));complete=true;previous?.let{library?.drop(it)};log("IQ analysis complete");status.value=status.value.copy(message="IQ analysis is complete")
             }catch(_:CancellationException){log("IQ analysis canceled")}
             catch(e:Exception){notice.value=e.message?:"Could not read the IQ file"}
-            finally{receiver?.close();offlineBusy.value=false;persist()}
+            finally{if(!complete)runCatching{library?.drop(batch)};receiver?.close();offlineBusy.value=false;persist()}
         }
     }
 }

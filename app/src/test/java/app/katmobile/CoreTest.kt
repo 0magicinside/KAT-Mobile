@@ -57,6 +57,26 @@ class CoreTest {
     @Test fun configurationContainsNoTransmitOrFirmwareWrites(){val plan=Wire.configuration(RadioSettings());assertFalse(plan.any{it.request in listOf(10,11,21)||it.request==1&&it.value==2});assertEquals(0,plan.first{it.request==1}.value)}
     @Test fun invalidHardwareSettingsAreRejected(){listOf(RadioSettings(lna=9),RadioSettings(vga=63),RadioSettings(sampleRate=1),RadioSettings(frequency=0),RadioSettings(bandwidth=20_000_000),RadioSettings(hopDwellMs=1)).forEach{assertTrue(runCatching{it.validate()}.isFailure)}}
     @Test fun frequencyInputIsExactAndBounded(){assertEquals(433_920_000,RadioSettings.mhz("433.92"));assertEquals(6_000_000_000,RadioSettings.mhz("6000"));assertTrue(runCatching{RadioSettings.mhz("6000.1")}.isFailure)}
+    @Test fun displayRetainsShortToneBetweenRefreshes(){
+        for(unsigned in listOf(false,true)){
+            val quiet=ByteArray(4096){if(unsigned)128.toByte() else 0}
+            val burst=quiet.copyOf()
+            for(i in 0 until 1024){
+                val phase=2*PI*128*i/1024
+                val bias=if(unsigned)128 else 0
+                burst[2048+i*2]=(bias+90*cos(phase)).toInt().toByte()
+                burst[2049+i*2]=(bias+90*sin(phase)).toInt().toByte()
+            }
+            val window=SpectrumWindow(unsigned)
+            window.observe(burst,burst.size);window.observe(quiet,quiet.size)
+            val bins=window.finish()
+            assertEquals(160,bins.indices.maxBy{bins[it]})
+            assertTrue(bins.max()>-6f)
+            window.observe(quiet,quiet.size)
+            assertTrue(window.finish().max() < -40f)
+            assertTrue(window.finish().isEmpty())
+        }
+    }
     @Test fun fftFindsSyntheticCarrierAtExpectedOffset(){val n=1024;val bytes=ByteArray(n*2);repeat(n){val phase=2*PI*32*it/n;bytes[it*2]=(cos(phase)*100).toInt().toByte();bytes[it*2+1]=(sin(phase)*100).toInt().toByte()};val bins=Spectrum.fft(bytes);assertEquals(256,bins.size);assertTrue(abs(bins.indices.maxBy{bins[it]}-136)<=1);assertTrue(bins.max()>-10f)}
     @Test fun zeroInputHasNoInventedSignal(){val captures=mutableListOf<Capture>();val engine=SignalEngine(RadioSettings(),captures::add);repeat(10){engine.process(ByteArray(16384))};engine.flush();assertTrue(captures.isEmpty());assertTrue(engine.powerDb<=-80)}
     @Test fun amBurstHasRealPulseDurationsAcrossUsbChunks(){

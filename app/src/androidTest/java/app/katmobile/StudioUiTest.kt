@@ -1,0 +1,167 @@
+package app.katmobile
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class StudioUiTest {
+    @get:Rule val compose=createAndroidComposeRule<MainActivity>()
+    @org.junit.Before fun requireQaPackage(){
+        val target=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.packageName
+        check(target in setOf("io.karazajac.katmobile.qa","io.karazajac.katmobile.cookie.qa")){"Studio tests require an isolated QA package"}
+    }
+    @Test fun appearanceSurvivesRecreation(){
+        compose.onNodeWithContentDescription("Display and alerts").performClick()
+        compose.onNodeWithTag("preview-Nightveil").performScrollTo().performClick()
+        compose.onNode(hasText("Receive limit:",substring=true)).performScrollTo().performClick()
+        compose.onNodeWithText("10").performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithContentDescription("Display and alerts").performClick()
+        compose.onNodeWithText("Theme: Nightveil").assertExists()
+        compose.onNodeWithText("Receive limit: 10").assertExists()
+        compose.onNodeWithTag("preview-Original").performScrollTo().performClick()
+        compose.onNodeWithText("Receive limit: 10").performScrollTo().performClick()
+        compose.onNodeWithText("6").performClick()
+        compose.onNodeWithText("Done").performClick()
+    }
+
+    @Test fun libraryKeepsWaveformAfterEvictionAndReopen(){
+        val ctx=compose.activity
+
+        compose.waitUntil(15000){!Hub.loading.value}
+        val prior=Hub.settings.value
+        val p=Capture(protocol="Princeton",pulses=listOf(Pulse(true,479),Pulse(false,1450)),source="LED fixture")
+        try{
+            Hub.configure(prior.copy(maxCaptures=10,ignoreDuplicates=false))
+            Hub.add(p)
+            repeat(16){n->Hub.add(Capture(protocol="Unknown",pulses=listOf(Pulse(true,800+n*50))))}
+            assertFalse(Hub.captures.value.any{it.id==p.id})
+            compose.onNodeWithContentDescription("Signals",useUnmergedTree=true).performClick()
+            compose.onNodeWithTag("protocol-group-Princeton").performClick()
+            compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+            compose.onNodeWithText("Export sub",ignoreCase=true).assertExists()
+            compose.onNodeWithText("Close").performClick()
+            SignalLibrary(ctx).use{store->
+                val saved=store.get(p.id)!!
+                assertEquals(StateFormat.rawSub(p),StateFormat.rawSub(saved))
+                assertEquals(StateFormat.captureJson(p,true),StateFormat.captureJson(saved,true))
+                assertTrue(store.rows("live","Princeton",null,false,100).any{it.id==p.id})
+            }
+        }finally{Hub.restore(Saved(prior))}
+    }
+    @Test fun liveRepeatReturnsToTopWithoutStoppingRx(){
+        compose.waitUntil(15000){!Hub.loading.value}
+        val prior=Hub.settings.value
+        val first=Capture(protocol="Princeton",source="LED fixture",pulses=listOf(Pulse(true,480),Pulse(false,1450)))
+        try{
+            compose.runOnIdle{
+                Hub.restore(Saved(prior));Hub.status.value=RadioStatus(running=true)
+                Hub.add(first);Hub.add(Capture(protocol="Other fixture",time=first.time+300,pulses=listOf(Pulse(true,150))))
+            }
+            compose.onNodeWithTag("receiver-feed").performScrollToNode(hasTestTag("protocol-group-Princeton"))
+            compose.runOnIdle{Hub.add(first.copy(id="repeat-fixture",time=first.time+450))}
+            compose.waitUntil(5000){compose.onAllNodes(hasText("×2") and hasAnyAncestor(hasTestTag("protocol-group-Princeton")),useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()}
+            assertTrue(Hub.status.value.running)
+            assertEquals("Princeton",Hub.library!!.rows("live","",null,true,1).single().protocol)
+            compose.onNodeWithContentDescription("Signals",useUnmergedTree=true).performClick()
+            compose.onNodeWithTag("protocol-group-Princeton").assertExists()
+            compose.onNodeWithText("1 capture · ×2",useUnmergedTree=true).assertExists()
+        }finally{compose.runOnIdle{Hub.status.value=RadioStatus();Hub.restore(Saved(prior))}}
+    }
+    @Test fun signalsLayoutIsIndependentAndPersists(){
+        compose.onNodeWithContentDescription("Display and alerts").performClick()
+        for(layout in listOf("Two columns","Compact list","Stacked cards")){
+            compose.onNode(hasText("Signals layout:",substring=true)).performScrollTo().performClick()
+            compose.onNode(hasText(layout) and hasAnyAncestor(isPopup())).performClick()
+        }
+        compose.onNodeWithText("Done").performClick()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithContentDescription("Display and alerts").performClick()
+        compose.onNodeWithText("Signals layout: Stacked cards").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Receive layout: Auto").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Signals layout: Stacked cards").performScrollTo().performClick()
+        compose.onNode(hasText("Follow Receive") and hasAnyAncestor(isPopup())).performClick()
+        compose.onNodeWithText("Done").performClick()
+    }
+    @Test fun compareSelectedKnownRecordings(){
+        compose.waitUntil(15000){!Hub.loading.value}
+        val prior=Hub.settings.value
+        try{
+            compose.runOnIdle{
+                Hub.restore(Saved(prior.copy(ignoreDuplicates=false)))
+                Hub.add(Capture(protocol="Princeton",pulses=listOf(Pulse(true,400),Pulse(false,1200))))
+                Hub.add(Capture(protocol="Princeton",pulses=listOf(Pulse(true,300),Pulse(false,900))))
+                Hub.add(Capture(protocol="Unknown",pulses=listOf(Pulse(true,800))))
+            }
+            compose.onNodeWithContentDescription("Signals",useUnmergedTree=true).performClick()
+            compose.onNodeWithText("Known").performClick()
+            compose.onNodeWithText("Compare").performClick()
+            compose.waitUntil(5000){compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().size==2}
+            compose.onAllNodesWithTag("capture-row")[0].performClick()
+            compose.onAllNodesWithTag("capture-row")[1].performClick()
+            compose.onNodeWithText("Compare recordings").assertExists()
+            compose.waitUntil(5000){compose.onAllNodesWithText("Shared axis",substring=true).fetchSemanticsNodes().size==1}
+        }finally{compose.runOnIdle{Hub.restore(Saved(prior))}}
+    }
+    @Test fun archiveConfirmAndClearLog(){
+        val ctx=compose.activity
+
+        val dir=File(ctx.getExternalFilesDir(null),"recordings").apply{mkdirs()}
+        val file=File.createTempFile("archive-confirm-", ".cs8",dir)
+        val side=File(file.path+".json").apply{writeText("{}")}
+        try{
+            compose.onNodeWithContentDescription("Archive",useUnmergedTree=true).performClick()
+            compose.onNodeWithText("Delete").performScrollTo().performClick()
+            compose.onNodeWithText("No").performClick()
+            assertTrue(file.exists()&&side.exists())
+            Hub.log("USB test entry")
+            compose.onNodeWithText("Clear log").performScrollTo().performClick()
+            assertTrue(Hub.logs.value.isEmpty()&&file.exists())
+            compose.onNodeWithText("Delete").performScrollTo().performClick()
+            compose.onNodeWithText("Yes, delete").performClick()
+            assertFalse(file.exists()||side.exists())
+        }finally{file.delete();side.delete()}
+    }
+    @Test fun settingsCatalogAndResetConfirmation(){
+        compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
+        val list=compose.onNodeWithTag("settings-list")
+        list.performScrollToNode(hasText("View supported protocols"))
+        compose.onNodeWithText("View supported protocols").performClick()
+        compose.onNodeWithText("Search protocols").performTextInput("Princeton")
+        compose.onNode(hasText("Princeton",ignoreCase=true) and !hasSetTextAction()).assertExists()
+        compose.onNodeWithText("Close").performClick()
+        list.performScrollToNode(hasText("Restore defaults"))
+        compose.onNodeWithText("Restore defaults").performClick()
+        compose.onNodeWithText("Restore default settings?").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+    }
+    @Test fun archiveShowsCompletedAnalysisAfterReopening(){
+        val context=compose.activity
+
+        val dir=File(context.getExternalFilesDir(null),"recordings").apply{mkdirs()}
+        val file=File(dir,"kat_433920000Hz_2000000sps_studio_test.cs8")
+        val uri=Uri.fromFile(file)
+        try{
+            file.writeBytes(ByteArray(8192))
+            compose.onNodeWithContentDescription("Archive",useUnmergedTree=true).performClick()
+            compose.onNodeWithText("Analyze").performClick()
+            compose.waitUntil(10000){AnalysisHistory.read(context,uri)!=null}
+            compose.onNodeWithText("View analysis").performClick()
+            compose.onNodeWithText("No signals detected in this recording.").assertExists()
+            compose.onNodeWithText("Close").performClick()
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithContentDescription("Archive",useUnmergedTree=true).performClick()
+            compose.onNodeWithText("View analysis").assertExists()
+            assertEquals(8192L,AnalysisHistory.read(context,uri)!!.bytes)
+        }finally{file.delete();AnalysisHistory.remove(context,uri)}
+    }
+}
