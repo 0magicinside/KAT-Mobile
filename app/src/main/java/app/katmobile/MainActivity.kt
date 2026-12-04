@@ -157,7 +157,9 @@ class MainActivity:ComponentActivity(){
     DisposableEffect(context,lifecycle){
         val watcher=object:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){refreshRadios()}}
         val actions=IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED).apply{addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)}
-        androidx.core.content.ContextCompat.registerReceiver(context,watcher,actions,androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+        // Both are broadcasts only the system sends, and a receiver that is not exported still gets the system's:
+        // no other app needs to reach this one.
+        androidx.core.content.ContextCompat.registerReceiver(context,watcher,actions,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         refreshRadios()
         val observer=androidx.lifecycle.LifecycleEventObserver{_,event->if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME)refreshRadios()}
         lifecycle.addObserver(observer)
