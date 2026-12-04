@@ -2,6 +2,46 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.38.0] - 2026-12-04
+
+Live burst frequencies, a signal library that keeps every capture, waveform comparison and saved IQ
+analyses, contributed by CooKie (@viruskrew, #3), who wrote KAT Mobile.
+
+### Added
+
+- **The frequency each press was heard on.** Receive and a signal's details show the carrier the
+  receiver measured (AM) or the burst's centre (FM); the details also say where the receiver was
+  tuned.
+- **A live feed.** While RX runs, a new burst or a repeat moves to the top with its last-heard time
+  and its reception count, and LAST RECOGNIZED keeps the last named protocol in view when an unknown
+  signal comes in.
+- **Spectrum and waterfall.** Between two screen refreshes the display keeps the strongest IQ window,
+  so a short burst shows up. Peak hold; tap the trace for a marker (frequency, dBFS, level above the
+  noise floor) and tune to it; the axis shows the real frequencies; both plots can be resized; three
+  waterfall palettes.
+- **Tuning.** Tap the frequency to type one in MHz, step by 1, 10 or 100 kHz, or recall a named
+  favourite. The receiver retunes while running, except while hopping, recording IQ or on a Flipper.
+- **Signal library.** Every capture stays on the phone after it leaves the recent session: search it
+  by protocol, group it, filter known and unknown signals, and reopen a capture to export it as SUB or
+  JSON again. Protocol, frequency and time are stored as they are, for searching; the waveform is
+  encrypted with the session's Android Keystore key. The saved session is copied in on the first start.
+- **Compare two captures** on one time axis, with their pulse counts and lengths.
+- **IQ archive.** The recording time left and the time recorded; an analysis is saved and can be
+  reopened (detections by protocol, an approximate timeline); deleting a recording asks first and
+  removes its analysis; an activity log that can be cleared.
+- **Appearance and alerts.** Original, Nightveil and Custom themes; colours for recognised and unknown
+  signals; the Barlow Semi Condensed and IBM Plex Mono fonts (SIL Open Font License, both licences in
+  the app); three shortcuts; an optional sound and vibration for every detection or new signals only
+  (the app now holds the VIBRATE permission); separate layouts for Receive and Signals, and the live
+  list beside the receiver on a wide screen.
+- **Settings** can be searched, radio settings can save themselves, and Restore defaults asks first.
+  **About** is a tab of its own, with the release notes and links to the site and the repository.
+
+### Changed
+
+- The USB attach/detach watcher is registered as not exported: those broadcasts come from the system
+  only, and no other app needs to reach it.
+
 ## [1.37.4] - 2026-12-03
 
 FM remotes are read, written and sent FSK (KAT 1.37.4's core, and the app's own file handling).

@@ -581,6 +581,8 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Live frequencies, a signal library and IQ analysis",color=Green,fontWeight=FontWeight.Bold)
+        Text("By CooKie. Receive shows the carrier or burst centre each press was heard on, and the spectrum keeps short bursts, with peak hold, a marker and tuning to it. Every capture stays in an encrypted library on the phone after it leaves the recent session: search it, group it by protocol, compare two waveforms, export one again. IQ analyses are saved and can be reopened. Themes, detection alerts, shortcuts, searchable settings and an About tab.")
         Text("KAT 1.34.4's receive core",color=Green,fontWeight=FontWeight.Bold)
         Text("Updated to KAT 1.34.4's core. KAT 1.34.4 transmits at the captured remote's clock and keeps the Fiat V1 key the same across a counter wrap, both on the desktop; KAT Mobile tracks the same receive core.")
         Text("Faster start with a big saved session",color=Green,fontWeight=FontWeight.Bold)
