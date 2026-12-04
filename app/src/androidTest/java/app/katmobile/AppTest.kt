@@ -37,16 +37,18 @@ class AppTest {
     @Test fun monitoringUpdatesAcrossTabsAndIncludesDuplicates(){
         val first=Capture(protocol="Monitor A",pulses=listOf(Pulse(true,400),Pulse(false,800)))
         compose.runOnIdle{Hub.add(first)}
+        compose.onNodeWithTag("receiver-feed").performScrollToNode(hasTestTag("latest-reception"))
         compose.onNodeWithTag("latest-reception").onChildren().filterToOne(hasText("Monitor A",substring=true)).assertExists()
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
         val second=Capture(protocol="Monitor B",pulses=listOf(Pulse(true,600),Pulse(false,1200)))
         compose.runOnIdle{Hub.add(second)}
-        compose.onNodeWithTag("protocol-group-Monitor B").assertExists()
+        compose.waitUntil(5000){compose.onAllNodesWithTag("protocol-group-Monitor B").fetchSemanticsNodes().isNotEmpty()}
         val duplicate=second.copy(id="monitor-duplicate",time=second.time+1000)
         // The latest reception is the entry the repeat joined (a send from it advances that entry; the
         // repeat's own copy is in no list).
-        compose.runOnIdle{Hub.add(duplicate);assertEquals(2,Hub.captures.value.size);assertEquals(2,Hub.captures.value.last().repeats);assertEquals(Hub.captures.value.last(),Hub.latestReception.value);assertEquals(second.pulses,Hub.captures.value.last().pulses)}
+        compose.runOnIdle{Hub.add(duplicate);assertEquals(2,Hub.captures.value.size);assertEquals(2,Hub.captures.value.last().repeats);assertEquals(Hub.captures.value.last().id,Hub.latestReception.value?.id);assertEquals(duplicate.time,Hub.latestReception.value?.time);assertEquals(second.pulses,Hub.captures.value.last().pulses)}
         compose.onNodeWithText("Receive",useUnmergedTree=true).performClick()
+        compose.onNodeWithTag("receiver-feed").performScrollToNode(hasTestTag("latest-reception"))
         compose.onNodeWithTag("latest-reception").assertIsDisplayed()
         compose.onNodeWithText("Details",useUnmergedTree=true).performClick()
         compose.onNodeWithText("Monitor B · HackRF",substring=true).assertExists()
@@ -54,11 +56,12 @@ class AppTest {
         capture("07-monitoring")
     }
     @Test fun englishAboutShowsKaraThanksAndReleaseNotes(){
-        compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
-        compose.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("kara-thanks"))
+        compose.onNodeWithContentDescription("About",useUnmergedTree=true).performClick()
+        compose.onNodeWithTag("about-list").performScrollToNode(hasTestTag("kara-thanks"))
         compose.onNodeWithTag("kara-thanks").assertIsDisplayed()
         capture("08-kara-thanks")
-        compose.onNodeWithTag("settings-list").performScrollToNode(hasText("What's new"))
+        compose.onNodeWithTag("about-list").performScrollToNode(hasText("What's new"))
+        compose.onNodeWithText("Explore KAT Mobile on GitHub ↗").assertHasClickAction()
         compose.onNodeWithText("What's new").performClick()
         compose.onNodeWithText("What's new · ${BuildConfig.VERSION_NAME}").assertExists()
         compose.onNodeWithText("English edition").assertExists()
@@ -69,9 +72,9 @@ class AppTest {
     @Test fun navigationAndSettingsAreUsable(){
         compose.onNodeWithText("Start RX").assertIsDisplayed();capture("01-receiver")
         compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
-        capture("02-settings");compose.onNodeWithText("Frequency (MHz)").assertExists()
+        capture("02-settings");compose.onNodeWithTag("settings-list").performScrollToNode(hasText("Frequency (MHz)"))
         compose.onNodeWithTag("settings-list").performScrollToNode(hasText("TX power: 47 dB + amp"));compose.onNodeWithText("TX power: 47 dB + amp").assertExists()
-        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Signals (0)").assertExists()
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("No matching recordings").assertExists()
         compose.onNodeWithText("Archive",useUnmergedTree=true).performClick();compose.onNodeWithText("IQ archive").assertExists()
     }
     @Test fun noUsbDeviceCannotBecomeFakeLiveReception(){
@@ -110,6 +113,12 @@ class AppTest {
             compose.waitUntil(10000){!Hub.offlineBusy.value&&Hub.captures.value.isNotEmpty()}
             assertFalse(Hub.status.value.running);assertTrue(Hub.captures.value.all{it.source=="IQ file"})
             assertTrue(Hub.captures.value.any{it.modulation=="AM"&&it.pulses.size>=30&&it.protocol.split(" + ").contains("Princeton")})
+            val result=requireNotNull(AnalysisHistory.read(compose.activity,android.net.Uri.fromFile(file)))
+            val batch=requireNotNull(result.collection)
+            val rows=Hub.library!!.rows(batch,"Princeton",null,false,20)
+            assertTrue(rows.isNotEmpty())
+            val frame=Hub.library!!.get(rows.first().id,batch)!!
+            assertTrue(StateFormat.rawSub(frame).contains("RAW_Data:"))
             compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();capture("06-iq-recognized")
         }finally{file.delete()}
     }
@@ -247,12 +256,11 @@ class AppTest {
             Hub.importCapture(Capture(time=stamp,protocol="Unknown",pulses=listOf(Pulse(true,230),Pulse(false,450))))
         }
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
-        compose.onNodeWithText("Signals (82)").assertExists()
+        compose.onNodeWithText("80 captures",substring=true).assertExists()
         compose.onNodeWithTag("protocol-group-Nexus / TFA TH").assertExists()
         compose.onNodeWithTag("protocol-group-Princeton").assertExists();capture("08-protocol-groups")
         compose.onNodeWithTag("protocol-group-Nexus / TFA TH").performClick()
-        compose.onNodeWithText("80 captures",substring=true).assertExists()
-        compose.onNodeWithText("Nexus / TFA TH").assertExists()
+        compose.onAllNodesWithTag("capture-row").onFirst().assertExists()
         compose.onNodeWithText("Princeton").assertDoesNotExist()
         capture("09-group-records")
         compose.onAllNodesWithTag("capture-row").onFirst().performClick()

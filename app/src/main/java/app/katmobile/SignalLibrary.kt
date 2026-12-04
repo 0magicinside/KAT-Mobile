@@ -1,0 +1,112 @@
+package app.katmobile
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Waveforms stay on disk. Search reads indexed headers only. */
+internal data class LibraryRow(val id:String,val protocol:String,val heard:Long,val frequency:Long,val count:Int,val hits:Long)
+
+internal class SignalLibrary(context:Context):SQLiteOpenHelper(context,"signals.db",null,2){
+    val revision=MutableStateFlow(0L)
+    private val vault=Vault(context)
+    init { setWriteAheadLoggingEnabled(true) }
+    override fun onCreate(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE records(collection TEXT,id TEXT,protocol TEXT,heard INTEGER,freq INTEGER,payload BLOB,deleted INTEGER DEFAULT 0,hits INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(collection,id))")
+        db.execSQL("CREATE INDEX signal_order ON records(collection,deleted,heard DESC)")
+        db.execSQL("CREATE INDEX signal_protocol ON records(collection,protocol,heard DESC)")
+        db.execSQL("CREATE TABLE migrations(name TEXT PRIMARY KEY)")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,old:Int,new:Int){
+        if(old<2){
+            db.execSQL("ALTER TABLE records ADD COLUMN hits INTEGER NOT NULL DEFAULT 1")
+            db.rawQuery("SELECT id,collection FROM records WHERE collection='live'",null).use{rows->
+                while(rows.moveToNext()){
+                    val id=rows.getString(0);val collection=rows.getString(1)
+                    val capture=readCapture(db,id,collection,visibleOnly=false)?:continue
+                    if(capture.repeats>1)db.execSQL("UPDATE records SET hits=? WHERE id=? AND collection=?",arrayOf(capture.repeats,id,collection))
+                }
+            }
+        }
+    }
+    private fun values(collection:String,c:Capture,heard:Long)=ContentValues().apply{
+        put("collection",collection);put("id",c.id);put("protocol",c.protocol);put("heard",heard);put("freq",c.heardFrequency)
+        put("hits",c.repeats.coerceAtLeast(1));put("payload",vault.seal(StateFormat.gson.toJson(c).toByteArray()))
+    }
+    fun put(c:Capture,heard:Long=c.time,collection:String="live"){
+        writableDatabase.insertWithOnConflict("records",null,values(collection,c,heard),SQLiteDatabase.CONFLICT_REPLACE).also{check(it!=-1L)}
+        revision.value++
+    }
+    private fun transaction(action:(SQLiteDatabase)->Unit){
+        val db=writableDatabase
+        db.beginTransaction()
+        try{action(db);db.setTransactionSuccessful()}finally{db.endTransaction()}
+        revision.value++
+    }
+    fun migrate(captures:List<Capture>)=transaction{db->
+        val done=db.rawQuery("SELECT name FROM migrations LIMIT 1",null).use{it.moveToFirst()}
+        if(!done){
+            captures.forEach{db.insertWithOnConflict("records",null,values("live",it,it.time),SQLiteDatabase.CONFLICT_IGNORE)}
+            db.execSQL("INSERT INTO migrations VALUES ('session')")
+        }
+    }
+    fun replace(captures:List<Capture>)=transaction{db->
+        db.delete("records","collection='live'",null)
+        captures.forEach{db.insertOrThrow("records",null,values("live",it,it.time))}
+    }
+    fun hide(ids:Set<String>?,undo:Boolean=false)=transaction{db->
+        if(undo)db.execSQL("UPDATE records SET deleted=0 WHERE collection='live' AND deleted=1")
+        else{
+            db.delete("records","collection='live' AND deleted=1",null)
+            if(ids==null)db.execSQL("UPDATE records SET deleted=1 WHERE collection='live'")
+            else ids.forEach{db.execSQL("UPDATE records SET deleted=1 WHERE collection='live' AND id=?",arrayOf(it))}
+        }
+    }
+    fun drop(collection:String){require(collection!="live");writableDatabase.delete("records","collection=?",arrayOf(collection))}
+    fun get(id:String,collection:String="live"):Capture? {
+        // Android CursorWindow can be smaller than a long RAW waveform. Read chunks
+        // in one snapshot so a repeat arriving during export cannot mix two versions.
+        val db=readableDatabase
+        db.beginTransactionNonExclusive()
+        try{
+            val capture=readCapture(db,id,collection,true)
+            db.setTransactionSuccessful()
+            return capture
+        }finally{db.endTransaction()}
+    }
+    private fun readCapture(db:SQLiteDatabase,id:String,collection:String,visibleOnly:Boolean):Capture?{
+            val args=arrayOf(id,collection)
+            val visibility=if(visibleOnly)" AND deleted=0" else ""
+            val length=db.rawQuery("SELECT length(payload) FROM records WHERE id=? AND collection=?"+visibility,args).use{
+                if(!it.moveToFirst())return null
+                it.getInt(0)
+            }
+            val bytes=ByteArray(length)
+            var offset=0
+            while(offset<length){
+                val part=db.rawQuery("SELECT substr(payload,?,524288) FROM records WHERE id=? AND collection=?",arrayOf((offset+1).toString(),id,collection)).use{it.moveToFirst();it.getBlob(0)}
+                check(part.isNotEmpty());part.copyInto(bytes,offset);offset+=part.size
+            }
+            return StateFormat.gson.fromJson(String(vault.open(bytes)),Capture::class.java)
+    }
+    fun rows(collection:String,search:String,protocol:String?,group:Boolean,limit:Int,kind:String="All"):List<LibraryRow>{
+        val filter=if(protocol==null)"instr(lower(protocol),lower(?))>0" else "protocol=?"
+        val fields=if(group)"'',protocol,MAX(heard),freq,COUNT(*),SUM(hits)" else "id,protocol,heard,freq,1,hits"
+        val classification=when(kind){
+            "Known"->" AND lower(trim(protocol)) NOT IN ('','unknown')"
+            "Unknown"->" AND lower(trim(protocol)) IN ('','unknown')"
+            else->""
+        }
+        val grouping=if(group)" GROUP BY protocol" else ""
+        val sql="SELECT $fields FROM records WHERE collection=? AND deleted=0 AND $filter$classification$grouping ORDER BY 3 DESC,2,1 LIMIT ?"
+        return readableDatabase.rawQuery(sql,arrayOf(collection,protocol?:search,limit.toString())).use{cur->
+            buildList{while(cur.moveToNext())add(LibraryRow(cur.getString(0),cur.getString(1),cur.getLong(2),cur.getLong(3),cur.getInt(4),cur.getLong(5)))}
+        }
+    }
+    fun timeline(collection:String,page:Int):List<LibraryRow> =
+        readableDatabase.rawQuery("SELECT id,protocol,heard,freq FROM records WHERE collection=? AND deleted=0 ORDER BY heard,rowid LIMIT 51 OFFSET ?",arrayOf(collection,(page*50).toString())).use{cur->
+            buildList{while(cur.moveToNext())add(LibraryRow(cur.getString(0),cur.getString(1),cur.getLong(2),cur.getLong(3),1,1))}
+        }
+}

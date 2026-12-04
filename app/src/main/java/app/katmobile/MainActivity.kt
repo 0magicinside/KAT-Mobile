@@ -1,5 +1,7 @@
 package app.katmobile
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import android.app.PendingIntent
 import android.content.*
 import android.hardware.usb.UsbManager
@@ -44,12 +46,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.*
 
-private val Green=Color(0xFF60EBA9)
-private val Cyan=Color(0xFF65CFFF)
-private val Bg=Color(0xFF070D10)
-private val Panel=Color(0xFF101C23)
-private val Dim=Color(0xFF8FA5AF)
-private val colors=darkColorScheme(primary=Green,onPrimary=Bg,secondary=Cyan,background=Bg,surface=Panel,onSurface=Color(0xFFE5F0F2),onBackground=Color(0xFFE5F0F2))
 private fun frequency(hz:Long)="%.3f MHz".format(Locale.US,hz/1e6)
 private fun time(ms:Long)=SimpleDateFormat("HH:mm:ss",Locale.getDefault()).format(Date(ms))
 private fun dateTime(ms:Long)=SimpleDateFormat("dd.MM.yyyy. · HH:mm:ss",Locale.getDefault()).format(Date(ms))
@@ -75,7 +71,7 @@ class MainActivity:ComponentActivity(){
         val filter=IntentFilter().apply{addAction(permissionAction);addAction(txPermissionAction);addAction(probePermissionAction)}
         androidx.core.content.ContextCompat.registerReceiver(this,receiver,filter,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         // The saved session is read off the main thread (Hub.startLoad); nothing can change it until it is in.
-        setContent{MaterialTheme(colorScheme=colors){val opening by Hub.loading.collectAsStateWithLifecycle();if(opening)Opening() else App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe)}}
+        setContent{InstrumentTheme{val opening by Hub.loading.collectAsStateWithLifecycle();if(opening)Opening() else App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe)}}
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
     private fun startRadio(){
@@ -128,7 +124,11 @@ class MainActivity:ComponentActivity(){
 }
 
 @Composable private fun Frame(title:String,modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
-    Surface(color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Color(0xFF243B45)),modifier=modifier){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){Text(title,color=Cyan,fontSize=12.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold);content()}}
+    Column(modifier.fillMaxWidth().background(Panel,RoundedCornerShape(6.dp)).padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Spacer(Modifier.size(3.dp,12.dp).background(Cyan));Text(title,color=Cyan,fontSize=11.sp,letterSpacing=1.2.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold)
+        };content()
+    }
 }
 
 @Composable private fun App(
@@ -146,12 +146,40 @@ class MainActivity:ComponentActivity(){
     val deviceChoices by deviceChoicesFlow.collectAsStateWithLifecycle()
     val context=androidx.compose.ui.platform.LocalContext.current
     val scope=rememberCoroutineScope()
-    var tab by remember{mutableIntStateOf(0)}
+    val look=LocalLook.current
+    val update=LocalUpdate.current
+    var quick by rememberSaveable{mutableStateOf(false)}
+    val manager=remember{context.getSystemService(UsbManager::class.java)}
+    var radios by remember{mutableStateOf(SdrDevices.devices(manager))}
+    val attached=radios.isNotEmpty()
+    fun refreshRadios(){radios=SdrDevices.devices(manager)}
+    val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(context,lifecycle){
+        val watcher=object:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){refreshRadios()}}
+        val actions=IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED).apply{addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)}
+        androidx.core.content.ContextCompat.registerReceiver(context,watcher,actions,androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+        refreshRadios()
+        val observer=androidx.lifecycle.LifecycleEventObserver{_,event->if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME)refreshRadios()}
+        lifecycle.addObserver(observer)
+        onDispose{context.unregisterReceiver(watcher);lifecycle.removeObserver(observer)}
+    }
+    val alerts=rememberUpdatedState(look)
+    LaunchedEffect(Unit){Hub.detections.collect{isNew->val a=alerts.value;if(!a.unique||isNew)alertSignal(context,a)}}
+    if(quick)AlertDialog(onDismissRequest={quick=false},title={Text("Display & alerts")},text={Column(Modifier.verticalScroll(rememberScrollState())){AppearanceControls()}},confirmButton={TextButton(onClick={quick=false}){Text("Done")}})
+    var tab by rememberSaveable{mutableIntStateOf(0)}
     val focusManager=LocalFocusManager.current
-    var protocolFilter by remember{mutableStateOf<String?>(null)}
-    var protocolSearch by remember{mutableStateOf("")}
-    val grouped=remember(captures){captureGroups(captures)}
-    fun openProtocol(name:String){focusManager.clearFocus();protocolFilter=name;tab=1}
+    var kind by rememberSaveable{mutableStateOf("All")}
+    var comparing by rememberSaveable{mutableStateOf(false)}
+    var firstId by rememberSaveable{mutableStateOf<String?>(null)}
+    var secondId by rememberSaveable{mutableStateOf<String?>(null)}
+    if(firstId!=null&&secondId!=null)CompareView(firstId!!,secondId!!){secondId=null;firstId=null;comparing=false}
+    var protocolFilter by rememberSaveable{mutableStateOf<String?>(null)}
+    var protocolSearch by rememberSaveable{mutableStateOf("")}
+    val seen by Hub.lastHeard.collectAsStateWithLifecycle()
+    val ordered=remember(captures,seen){captures.map{c->seen[c.id]?.let{c.copy(time=it)}?:c}.sortedByDescending{it.time}}
+    val homeRows=ordered
+    val homeGroups=if(tab==0&&look.groups)Hub.library?.let{liveLibraryRows(it,"live","",null,true,look.home)}.orEmpty() else emptyList()
+    fun openProtocol(name:String){focusManager.clearFocus();protocolFilter=name;kind="All";comparing=false;firstId=null;tab=1}
     var selected by remember{mutableStateOf<Capture?>(null)}
     BackHandler(enabled=tab==1&&protocolFilter!=null&&selected==null){protocolFilter=null}
     var clear by remember{mutableStateOf(false)}
@@ -213,37 +241,66 @@ class MainActivity:ComponentActivity(){
             Column(Modifier.weight(1f)){Text(SdrDevices.displayName(d),color=Green);Text(when(k){RadioKind.HACKRF->"RX + TX · CS8";RadioKind.FLIPPER->"RX + TX · pulses from its command line";else->"RX only · CU8"},color=Dim,fontSize=11.sp)}
         }}
     }},confirmButton={TextButton(onClick=dismissDevices){Text("Cancel")}})
-    if(clear)AlertDialog(onDismissRequest={clear=false},title={Text("Clear signal history?")},text={Text("Clears captured signal history. Settings and IQ files are retained.")},confirmButton={TextButton(onClick={Hub.delete(captures.map{it.id}.toSet());selected=null;clear=false}){Text("Delete")}},dismissButton={TextButton(onClick={clear=false}){Text("Cancel")}})
+    var pickFrequency by rememberSaveable{mutableStateOf(false)}
+    var peakHold by rememberSaveable{mutableStateOf(false)}
+    val lastKnown by Hub.lastRecognized.collectAsStateWithLifecycle()
+    val canTune=!offline&&!status.transmitting&&(!status.running||(!s.hopping&&status.radioKind!=RadioKind.FLIPPER&&status.recording.isBlank()))
+    fun tuneTo(hz:Long){if(canTune&&hz in 1_000_000L..6_000_000_000L){if(status.running)Hub.manualTune.set(hz) else Hub.configure(s.copy(frequency=hz))}}
+    var showFavorites by rememberSaveable{mutableStateOf(false)}
+    if(showFavorites)AlertDialog(
+        onDismissRequest={showFavorites=false},title={Text("Favorite frequencies")},
+        text={Column(Modifier.verticalScroll(rememberScrollState())){
+            if(look.favorites.isEmpty())Text("Save a named frequency in Tune receiver to see it here.")
+            look.favorites.forEach{station->TextButton(onClick={tuneTo(station.hz);showFavorites=false},enabled=canTune){
+                Text(station.name+"  ·  "+mhzLabel(station.hz)+" MHz")
+            }}
+        }},confirmButton={TextButton(onClick={showFavorites=false;pickFrequency=true}){Text("Manage frequencies")}},
+        dismissButton={TextButton(onClick={showFavorites=false}){Text("Close")}})
+    if(pickFrequency)FrequencyPicker(if(status.running)status.frequency else s.frequency,{pickFrequency=false}){hz->
+        tuneTo(hz)
+        pickFrequency=false
+    }
+    var archivedId by rememberSaveable{mutableStateOf<String?>(null)}
+    archivedId?.let{id->ArchivedRecord("live",id){archivedId=null}}
+    if(clear)AlertDialog(onDismissRequest={clear=false},title={Text("Clear signal history?")},text={Text("Clears captured signal history. Settings and IQ files are retained.")},confirmButton={TextButton(onClick={Hub.delete(captures.map{it.id}.toSet(),all=true);selected=null;clear=false}){Text("Delete")}},dismissButton={TextButton(onClick={clear=false}){Text("Cancel")}})
     if(sessionImport!=null)AlertDialog(onDismissRequest={sessionImport=null},title={Text("Import a saved session?")},text={Text("Replaces the current signal history and settings with the contents of the file.")},confirmButton={TextButton(onClick={
         // A notice, not a crash: restore refuses while reception or an IQ analysis runs.
         try{Hub.restore(sessionImport!!);Hub.notice.value="Import complete"}catch(e:Exception){Hub.notice.value=e.message?:"The session was not imported"};sessionImport=null}){Text("Import")}},dismissButton={TextButton(onClick={sessionImport=null}){Text("Cancel")}})
-    if(selected!=null){val c=captures.firstOrNull{it.id==selected?.id}?:selected!!;AlertDialog(onDismissRequest={selected=null},title={Text("Signal details",fontFamily=FontFamily.Monospace)},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("${frequency(c.frequency)} · ${c.modulation}\n${c.protocol} · ${c.source}",color=Cyan)
+    if(selected!=null){val c=captures.firstOrNull{it.id==selected?.id}?:selected!!;AlertDialog(onDismissRequest={selected=null},title={Text("Signal details",fontFamily=MeterFont)},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Text("${captureChannel(c)} · ${c.modulation}\n${c.protocol} · ${c.source}",color=Cyan)
         Text("Received: ${dateTime(c.time)}",color=Dim,fontSize=12.sp)
-        Text("${c.pulses.size} pulses · ${c.durationUs/1000.0} ms · ×${c.repeats}",fontFamily=FontFamily.Monospace,fontSize=12.sp)
+        Text("${c.pulses.size} pulses · ${c.durationUs/1000.0} ms · ×${c.repeats}",fontFamily=MeterFont,fontSize=12.sp)
         if(c.recognition.isNotBlank())Text(c.recognition,color=Green,fontSize=12.sp)
-        if(c.heardFrequency!=c.frequency)Text("Heard at ${frequency(c.heardFrequency)}, where it is sent",color=Dim,fontSize=12.sp)
-        if(c.serial.isNotBlank())Text("Serial: ${c.serial}\nButton: ${c.button}\nCounter: ${c.counter}",fontFamily=FontFamily.Monospace,fontSize=12.sp)
+        if(c.offsetHz?.isFinite()==true)Text("Receiver tuned to ${frequency(c.frequency)}",color=Dim,fontSize=12.sp)
+        if(c.serial.isNotBlank())Text("Serial: ${c.serial}\nButton: ${c.button}\nCounter: ${c.counter}",fontFamily=MeterFont,fontSize=12.sp)
         TransmitControls(c,!status.transmitting&&!offline,status.running&&status.radioKind==RadioKind.RTLSDR,::send)
         PulsePlot(c,Modifier.fillMaxWidth().height(110.dp))
         val groups=c.pulses.groupingBy{(it.duration_us/25)*25}.eachCount().entries.sortedByDescending{it.value}.take(8)
         Text("PULSE DURATION",color=Dim,fontSize=11.sp)
-        Text(groups.joinToString("\n"){"${it.key} µs  × ${it.value}"},fontFamily=FontFamily.Monospace,fontSize=12.sp)
+        Text(groups.joinToString("\n"){"${it.key} µs  × ${it.value}"},fontFamily=MeterFont,fontSize=12.sp)
         Text("KAT FOB and RAW SUB preserve all saved pulses. The pulse count describes this capture; repeats are never added artificially.",color=Dim,fontSize=11.sp)
         Row{TextButton(onClick={exportCapture(c,"fob")},enabled=c.pulses.isNotEmpty()){Text("KAT FOB")};TextButton(onClick={exportCapture(c,"sub")},enabled=c.pulses.isNotEmpty()){Text("RAW SUB")};TextButton(onClick={exportCapture(c,"json")}){Text("JSON")}}
         TextButton(onClick={Hub.delete(setOf(c.id));selected=null}){Text("Delete signal",color=MaterialTheme.colorScheme.error)}
     }},confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
     Scaffold(containerColor=Bg,bottomBar={NavigationBar(containerColor=Bg){
-        listOf("Receive" to Icons.Outlined.GraphicEq,"Signals" to Icons.Outlined.ListAlt,"Archive" to Icons.Outlined.FolderOpen,"Settings" to Icons.Outlined.Tune).forEachIndexed{i,p->NavigationBarItem(selected=tab==i,onClick={tab=i;if(i==1)protocolFilter=null},icon={Icon(p.second,p.first)},label={Text(p.first,fontSize=11.sp)},colors=NavigationBarItemDefaults.colors(indicatorColor=Green.copy(alpha=.15f),selectedIconColor=Green))}
+        listOf("Receive" to Icons.Outlined.GraphicEq,"Signals" to Icons.Outlined.ListAlt,"Archive" to Icons.Outlined.FolderOpen,"Settings" to Icons.Outlined.Tune,"About" to Icons.Outlined.AutoAwesome).forEachIndexed{i,p->NavigationBarItem(selected=tab==i,onClick={tab=i;if(i==1)protocolFilter=null},icon={Icon(p.second,p.first)},label={Text(p.first,fontSize=11.sp)},colors=NavigationBarItemDefaults.colors(indicatorColor=Green.copy(alpha=.15f),selectedIconColor=Green))}
     }}){insets->Column(Modifier.fillMaxSize().padding(insets).padding(horizontal=18.dp)){
         Row(Modifier.fillMaxWidth().padding(vertical=16.dp),verticalAlignment=Alignment.CenterVertically){
-            Icon(Icons.Outlined.GraphicEq,null,tint=Green,modifier=Modifier.size(28.dp));Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text("KAT",fontWeight=FontWeight.Bold,fontSize=25.sp,fontFamily=FontFamily.Monospace);Text("KAT — coded by CooKie",color=Dim,fontSize=10.sp,letterSpacing=.5.sp)}
-            Surface(color=(if(status.running||status.transmitting)Green else Dim).copy(alpha=.12f),shape=RoundedCornerShape(10.dp)){Text(if(status.transmitting)"● TX"else if(status.running)"● LIVE RX"else if(offline)"● IQ FILE"else"○ IDLE",color=if(status.running||status.transmitting)Green else if(offline)Cyan else Dim,fontFamily=FontFamily.Monospace,fontSize=11.sp,modifier=Modifier.padding(10.dp))}
+            Column(Modifier.weight(1f)){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text("KAT",fontSize=23.sp,fontWeight=FontWeight.Black);ActivityDot(attached||status.running);Text("MOBILE",fontSize=19.sp,letterSpacing=1.sp)
+                }
+                Text("coded by CooKie",color=Dim,fontFamily=MeterFont,fontSize=10.sp)
+            }
+            if(attached&&tab==0)IconButton(onClick={update(look.copy(muted=!look.muted))}){Icon(if(look.muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,if(look.muted)"Unmute alerts" else "Mute alerts")}
+            LinkStatus(when{status.transmitting->"TX";status.running->"RX LIVE";offline->"IQ FILE";attached->"CONNECTED";else->"IDLE"},attached||status.running)
+            IconButton(onClick={quick=true}){Icon(Icons.Outlined.Tune,"Display and alerts")}
+
         }
         val wide=androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp>=700
         Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(16.dp)){
-        Box(Modifier.weight(1f).fillMaxHeight()) { when(tab){
-            0->LazyColumn(verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=20.dp)){
+        Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=Alignment.TopCenter) { Box(Modifier.widthIn(max=if(tab==0)960.dp else 840.dp).fillMaxSize()){when(tab){
+            0->LazyColumn(modifier=Modifier.testTag("receiver-feed"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=20.dp)){
                 item{
                     val radioTitle=when(status.radioKind){RadioKind.HACKRF->"RADIO / HACKRF";RadioKind.RTLSDR->"RADIO / RTL-SDR";RadioKind.FLIPPER->"RADIO / FLIPPER ZERO";null->"RADIO / SDR"}
                     val radioSummary=if(status.radioKind==RadioKind.FLIPPER){
@@ -254,50 +311,73 @@ class MainActivity:ComponentActivity(){
                     }else{
                         "${s.sampleRate/1_000_000} MS/s   LNA ${s.lna}   VGA ${s.vga}   AMP ${if(s.amp)"ON"else"OFF"}"
                     }
-                    Frame(radioTitle){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency),fontSize=30.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
-                    Text(radioSummary,color=Dim,fontFamily=FontFamily.Monospace,fontSize=11.sp)
-                    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    Frame(radioTitle){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.clickable(enabled=!offline&&!status.transmitting&&(!status.running||(!s.hopping&&status.radioKind!=RadioKind.FLIPPER&&status.recording.isBlank()))){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
+                    Text(if(status.running)status.device+"   ·   "+size(status.bytesPerSecond)+"/s" else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                         Button(onClick={if(status.running)RadioService.action(context,"STOP")else start()},enabled=!offline&&!status.transmitting){Icon(if(status.running)Icons.Outlined.Stop else Icons.Outlined.PlayArrow,null);Text(if(status.running)"Stop RX"else"Start RX")}
                         OutlinedButton(onClick={RadioService.action(context,"RECORD")},enabled=status.running&&status.radioKind!=RadioKind.FLIPPER){Icon(if(status.recording.isNotBlank())Icons.Outlined.StopCircle else Icons.Outlined.FiberManualRecord,null);Text(if(status.recording.isNotBlank())"Stop IQ"else"Record IQ")}
                     }
-                    if(s.hopping)Text(if(status.running)"HOP ${status.hopIndex}/${status.hopTotal} · ${s.hopDwellMs} ms · ${status.hopSwitches} switches"else"HOP ready · ${s.hopDwellMs} ms per frequency",color=Green,fontFamily=FontFamily.Monospace,fontSize=12.sp)
-                    Text(status.message,color=Dim,fontSize=12.sp)
-                    if(status.recording.isNotBlank())Text("● IQ ${size(status.recordingBytes)}",color=Color(0xFFFF8686),fontFamily=FontFamily.Monospace)
+                    if(s.hopping)Text(if(status.running)"HOP ${status.hopIndex}/${status.hopTotal} · ${s.hopDwellMs} ms · ${status.hopSwitches} switches"else"HOP ready · ${s.hopDwellMs} ms per frequency",color=Green,fontFamily=MeterFont,fontSize=12.sp)
+                    if(!status.running&&!offline){
+                        val description=if(radios.isEmpty())"No USB radio detected by Android" else radios.joinToString { d->
+                            SdrDevices.displayName(d)+if(manager.hasPermission(d))" · ready for RX" else " · Start RX to allow access"
+                        }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text(description,Modifier.weight(1f),color=if(attached)Green else Dim,fontSize=12.sp)
+                            TextButton(onClick={refreshRadios()}){Text("Refresh USB")}
+                        }
+                    }else Text(status.message,color=Dim,fontSize=12.sp)
+                    if(status.radioKind!=RadioKind.FLIPPER)RecordingBudget(if(status.running)status.activeSampleRate else s.sampleRate,s.recordingQuotaMb,status.recordingBytes,status.recording.isNotBlank())
                 }}
-                item{LatestReception(latestReception,status.running,offline){selected=it}}
-                item{Frame("SIGNAL / SPECTRUM"){SpectrumPlot(status,if(status.running||offline)status.activeSampleRate else s.sampleRate,Modifier.fillMaxWidth().height(150.dp));Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=FontFamily.Monospace);Text("${size(status.bytesPerSecond)}/s",color=Dim,fontFamily=FontFamily.Monospace,fontSize=12.sp)}}}
-                item{Frame("USB / SESSION"){Text("${status.device}${if(status.firmware.isNotBlank())" · ${status.firmware}"else""}",color=Cyan,fontSize=12.sp);Text("${size(status.bytes)} received  ·  ${captures.size} signals",color=Dim,fontFamily=FontFamily.Monospace,fontSize=12.sp)}}
-                item{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("RECENT PROTOCOLS",color=Cyan,fontFamily=FontFamily.Monospace,fontSize=12.sp);TextButton(onClick={protocolFilter=null;tab=1}){Text("View all")}}}
+                item{Frame("SIGNAL / SPECTRUM"){if(status.running&&status.radioKind==RadioKind.FLIPPER){
+                    latestReception?.let{c->ResizePlot("Pulses",look.height,80,320,{update(look.copy(height=it))}){m->PulsePlot(c,m)}}?:Text("Waiting for pulses",color=Dim)
+                }else SpectrumPlot(status,if(status.running||offline)status.activeSampleRate else s.sampleRate,peakHold,{peakHold=!peakHold},canTune,::tuneTo,if(status.running)lastKnown else null)
+
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=MeterFont);Text("${size(status.bytesPerSecond)}/s",color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}}
+                item{Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    look.shortcuts.forEach{cmd->OutlinedButton(onClick={when(cmd){
+                        "Mute"->update(look.copy(muted=!look.muted));"Peak hold"->peakHold=!peakHold;"Signals"->tab=1;"Archive"->tab=2;"Favorites"->showFavorites=true;else->pickFrequency=true
+                    }},enabled=cmd !in listOf("Tune","Favorites")||canTune){Text(if(cmd=="Mute"&&look.muted)"Unmute" else cmd)}}
+                }}
+                if(look.favorites.isNotEmpty())item{Row(Modifier.horizontalScroll(rememberScrollState())){look.favorites.forEach{f->TextButton(onClick={tuneTo(f.hz)},enabled=canTune){Text("☆ "+f.name)}}}}
+                item{LatestReception(latestReception?.let{c->seen[c.id]?.let{c.copy(time=it)}?:c},status.running,offline){reading->selected=captures.firstOrNull{it.id==reading.id}?:reading}}
+                lastKnown?.let{r->item{Row(Modifier.fillMaxWidth().clickable{selected=captures.firstOrNull{it.id==r.id}?:r}.padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text("LAST RECOGNIZED",color=Dim,fontFamily=MeterFont,fontSize=10.sp);Spacer(Modifier.width(10.dp));Text(r.protocol,color=signalColor(r.protocol),modifier=Modifier.weight(1f));Text(time(r.time),fontFamily=MeterFont,fontSize=11.sp)
+                }}}
+                item{Frame("USB / SESSION"){Text("${status.device}${if(status.firmware.isNotBlank())" · ${status.firmware}"else""}",color=Cyan,fontSize=12.sp);Text("${size(status.bytes)} received  ·  ${captures.size} signals",color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}
+                item{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text(if(look.groups)"RECENT PROTOCOLS" else "RECENT SIGNALS",color=Cyan,fontFamily=MeterFont,fontSize=12.sp);TextButton(onClick={protocolFilter=null;tab=1}){Text("View all")}}}
                 if(captures.isEmpty())item{EmptyState("Waiting for a signal","Start RX or import a RAW/FOB file. Live reception requires real USB samples.")}
-                if(grouped.isNotEmpty())item{ProtocolShelf(grouped.take(4),::openProtocol)}
+                if(!wide&&look.groups&&homeGroups.isNotEmpty())item{ProtocolShelf(homeGroups,::openProtocol)}
+                if(!wide&&!look.groups)item{RecentRows(homeRows.take(look.home),s.fontSize){selected=it}}
+
             }
             1->Column(Modifier.fillMaxSize()){
                 if(status.running||offline)Text(if(status.running)"● RX active · history updates automatically"else"● IQ analysis · history updates automatically",color=Green,fontSize=12.sp,modifier=Modifier.padding(bottom=8.dp))
                 if(protocolFilter!=null)TextButton(onClick={protocolFilter=null}){Icon(Icons.Outlined.ArrowBack,null);Spacer(Modifier.width(6.dp));Text("All protocols")}
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(protocolFilter?:"Signals (${captures.size})",fontSize=23.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f));IconButton(onClick={Hub.undo()}){Icon(Icons.Outlined.Undo,"Undo deletion")};IconButton(onClick={clear=true},enabled=captures.isNotEmpty()){Icon(Icons.Outlined.DeleteSweep,"Clear history")}}
-                Row{TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running){Text("Import RAW / FOB")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures)).toByteArray();exportWhat="session";export.launch("KAT-session.json")}){Text("Export session")}}
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(protocolFilter?:"Signals",fontSize=23.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f));IconButton(onClick={Hub.undo()}){Icon(Icons.Outlined.Undo,"Undo deletion")};IconButton(onClick={clear=true},enabled=captures.isNotEmpty()){Icon(Icons.Outlined.DeleteSweep,"Clear history")}}
+                Row{TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running){Text("Import RAW / FOB")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures)).toByteArray();exportWhat="session";export.launch("KAT-session.json")}){Text("Export recent session")}}
                 if(protocolFilter==null){
                     OutlinedTextField(protocolSearch,{protocolSearch=it},label={Text("Search protocols")},leadingIcon={Icon(Icons.Outlined.Search,null)},trailingIcon={if(protocolSearch.isNotEmpty())IconButton(onClick={protocolSearch=""}){Icon(Icons.Outlined.Close,"Clear search")}},singleLine=true,modifier=Modifier.fillMaxWidth().padding(bottom=12.dp))
-                    val shown=grouped.filter{it.protocol.contains(protocolSearch.trim(),true)}
-                    if(captures.isEmpty())EmptyState("No captured signals","A new session is ready.")
-                    else if(shown.isEmpty())EmptyState("No results","Try another protocol name.")
-                    LazyVerticalGrid(columns=GridCells.Adaptive(148.dp),verticalArrangement=Arrangement.spacedBy(10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=24.dp)){
-                        items(shown,key={it.protocol}){g->ProtocolTile(g,Modifier.fillMaxWidth()){openProtocol(g.protocol)}}
-                    }
-                }else{
-                    val records=grouped.firstOrNull{it.protocol==protocolFilter}?.records.orEmpty()
-                    Text("${recordCount(records.size)} · newest first",color=Dim,fontSize=12.sp,modifier=Modifier.padding(bottom=12.dp))
-                    if(records.isEmpty())EmptyState("No captures in this group","Return to all protocols or undo the deletion.")
-                    LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=24.dp)){items(records,key={it.id}){c->CaptureRow(c,s.fontSize){selected=c}}}
                 }
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                    listOf("All","Known","Unknown").forEach{f->FilterChip(selected=kind==f,onClick={kind=f;protocolFilter=null},label={Text(f)})}
+                    TextButton(onClick={comparing=!comparing;firstId=null}){Text(if(comparing)"Cancel" else "Compare")}
+                }
+                if(comparing)Text(if(firstId==null)"Select recording A" else "Select a different recording for B",color=Cyan)
+                LibraryList("live",protocolSearch.trim(),protocolFilter,look.groups&&protocolFilter==null&&!comparing,look.signals,::openProtocol,{id->
+                    if(comparing){if(firstId==null)firstId=id else if(firstId!=id)secondId=id}
+                    else{val live=captures.firstOrNull{it.id==id};if(live!=null)selected=live else archivedId=id}
+                },kind)
+
             }
             2->Archive(status)
-            3->Settings(s,status.running||offline,{import.launch(arrayOf("*/*"))},probeFlipper)
-        } }
+            4->AboutPage()
+            3->Settings(s,status.running||offline,{import.launch(arrayOf("*/*"))},probeFlipper){quick=true}
+        } } }
         if(wide&&tab==0)Column(Modifier.width(310.dp).fillMaxHeight()){
-            Text("LIVE CAPTURES",color=Cyan,fontFamily=FontFamily.Monospace,fontSize=12.sp,modifier=Modifier.padding(bottom=12.dp))
+            Text("LIVE CAPTURES",color=Cyan,fontFamily=MeterFont,fontSize=12.sp,modifier=Modifier.padding(bottom=12.dp))
             if(captures.isEmpty())EmptyState("Waiting for a signal","The list updates during reception.")
-            LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){items(grouped,key={it.protocol}){g->ProtocolTile(g,Modifier.fillMaxWidth()){openProtocol(g.protocol)}}}
+            LazyColumn{item{if(look.groups)ProtocolShelf(homeGroups,::openProtocol)else RecentRows(homeRows.take(look.home),s.fontSize){selected=it}}}
         }
         }
     }}
@@ -325,39 +405,45 @@ class MainActivity:ComponentActivity(){
     if(message.isNotBlank())Text(message,color=Green,fontSize=11.sp)
 }
 
+internal fun captureChannel(c:Capture):String{
+    val measured=c.offsetHz?.isFinite()==true
+    val label=if(!measured)"Tuned" else if(c.modulation=="FM")"Burst center" else "Carrier"
+    return label+"  "+frequency(if(measured)c.heardFrequency else c.frequency)
+}
 @Composable private fun LatestReception(c:Capture?,running:Boolean,offline:Boolean,open:(Capture)->Unit){
     Frame("LATEST RECEIVED SIGNAL",Modifier.fillMaxWidth().testTag("latest-reception")){
         if(c==null){
             Text(if(running||offline)"Waiting for a new signal…"else"Start reception for live monitoring",color=Dim,fontSize=12.sp)
         }else{
-            Text(c.protocol,color=Green,fontSize=21.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
-            Text("${frequency(c.frequency)} · ${c.modulation} · ${time(c.time)}",color=Cyan,fontFamily=FontFamily.Monospace,fontSize=12.sp)
+            Text(c.protocol,color=signalColor(c.protocol),fontSize=21.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text("${captureChannel(c)} · ${c.modulation} · ${time(c.time)}",color=Cyan,fontFamily=MeterFont,fontSize=12.sp)
             Text("${c.pulses.size} pulses · ${c.source}",color=Dim,fontSize=12.sp)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text("Every reception, including duplicates",color=Dim,fontSize=10.sp,modifier=Modifier.weight(1f))
+                Text("Receptions  ×${c.repeats}",color=Dim,fontSize=10.sp,modifier=Modifier.weight(1f))
                 TextButton(onClick={open(c)}){Text("Details")}
             }
         }
     }
 }
-@Composable private fun EmptyState(title:String,description:String){Column(Modifier.fillMaxWidth().padding(vertical=30.dp),horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Outlined.Sensors,null,tint=Green,modifier=Modifier.size(42.dp));Text(title,fontSize=18.sp,modifier=Modifier.padding(top=12.dp));Text(description,color=Dim,fontSize=12.sp,modifier=Modifier.padding(12.dp))}}
-@Composable private fun ProtocolShelf(groups:List<CaptureGroup>,open:(String)->Unit){
+@Composable private fun EmptyState(title:String,description:String){Column(Modifier.fillMaxWidth().padding(vertical=30.dp),horizontalAlignment=Alignment.CenterHorizontally){KatMark();Text(title,fontSize=18.sp,modifier=Modifier.padding(top=12.dp));Text(description,color=Dim,fontSize=12.sp,modifier=Modifier.padding(12.dp))}}
+@Composable private fun ProtocolShelf(groups:List<LibraryRow>,open:(String)->Unit){
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-        groups.chunked(2).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        val cols=when(LocalLook.current.layout){"One column"->1;"Two columns"->2;else->if(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp>=600)2 else 1}
+        groups.chunked(cols).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
             row.forEach{g->ProtocolTile(g,Modifier.weight(1f)){open(g.protocol)}}
-            if(row.size==1)Spacer(Modifier.weight(1f))
+            if(row.size<cols)Spacer(Modifier.weight(1f))
         }}
     }
 }
-@Composable private fun ProtocolTile(group:CaptureGroup,modifier:Modifier=Modifier,click:()->Unit){
-    Surface(onClick=click,color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Color(0xFF243B45)),modifier=modifier.testTag("protocol-group-${group.protocol}")){
-        Column(Modifier.padding(14.dp).heightIn(min=94.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+@Composable private fun ProtocolTile(group:LibraryRow,modifier:Modifier=Modifier,click:()->Unit){
+    Surface(onClick=click,color=Panel,shape=RoundedCornerShape(9.dp),border=BorderStroke(1.dp,Dim.copy(alpha=.20f)),modifier=modifier.testTag("protocol-group-${group.protocol}")){
+        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 Icon(Icons.Outlined.Sensors,null,tint=Cyan,modifier=Modifier.size(18.dp));Spacer(Modifier.weight(1f))
-                Surface(color=Green.copy(alpha=.12f),shape=RoundedCornerShape(7.dp)){Text(group.records.size.toString(),color=Green,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp,vertical=3.dp))}
+                Surface(color=Green.copy(alpha=.12f),shape=RoundedCornerShape(7.dp)){Text("×"+group.hits,color=Green,fontFamily=MeterFont,fontWeight=FontWeight.Bold,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp,vertical=3.dp))}
             }
-            Text(group.protocol,color=Green,fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
-            Text("${group.modulation} · ${shortDateTime(group.latest)}",color=Dim,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(group.protocol,color=signalColor(group.protocol),fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text("${recordCount(group.count)} · ${time(group.heard)}",color=Dim,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
 }
@@ -365,57 +451,87 @@ class MainActivity:ComponentActivity(){
     Surface(onClick=click,color=Panel,shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,Color(0xFF1C303A)),modifier=Modifier.testTag("capture-row")){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(dateTime(c.time),fontWeight=FontWeight.Medium,fontSize=(font-1).coerceIn(11,16).sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+                Text(c.protocol+"  ·  "+time(c.time),color=signalColor(c.protocol),fontWeight=FontWeight.Medium,fontSize=(font-1).coerceIn(11,16).sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
                 Icon(Icons.Outlined.ChevronRight,null,tint=Dim,modifier=Modifier.size(18.dp))
             }
-            Text("${frequency(c.frequency)} · ${c.modulation} · ${c.pulses.size} pulses",color=Cyan,fontFamily=FontFamily.Monospace,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text("${captureChannel(c)} · ${c.modulation} · ${c.pulses.size} pulses",color=Cyan,fontFamily=MeterFont,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             Text("${c.source} · ${"%.1f".format(c.durationUs/1000.0)} ms · ×${c.repeats}",color=Dim,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
 }
 
-@Composable private fun PulsePlot(c:Capture,modifier:Modifier){Canvas(modifier.background(Bg,RoundedCornerShape(8.dp))){
+@Composable internal fun PulsePlot(c:Capture,modifier:Modifier){val trace=Green;Canvas(modifier.background(Bg,RoundedCornerShape(8.dp))){
     val pulses=c.pulses.take(160);val total=pulses.sumOf{it.duration_us.toLong()}.coerceAtLeast(1);var x=0f;val path=Path()
     pulses.forEachIndexed{index,p->val y=if(p.level)size.height*.2f else size.height*.8f;if(index==0)path.moveTo(x,y)else path.lineTo(x,y);x+=p.duration_us.toFloat()/total*size.width;path.lineTo(x,y)}
-    drawPath(path,Green,style=androidx.compose.ui.graphics.drawscope.Stroke(2f))
+    drawPath(path,trace,style=androidx.compose.ui.graphics.drawscope.Stroke(2f))
 }}
-@Composable private fun SpectrumPlot(status:RadioStatus,rate:Int,modifier:Modifier){
-    Canvas(modifier.background(Bg,RoundedCornerShape(10.dp))){
+@Composable private fun SpectrumPlot(status:RadioStatus,rate:Int,hold:Boolean,toggle:()->Unit,canTune:Boolean,tune:(Long)->Unit,lastKnown:Capture?){
+    val bins=status.spectrum
+    val centerHz=status.spectrumCenter
+    var marker by remember(centerHz,rate){mutableIntStateOf(-1)}
+    var peaks by remember(centerHz,rate,hold,status.running){mutableStateOf(emptyList<Float>())}
+    LaunchedEffect(bins,hold,centerHz,rate){if(hold&&bins.isNotEmpty())peaks=if(peaks.size!=bins.size)bins else bins.mapIndexed{i,v->max(v,peaks[i])}}
+    val shown=if(hold&&peaks.size==bins.size)peaks else bins
+    val hit=lastKnown?.takeIf{it.frequency==status.frequency && it.offsetHz?.isFinite()==true && bins.isNotEmpty() && kotlin.math.abs(it.heardFrequency-centerHz)<=rate/2}
+    val markedHz=if(marker in bins.indices)centerHz+((marker+.5)/bins.size-.5).times(rate).roundToLong() else 0L
+    Row(verticalAlignment=Alignment.CenterVertically){Text(if(hold)"PEAK HOLD" else "LIVE TRACE",color=Cyan,modifier=Modifier.weight(1f),fontFamily=MeterFont,fontSize=11.sp);TextButton(onClick=toggle){Text(if(hold)"Show live" else "Peak hold")}}
+
+    val trace=Green;val center=Cyan
+    val appearance=LocalLook.current;val update=LocalUpdate.current
+    ResizePlot("Spectrum",appearance.height,80,320,{update(appearance.copy(height=it))}){m->Canvas(m.background(Bg,RoundedCornerShape(10.dp)).pointerInput(bins.size,centerHz){detectTapGestures{point->if(bins.isNotEmpty())marker=(point.x/size.width*bins.size).toInt().coerceIn(bins.indices)}}){
         for(i in 1..4)drawLine(Color(0xFF20323C),Offset(0f,size.height*i/5),Offset(size.width,size.height*i/5))
         for(i in 1..5)drawLine(Color(0xFF20323C),Offset(size.width*i/6,0f),Offset(size.width*i/6,size.height))
-        val data=status.spectrum
-        if(data.isNotEmpty()){val p=Path();data.forEachIndexed{i,v->val x=i.toFloat()/(data.size-1)*size.width;val y=(1-(v+100)/106)*size.height;if(i==0)p.moveTo(x,y)else p.lineTo(x,y)};drawPath(p,Green,style=androidx.compose.ui.graphics.drawscope.Stroke(2f))}
-        drawLine(Cyan.copy(alpha=.5f),Offset(size.width/2,0f),Offset(size.width/2,size.height),1f)
+        val data=shown
+        if(data.isNotEmpty()){val p=Path();data.forEachIndexed{i,v->val x=i.toFloat()/(data.size-1)*size.width;val y=(1-(v+100)/106)*size.height;if(i==0)p.moveTo(x,y)else p.lineTo(x,y)};drawPath(p,trace,style=androidx.compose.ui.graphics.drawscope.Stroke(2f))}
+        hit?.let{val x=size.width*(.5f+(it.heardFrequency-centerHz).toFloat()/rate)
+            drawLine(trace,Offset(x,0f),Offset(x,size.height*.18f),3f)}
+        if(marker in bins.indices){val mx=(marker+.5f)/bins.size*size.width;drawLine(center,Offset(mx,0f),Offset(mx,size.height),2f)}
+        drawLine(center.copy(alpha=.5f),Offset(size.width/2,0f),Offset(size.width/2,size.height),1f)
+    }}
+    if(centerHz>0)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){listOf(centerHz-rate/2,centerHz,centerHz+rate/2).forEach{Text(frequency(it),fontFamily=MeterFont,color=Dim,fontSize=10.sp)}}
+    hit?.let{Text("Last recognized  ·  "+it.protocol+"  ·  "+captureChannel(it),color=Green,fontFamily=MeterFont,fontSize=11.sp)}
+    if(marker in shown.indices){
+        val noise=remember(bins){bins.sorted()[bins.size/2]}
+        Text(String.format(Locale.US,"M  %.4f MHz   %.1f dBFS   Δ %.1f dB",markedHz/1e6,shown[marker],shown[marker]-noise),color=Cyan,fontFamily=MeterFont,fontSize=11.sp)
+        TextButton(onClick={tune(markedHz);marker=-1},enabled=canTune&&markedHz in 1_000_000L..6_000_000_000L){Text("Tune to marker")}
     }
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("−${rate/2_000_000.0} MHz",color=Dim,fontSize=10.sp);Text("CENTER",color=Dim,fontSize=10.sp);Text("+${rate/2_000_000.0} MHz",color=Dim,fontSize=10.sp)}
-    var history by remember{mutableStateOf<List<List<Float>>>(emptyList())}
+    var history by remember(centerHz,rate,status.running){mutableStateOf<List<List<Float>>>(emptyList())}
     LaunchedEffect(status.spectrum,status.frequency){if(status.running&&status.spectrum.isNotEmpty())history=(listOf(status.spectrum)+history).take(32)}
-    Canvas(Modifier.fillMaxWidth().height(64.dp).background(Bg)){
+    ResizePlot("Waterfall",appearance.waterfall,32,200,{update(appearance.copy(waterfall=it))}){m->Canvas(m.background(Bg)){
         history.forEachIndexed{row,bins->bins.forEachIndexed{col,v->val t=((v+85)/75).coerceIn(0f,1f)
-            val color=if(t<.5f)Color(0f,t*.9f,t*1.7f)else Color((t-.5f)*2,1f,1f-t)
+            val color=waterColor(appearance.palette,t)
             drawRect(color,Offset(col.toFloat()/bins.size*size.width,row.toFloat()/32*size.height),androidx.compose.ui.geometry.Size(size.width/bins.size+1,size.height/32+1))
         }}
     }
+    }
 }
 
-@Composable private fun Settings(s:RadioSettings,running:Boolean,import:()->Unit,probeFlipper:()->Unit){
+@Composable private fun Settings(s:RadioSettings,running:Boolean,import:()->Unit,probeFlipper:()->Unit,appearance:()->Unit){
     var edit by remember(s){mutableStateOf(s)}
     var frequency by remember(s){mutableStateOf((s.frequency/1e6).toString())}
     var catalog by remember{mutableStateOf(false)}
-    var whatsNew by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     fun save(){try{val next=edit.copy(frequency=RadioSettings.mhz(frequency));Hub.configure(next);Hub.notice.value="Settings saved"}catch(e:Exception){Hub.notice.value=e.message?:"Check settings"}}
+    val look=LocalLook.current;val update=LocalUpdate.current
+    var search by rememberSaveable{mutableStateOf("")}
+    fun matches(words:String)=words.contains(search.trim(),true)
+    var reset by rememberSaveable{mutableStateOf(false)}
+    LaunchedEffect(edit,frequency,look.auto,running){
+        if(look.auto&&!running){delay(650);runCatching{val next=edit.copy(frequency=RadioSettings.mhz(frequency));if(next!=s)Hub.configure(next)}}
+    }
+    if(reset)AlertDialog(onDismissRequest={reset=false},title={Text("Restore default settings?")},text={Text("Are you sure? This restores radio, appearance and alert settings. Your captures and recordings are kept.")},confirmButton={TextButton(onClick={val defaults=RadioSettings();Hub.configure(defaults);edit=defaults;frequency=(defaults.frequency/1e6).toString();update(Appearance());reset=false}){Text("Restore defaults")}},dismissButton={TextButton(onClick={reset=false}){Text("Cancel")}})
     if(catalog)ProtocolCatalog{catalog=false}
-    if(whatsNew)WhatsNew{whatsNew=false}
     LazyColumn(Modifier.testTag("settings-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=30.dp)){
         item{Text("Settings",fontSize=28.sp,fontWeight=FontWeight.Bold);Text("KAT controls · USB reception",color=Dim,fontSize=12.sp)}
-        item{Frame("PROTOCOLS / KAT RX"){
+        item{OutlinedTextField(search,{search=it},label={Text("Search settings")},singleLine=true,modifier=Modifier.fillMaxWidth())}
+        if(matches("appearance theme colors vibration sound mute alerts waterfall palette shortcuts layout signals"))item{OutlinedButton(onClick=appearance,modifier=Modifier.fillMaxWidth()){Text("Appearance & alerts   ·   "+look.theme)}}
+        if(matches("PROTOCOLS / KAT RX "))item{Frame("PROTOCOLS / KAT RX"){
             Text(if(NativeDecoder.available)"${NativeDecoder.protocols.size} native KAT receive decoders"else"Native core unavailable",color=Green,fontSize=15.sp)
             Text("AUTO checks both AM and FM paths. The registry is KAT's; not every physical model has been verified. Transmit from a signal's details.",color=Dim,fontSize=12.sp)
             OutlinedButton(onClick={catalog=true}){Text("View supported protocols")}
         }}
-        item{Frame("RADIO"){OutlinedTextField(frequency,{frequency=it},label={Text("Frequency (MHz)")},enabled=!running,singleLine=true,modifier=Modifier.fillMaxWidth());Choice("Sample rate",edit.sampleRate.toString(),listOf(2_000_000,4_000_000,8_000_000,10_000_000,16_000_000,20_000_000).map{it.toString()},!running){value->val rate=value.toInt();edit=edit.copy(sampleRate=rate,bandwidth=edit.bandwidth.coerceAtMost(Wire.bandwidths.last{it<=rate}))};Choice("LNA gain (dB)",edit.lna.toString(),(0..40 step 8).map{it.toString()},!running){edit=edit.copy(lna=it.toInt())};Choice("VGA gain (dB)",edit.vga.toString(),(0..62 step 2).map{it.toString()},!running){edit=edit.copy(vga=it.toInt())};Toggle("RF amplifier (AMP)",edit.amp,!running){edit=edit.copy(amp=it)};Choice("Filter bandwidth",edit.bandwidth.toString(),Wire.bandwidths.filter{it<=edit.sampleRate}.map{it.toString()},!running){edit=edit.copy(bandwidth=it.toInt())};Choice("Demodulation",edit.modulation,listOf("AUTO","AM","FM"),!running){edit=edit.copy(modulation=it)}}}
-        item{Frame("RTL-SDR (RX ONLY)",Modifier.testTag("rtlsdr-settings")){
+        if(matches("RADIO frequency gain lna vga amp sample rate bandwidth demodulation"))item{Frame("RADIO"){OutlinedTextField(frequency,{frequency=it},label={Text("Frequency (MHz)")},enabled=!running,singleLine=true,modifier=Modifier.fillMaxWidth());Choice("Sample rate",edit.sampleRate.toString(),listOf(2_000_000,4_000_000,8_000_000,10_000_000,16_000_000,20_000_000).map{it.toString()},!running){value->val rate=value.toInt();edit=edit.copy(sampleRate=rate,bandwidth=edit.bandwidth.coerceAtMost(Wire.bandwidths.last{it<=rate}))};Choice("LNA gain (dB)",edit.lna.toString(),(0..40 step 8).map{it.toString()},!running){edit=edit.copy(lna=it.toInt())};Choice("VGA gain (dB)",edit.vga.toString(),(0..62 step 2).map{it.toString()},!running){edit=edit.copy(vga=it.toInt())};Toggle("RF amplifier (AMP)",edit.amp,!running){edit=edit.copy(amp=it)};Choice("Filter bandwidth",edit.bandwidth.toString(),Wire.bandwidths.filter{it<=edit.sampleRate}.map{it.toString()},!running){edit=edit.copy(bandwidth=it.toInt())};Choice("Demodulation",edit.modulation,listOf("AUTO","AM","FM"),!running){edit=edit.copy(modulation=it)}}}
+        if(matches("RTL-SDR (RX ONLY) gain ppm bias tee rate"))item{Frame("RTL-SDR (RX ONLY)",Modifier.testTag("rtlsdr-settings")){
             Choice("RTL-SDR sample rate",edit.rtlSampleRate.toString(),RtlSdrUsb.SAMPLE_RATES.map{it.toString()},!running){edit=edit.copy(rtlSampleRate=it.toInt())}
             Toggle("Auto tuner gain (AGC)",edit.rtlAutoGain,!running){edit=edit.copy(rtlAutoGain=it)}
             Choice("Manual tuner gain",RtlSdrUsb.gainLabel(false,edit.rtlGainTenthsDb),RtlSdrUsb.R82XX_GAINS_TENTHS_DB.map{RtlSdrUsb.gainLabel(false,it)},!running&&!edit.rtlAutoGain){label->
@@ -425,20 +541,39 @@ class MainActivity:ComponentActivity(){
             Toggle("Bias-Tee (~4.5 V DC)",edit.rtlBiasTee,!running){edit=edit.copy(rtlBiasTee=it)}
             Text("Direct USB OTG for RTL2832U dongles with R820T / R820T2 / R828D tuners (including RTL-SDR Blog V3/V4). Keep Bias-Tee OFF unless powering an active LNA/antenna; DC-shorted antennas may damage the dongle.",color=Dim,fontSize=11.sp)
         }}
-        item{Frame("FLIPPER ZERO",Modifier.testTag("flipper-settings")){
+        if(matches("FLIPPER ZERO external probe"))item{Frame("FLIPPER ZERO",Modifier.testTag("flipper-settings")){
             Toggle("External CC1101 module, if fitted",edit.flipperExternal,!running){edit=edit.copy(flipperExternal=it)}
             Text("A CC1101 board on the Flipper's GPIO header. Every firmware sends on it; only doctor-firmware also receives on it. Without one, or for what the firmware cannot do on it, the built-in radio is used. The radio set in the Flipper's own Sub-GHz app does not apply here.",color=Dim,fontSize=12.sp)
             OutlinedButton(onClick=probeFlipper,enabled=!running){Text("Probe the Flipper")}
             val probe by Hub.flipperProbe.collectAsStateWithLifecycle()
             probe.forEach{Text(it,fontSize=12.sp,color=Dim)}
         }}
-        item{Frame("TRANSMIT"){Choice("TX power",txPowerLabel(edit.txVga,edit.txAmp),TX_POWER_STEPS.map{(g,a)->txPowerLabel(g,a)},!running){label->TX_POWER_STEPS.firstOrNull{(g,a)->txPowerLabel(g,a)==label}?.let{(g,a)->edit=edit.copy(txVga=g,txAmp=a)}};Text("Replay, Send next code and the car and gate buttons (in a signal's details) transmit through the HackRF with this TX gain and RF amplifier, as desktop KAT does. Receiving pauses for a transmission. Transmit only to systems you own or may test.",color=Dim,fontSize=11.sp)}}
-        item{Frame("FREQUENCY HOPPING"){Toggle("Hop",edit.hopping,!running){edit=edit.copy(hopping=it)};OutlinedTextField(edit.hopFrequencies,{edit=edit.copy(hopFrequencies=it)},label={Text("Frequencies in MHz, separated by commas")},enabled=!running,modifier=Modifier.fillMaxWidth());NumberField("Time per frequency (ms)",edit.hopDwellMs,!running){edit=edit.copy(hopDwellMs=it)};Text("Hop continuously cycles through the list at the set interval, without waiting for a signal to end. A transmission crossing a hop may be incomplete. IQ recording uses one fixed frequency.",color=Dim,fontSize=11.sp)}}
-        item{Frame("SIGNAL / DETECTION"){Text("Original KAT DSP: carrier detection, channel filtering, adaptive AM/FM thresholds and pulse extraction. Bursts close after 80 ms of silence. Legacy manual detector settings do not control this pipeline.",color=Dim,fontSize=12.sp);Toggle("Show unknown signals",edit.showUnknown,!running){edit=edit.copy(showUnknown=it)};Toggle("Merge duplicates",edit.ignoreDuplicates,!running){edit=edit.copy(ignoreDuplicates=it)}}}
-        item{Frame("SESSION / ARCHIVE"){NumberField("Maximum captures",edit.maxCaptures,!running){edit=edit.copy(maxCaptures=it)};NumberField("IQ quota (MB)",edit.recordingQuotaMb,!running){edit=edit.copy(recordingQuotaMb=it)};Toggle("Save session automatically",edit.autosave,!running){edit=edit.copy(autosave=it)};Toggle("Include RAW pulses in JSON export",edit.includeRaw,!running){edit=edit.copy(includeRaw=it)};Toggle("Keep screen on",edit.keepScreen,!running){edit=edit.copy(keepScreen=it)};NumberField("Signal text size",edit.fontSize,!running){edit=edit.copy(fontSize=it)}}}
-        item{Button(onClick=::save,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Save settings")};OutlinedButton(onClick=import,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Import KAT config.ini / RAW / FOB")};if(running)Text("Stop RX to change settings.",color=Cyan)}
-        item{Frame("THANK YOU",Modifier.testTag("kara-thanks")){Text("Thank you, Kara, for supporting me in developing the Android app.",color=Green,fontSize=15.sp);Text("— CooKie",color=Dim,fontSize=12.sp)}}
-        item{Frame("ABOUT"){OutlinedButton(onClick={whatsNew=true}){Text("What's new")};Text("KAT Mobile RX ${BuildConfig.VERSION_NAME}\nReceive core: KAT ${BuildConfig.KAT_CORE}\nRadios: HackRF (RX + TX) · RTL-SDR R820T/R820T2/R828D (RX only) · Flipper Zero (RX + TX, its command line)\nConnection: Android USB Host, no root or external driver required.",fontSize=12.sp,color=Dim);Text("${NativeDecoder.protocols.size} native KAT receive decoders, plus Nexus/TFA and Rubicson/Solight sensors. A format match does not confirm a manufacturer; not every physical model has been verified.",fontSize=12.sp,color=Dim);Text("KAT's receive core identifies each signal, and KAT's encoders send Replay, Send next code and the car and gate buttons through the HackRF or a Flipper Zero (a signal's details, Transmit). Key recovery is not part of the app. Imported FOB metadata is preserved.",fontSize=12.sp,color=Dim);Text("Data stays on this device. Sessions use Android Keystore encryption; IQ recordings are stored in app-private storage. No network permission.",fontSize=12.sp,color=Dim);Text("KAT source: BSD-3-Clause, © 2026 .kara. Embedded RTL-SDR control driver adapted from rtl-sdr-rs (MPL-2.0). Original license notices are included in the project and APK.",fontSize=11.sp,color=Dim)}}
+        if(matches("TRANSMIT "))item{Frame("TRANSMIT"){Choice("TX power",txPowerLabel(edit.txVga,edit.txAmp),TX_POWER_STEPS.map{(g,a)->txPowerLabel(g,a)},!running){label->TX_POWER_STEPS.firstOrNull{(g,a)->txPowerLabel(g,a)==label}?.let{(g,a)->edit=edit.copy(txVga=g,txAmp=a)}};Text("Replay, Send next code and the car and gate buttons (in a signal's details) transmit through the HackRF with this TX gain and RF amplifier, as desktop KAT does. Receiving pauses for a transmission. Transmit only to systems you own or may test.",color=Dim,fontSize=11.sp)}}
+        if(matches("FREQUENCY HOPPING dwell interval frequencies"))item{Frame("FREQUENCY HOPPING"){Toggle("Hop",edit.hopping,!running){edit=edit.copy(hopping=it)};OutlinedTextField(edit.hopFrequencies,{edit=edit.copy(hopFrequencies=it)},label={Text("Frequencies in MHz, separated by commas")},enabled=!running,modifier=Modifier.fillMaxWidth());NumberField("Time per frequency (ms)",edit.hopDwellMs,!running){edit=edit.copy(hopDwellMs=it)};Text("Hop continuously cycles through the list at the set interval, without waiting for a signal to end. A transmission crossing a hop may be incomplete. IQ recording uses one fixed frequency.",color=Dim,fontSize=11.sp)}}
+        if(matches("SIGNAL / DETECTION "))item{Frame("SIGNAL / DETECTION"){Text("Original KAT DSP: carrier detection, channel filtering, adaptive AM/FM thresholds and pulse extraction. Bursts close after 80 ms of silence. Legacy manual detector settings do not control this pipeline.",color=Dim,fontSize=12.sp);Toggle("Show unknown signals",edit.showUnknown,!running){edit=edit.copy(showUnknown=it)};Toggle("Merge duplicates",edit.ignoreDuplicates,!running){edit=edit.copy(ignoreDuplicates=it)}}}
+        if(matches("SESSION / ARCHIVE maximum quota session raw export font size keep screen on"))item{Frame("SESSION / ARCHIVE"){NumberField("Recent session limit",edit.maxCaptures,!running){edit=edit.copy(maxCaptures=it)};NumberField("IQ quota (MB)",edit.recordingQuotaMb,!running){edit=edit.copy(recordingQuotaMb=it)};Toggle("Save session automatically",edit.autosave,!running){edit=edit.copy(autosave=it)};Toggle("Include RAW pulses in JSON export",edit.includeRaw,!running){edit=edit.copy(includeRaw=it)};Toggle("Keep screen on",edit.keepScreen,!running){edit=edit.copy(keepScreen=it)};NumberField("Signal text size",edit.fontSize,!running){edit=edit.copy(fontSize=it)}}}
+        item{Toggle("Auto-save radio settings",look.auto,true){update(look.copy(auto=it))};Button(onClick=::save,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Save settings")};Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){TextButton(onClick={reset=true},enabled=!running){Text("Restore defaults",color=MaterialTheme.colorScheme.error,fontSize=12.sp)}};OutlinedButton(onClick=import,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Import KAT config.ini / RAW / FOB")};if(running)Text("Stop RX to change settings.",color=Cyan)}
+
+    }
+}
+
+@Composable private fun AboutPage(){
+    val uriHandler=androidx.compose.ui.platform.LocalUriHandler.current
+    var whatsNew by rememberSaveable{mutableStateOf(false)}
+    if(whatsNew)WhatsNew{whatsNew=false}
+    LazyColumn(Modifier.testTag("about-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=24.dp)){
+        item{Text("About",style=MaterialTheme.typography.headlineMedium)}
+        item{Frame("KAT MOBILE"){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){OutlinedButton(onClick={whatsNew=true}){Text("What's new")};OutlinedButton(onClick={uriHandler.openUri("https://kat.karazajac.io/")}){Text("Kara Zajac ↗")}};OutlinedButton(
+            onClick={uriHandler.openUri("https://github.com/KaraZajac/KAT-Mobile")},
+            modifier=Modifier.fillMaxWidth()
+        ){Text("Explore KAT Mobile on GitHub ↗")};Text("KAT Mobile RX ${BuildConfig.VERSION_NAME}\nReceive core: KAT ${BuildConfig.KAT_CORE}\nRadios: HackRF (RX + TX) · RTL-SDR R820T/R820T2/R828D (RX only) · Flipper Zero (RX + TX, its command line)\nConnection: Android USB Host, no root or external driver required.",fontSize=12.sp,color=Dim);Text("${NativeDecoder.protocols.size} native KAT receive decoders, plus Nexus/TFA and Rubicson/Solight sensors. A format match does not confirm a manufacturer; not every physical model has been verified.",fontSize=12.sp,color=Dim);Text("KAT's receive core identifies each signal, and KAT's encoders send Replay, Send next code and the car and gate buttons through the HackRF or a Flipper Zero (a signal's details, Transmit). Key recovery is not part of the app. Imported FOB metadata is preserved.",fontSize=12.sp,color=Dim);Text("Data stays on this device. Sessions use Android Keystore encryption; IQ recordings are stored in app-private storage. No network permission.",fontSize=12.sp,color=Dim);Text("KAT source: BSD-3-Clause, © 2026 .kara. Embedded RTL-SDR control driver adapted from rtl-sdr-rs (MPL-2.0). Original license notices are included in the project and APK.",fontSize=11.sp,color=Dim)}}
+        item{Surface(color=androidx.compose.ui.graphics.lerp(Panel,Cyan,.08f),shape=RoundedCornerShape(8.dp),modifier=Modifier.fillMaxWidth().testTag("kara-thanks")){
+            Column(Modifier.fillMaxWidth().padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                Text("Thank you",color=Cyan,fontFamily=FontFamily.Serif,fontStyle=androidx.compose.ui.text.font.FontStyle.Italic,fontSize=21.sp)
+                Text("Thank you, Kara, for supporting me in developing the Android app.",textAlign=androidx.compose.ui.text.style.TextAlign.Center,fontSize=13.sp)
+                Spacer(Modifier.height(6.dp));Text("CooKie",color=Green,fontFamily=FontFamily.Serif,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
+            }
+        }}
     }
 }
 
@@ -491,18 +626,18 @@ class MainActivity:ComponentActivity(){
         Text("Android scope",color=Green,fontWeight=FontWeight.Bold)
         Text("This is a receive-only Android adaptation. Desktop TX/replay, key recovery, per-remote Nissan tagging, additional radio drivers and terminal tools are not Android features. Existing FOB metadata is preserved.")
         Text("Thanks, Kara",color=Green,fontWeight=FontWeight.Bold)
-        Text("Thank you, Kara, for supporting me in developing the Android app. — CooKie")
+        Text("Thank you, Kara, for supporting me in developing the Android app. CooKie")
     }},confirmButton={TextButton(onClick=close){Text("Close")}})
 }
 
 @Composable private fun ProtocolCatalog(close:()->Unit){
     var search by remember{mutableStateOf("")}
     val entries=remember(search){NativeDecoder.protocols.filter{it.name.contains(search,true)||it.format.contains(search,true)}}
-    AlertDialog(onDismissRequest=close,title={Text("KAT RX · ${NativeDecoder.protocols.size}")},text={
+    AlertDialog(onDismissRequest=close,containerColor=Panel,tonalElevation=0.dp,titleContentColor=Green,textContentColor=Dim,title={Text("KAT RX · ${NativeDecoder.protocols.size}")},text={
         Column(Modifier.fillMaxWidth().heightIn(max=450.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             OutlinedTextField(search,{search=it},label={Text("Search protocols")},singleLine=true,modifier=Modifier.fillMaxWidth())
             LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                items(entries,key={it.name}){p->Column{Text(p.name,color=Green,fontFamily=FontFamily.Monospace,fontSize=13.sp);Text("${p.rf} · ${p.coding}\n${p.format}",fontSize=11.sp,color=Dim)}}
+                items(entries,key={it.name}){p->Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){Text(p.name,color=Green,fontFamily=MeterFont,fontSize=13.sp);Text("${p.rf} · ${p.coding}\n${p.format}",textAlign=androidx.compose.ui.text.style.TextAlign.Center,fontSize=11.sp,color=Dim)}}
             }
         }
     },confirmButton={TextButton(onClick=close){Text("Close")}})
@@ -513,28 +648,74 @@ class MainActivity:ComponentActivity(){
         Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
             CircularProgressIndicator(color=Green)
             Spacer(Modifier.height(16.dp))
-            Text("Opening the saved session…",color=Dim,fontFamily=FontFamily.Monospace)
+            Text("Opening the saved session…",color=Dim,fontFamily=MeterFont)
         }
     }
 }
-@Composable private fun Choice(label:String,value:String,values:List<String>,enabled:Boolean,change:(String)->Unit){var open by remember{mutableStateOf(false)};Box{OutlinedButton(onClick={open=true},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text("$label: $value",modifier=Modifier.weight(1f));Icon(Icons.Outlined.ExpandMore,null)};DropdownMenu(expanded=open,onDismissRequest={open=false}){values.forEach{v->DropdownMenuItem(text={Text(v)},onClick={change(v);open=false})}}}}
-@Composable private fun Toggle(label:String,value:Boolean,enabled:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,modifier=Modifier.weight(1f),fontSize=13.sp);Switch(checked=value,onCheckedChange=change,enabled=enabled)}}
+@Composable internal fun Choice(label:String,value:String,values:List<String>,enabled:Boolean,change:(String)->Unit){var open by remember{mutableStateOf(false)};Box{OutlinedButton(onClick={open=true},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text("$label: $value",modifier=Modifier.weight(1f));Icon(Icons.Outlined.ExpandMore,null)};DropdownMenu(expanded=open,onDismissRequest={open=false}){values.forEach{v->DropdownMenuItem(text={Text(v)},onClick={change(v);open=false})}}}}
+@Composable internal fun Toggle(label:String,value:Boolean,enabled:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,modifier=Modifier.weight(1f),fontSize=13.sp);Switch(checked=value,onCheckedChange=change,enabled=enabled)}}
 @Composable private fun NumberField(label:String,value:Int,enabled:Boolean,change:(Int)->Unit){var text by remember(value){mutableStateOf(value.toString())};OutlinedTextField(text,{text=it;it.toIntOrNull()?.let(change)},label={Text(label)},singleLine=true,enabled=enabled,modifier=Modifier.fillMaxWidth())}
 
 @Composable private fun Archive(status:RadioStatus){
     val context=androidx.compose.ui.platform.LocalContext.current;val scope=rememberCoroutineScope()
     var refresh by remember{mutableIntStateOf(0)}
+    var reportKey by rememberSaveable{mutableStateOf<String?>(null)}
+    remember(reportKey){reportKey?.let{AnalysisHistory.read(context,android.net.Uri.parse(it))}}?.let{AnalysisView(it){reportKey=null}}
+    val settings by Hub.settings.collectAsStateWithLifecycle()
     val files=remember(refresh,status.recording){File(context.getExternalFilesDir(null),"recordings").listFiles().orEmpty().filter{it.extension in listOf("cs8","cu8")}.sortedByDescending{it.lastModified()}}
     // The recording the picker is open for, by path: kept when the activity is recreated meanwhile (it was
     // lost, and the picked file left empty).
     var selected by rememberSaveable{mutableStateOf<String?>(null)};var busy by remember{mutableStateOf(false)}
     val offline by Hub.offlineBusy.collectAsStateWithLifecycle()
-    val iqImport=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{Hub.analyze(context,uri)}.onFailure{Hub.notice.value=it.message.orEmpty()}}
+    var imported by rememberSaveable{mutableStateOf<String?>(null)}
+    val importedReport=remember(imported,offline){imported?.let{AnalysisHistory.read(context,android.net.Uri.parse(it))}}
+    var pendingDelete by rememberSaveable{mutableStateOf<String?>(null)}
+    pendingDelete?.let{path->
+        val target=File(path)
+        AlertDialog(onDismissRequest={pendingDelete=null},containerColor=Panel,
+            title={Text("Delete this recording?")},text={Text(target.name+"\n\nThis also removes its saved analysis.")},
+            dismissButton={TextButton(onClick={pendingDelete=null}){Text("No")}},
+            confirmButton={TextButton(enabled=!offline&&!busy&&status.recording!=target.name,onClick={
+                pendingDelete=null
+                if(target.delete()){
+                    File(path+".json").delete()
+                    AnalysisHistory.remove(context,android.net.Uri.fromFile(target))
+                    refresh++
+                }else Hub.notice.value="Could not delete recording"
+            }){Text("Yes, delete",color=MaterialTheme.colorScheme.error)}})
+    }
+    val iqImport=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{Hub.analyze(context,uri);imported=uri.toString()}.onFailure{Hub.notice.value=it.message.orEmpty()}}
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->val file=selected?.let(::File);selected=null;if(uri!=null&&file!=null)scope.launch{busy=true;try{withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri,"wt")!!.use{out->file.inputStream().use{it.copyTo(out)}}};Hub.notice.value="IQ recording exported"}catch(e:Exception){Hub.notice.value=e.message?:"Export failed"}finally{busy=false}}}
     LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=20.dp)){
         item{Text("IQ archive",fontSize=28.sp,fontWeight=FontWeight.Bold);Text("CS8 / CU8 · raw complex samples",color=Dim,fontSize=12.sp);Row{TextButton(onClick={refresh++}){Text("Refresh")};TextButton(onClick={if(offline)Hub.cancelAnalysis()else iqImport.launch(arrayOf("*/*"))},enabled=!status.running){Text(if(offline)"Cancel analysis"else"Analyze IQ file")}}}
+        if(status.radioKind!=RadioKind.FLIPPER)item{RecordingBudget(if(status.running)status.activeSampleRate else settings.sampleRate,settings.recordingQuotaMb,status.recordingBytes,status.recording.isNotBlank())}
+        if(importedReport!=null)item{OutlinedButton(onClick={reportKey=imported}){Text("View analysis · "+importedReport.name)}}
         if(files.isEmpty())item{EmptyState("No IQ recordings","Enable recording during USB reception.")}
-        items(files,key={it.path}){file->Frame(file.name){Text(size(file.length()),color=Dim);Row{TextButton(onClick={runCatching{Hub.analyze(context,android.net.Uri.fromFile(file))}.onFailure{Hub.notice.value=it.message.orEmpty()}},enabled=!status.running&&!offline&&file.name!=status.recording){Text("Analyze")};TextButton(onClick={selected=file.path;export.launch(file.name)},enabled=!busy&&file.name!=status.recording){Text("Export")};TextButton(onClick={if(file.name!=status.recording){file.delete();File(file.path+".json").delete();refresh++}},enabled=file.name!=status.recording){Text("Delete",color=MaterialTheme.colorScheme.error)}}}}
-        item{Frame("DIAGNOSTICS"){val logs by Hub.logs.collectAsStateWithLifecycle();Text(logs.takeLast(12).joinToString("\n").ifBlank{"No entries"},fontFamily=FontFamily.Monospace,fontSize=11.sp,color=Dim)}}
+        items(files,key={it.path}){file->val fileUri=android.net.Uri.fromFile(file)
+            val saved=remember(file.path,offline,refresh){AnalysisHistory.read(context,fileUri)}
+            Frame(file.name){Text(size(file.length()),color=Dim)
+            if(saved!=null)OutlinedButton(onClick={reportKey=fileUri.toString()}){Text("View analysis")}
+            Row{TextButton(onClick={runCatching{Hub.analyze(context,android.net.Uri.fromFile(file))}.onFailure{Hub.notice.value=it.message.orEmpty()}},enabled=!status.running&&!offline&&file.name!=status.recording){Text("Analyze")};TextButton(onClick={selected=file.path;export.launch(file.name)},enabled=!busy&&file.name!=status.recording){Text("Export")};TextButton(onClick={pendingDelete=file.path},enabled=!offline&&!busy&&file.name!=status.recording){Text("Delete",color=MaterialTheme.colorScheme.error)}}}}
+        item{Frame("ACTIVITY LOG"){
+            val logs by Hub.logs.collectAsStateWithLifecycle()
+            if(logs.isEmpty())Text("No entries",color=Dim,fontSize=12.sp)
+            else Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+                logs.takeLast(12).asReversed().forEachIndexed{index,line->
+                    if(index>0)HorizontalDivider(color=Dim.copy(alpha=.18f))
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        Text(line.substringBefore(' '),fontFamily=MeterFont,fontSize=11.sp,color=Cyan)
+                        Text(line.substringAfter(' '),fontSize=12.sp,lineHeight=16.sp)
+                    }
+                }
+            }
+            TextButton(onClick=Hub::clearLog,enabled=logs.isNotEmpty()){Text("Clear log")}
+        }}
     }
+}
+
+@Composable private fun RecentRows(rows:List<Capture>,font:Int,open:(Capture)->Unit){
+    val columns=when(LocalLook.current.layout){"One column"->1;"Two columns"->2;else->if(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp>=600)2 else 1}
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)){rows.chunked(columns).forEach{line->
+        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){line.forEach{c->Box(Modifier.weight(1f)){CaptureRow(c,font){open(c)}}};if(line.size<columns)Spacer(Modifier.weight(1f))}
+    }}
 }

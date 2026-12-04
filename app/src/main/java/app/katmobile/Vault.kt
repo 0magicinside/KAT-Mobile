@@ -13,15 +13,24 @@ import javax.crypto.spec.GCMParameterSpec
 
 class Vault(private val context:Context) {
     private val file=AtomicFile(File(context.filesDir,"session.enc"))
-    private fun key():SecretKey {
+    private companion object { val keyLock=Any() }
+    private fun key():SecretKey = synchronized(keyLock){
         val store=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
-        return store.getKey("kat-mobile-session",null) as? SecretKey ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply{
+        store.getKey("kat-mobile-session",null) as? SecretKey ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply{
             init(KeyGenParameterSpec.Builder("kat-mobile-session",KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
     }
+    private val encryptionKey by lazy { key() }
+    fun seal(bytes:ByteArray):ByteArray {
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply{init(Cipher.ENCRYPT_MODE,encryptionKey)}
+        return cipher.iv+cipher.doFinal(bytes)
+    }
+    fun open(bytes:ByteArray):ByteArray {
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply{init(Cipher.DECRYPT_MODE,encryptionKey,GCMParameterSpec(128,bytes.copyOfRange(0,12)))}
+        return cipher.doFinal(bytes.copyOfRange(12,bytes.size))
+    }
     @Synchronized fun save(state:Saved){
-        val cipher=Cipher.getInstance("AES/GCM/NoPadding").apply{init(Cipher.ENCRYPT_MODE,key())}
-        val encrypted=cipher.iv+cipher.doFinal(StateFormat.gson.toJson(state).toByteArray())
+        val encrypted=seal(StateFormat.gson.toJson(state).toByteArray())
         val out=file.startWrite();try{out.write(encrypted);file.finishWrite(out)}catch(e:Exception){file.failWrite(out);throw e}
     }
     /** Move a session that cannot be read out of the way, kept beside it in the app's files, so new captures are saved again; its new name, or null. The file moved is the one [load] read: AtomicFile restores a leftover `.bak` over the base file. */
