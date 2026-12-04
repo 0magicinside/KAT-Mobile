@@ -581,6 +581,8 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("VAG: the next code as the remote counts",color=Green,fontWeight=FontWeight.Bold)
+        Text("\"Send next code\" moved a VAG remote's counter 3 a press, as only the Audi A3's remotes do. A 2018 Audi Q3, Passats, the Golf 4 and Skoda and Seat remotes move it 1 and now get the code they send next. And about one A3 press in five is no longer shown as a remote with a random serial.")
         Text("Live frequencies, a signal library and IQ analysis",color=Green,fontWeight=FontWeight.Bold)
         Text("By CooKie. Receive shows the carrier or burst centre each press was heard on, and the spectrum keeps short bursts, with peak hold, a marker and tuning to it. Every capture stays in an encrypted library on the phone after it leaves the recent session: search it, group it by protocol, compare two waveforms, export one again. IQ analyses are saved and can be reopened. Themes, detection alerts, shortcuts, searchable settings and an About tab.")
         Text("KAT 1.34.4's receive core",color=Green,fontWeight=FontWeight.Bold)

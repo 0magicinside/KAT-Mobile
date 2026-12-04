@@ -436,9 +436,9 @@ pub trait ProtocolDecoder: Send + Sync {
         self.encode(decoded, decoded.button.unwrap_or(0))
     }
 
-    /// How far the rolling counter moves per button press. `encode`/`encode_next` advance by this.
-    /// Default 1; VAG fobs step by 3.
-    fn counter_step(&self) -> u32 {
+    /// How far the rolling counter of the remote that sent `decoded` moves per button press.
+    /// `encode`/`encode_next` advance by this. Default 1; VAG's A3-family (Type 3) fobs step by 3.
+    fn counter_step(&self, _decoded: &DecodedSignal) -> u32 {
         1
     }
 

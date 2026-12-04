@@ -2,6 +2,20 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.38.1] - 2026-12-04
+
+KAT 1.38.1's receive core: VAG's next code as each remote counts, and no more phantom Audi A3 remotes.
+
+### Fixed
+
+- **VAG "Send next code" steps as the remote counts.** Only the Audi A3-family fobs (Type 3) move the
+  counter 3 per press; Types 1, 2 and 4 (a 2018 Audi Q3, Passats, Golf 4, Skoda/Seat) move it 1, as
+  KAT measured on every VAG recording. Since 1.37.0 every VAG type was advanced by 3.
+- **VAG decodes no longer invent remotes.** About one Audi A3 press in five was shown as a frame of a
+  remote with a random serial (a wrong cipher key passed the references' loose check); a key is now
+  accepted only when the decrypted button is exactly the button the frame sends in clear. Same fix
+  as KAT's.
+
 ## [1.38.0] - 2026-12-04
 
 Live burst frequencies, a signal library that keeps every capture, waveform comparison and saved IQ
