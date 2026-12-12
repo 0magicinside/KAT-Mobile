@@ -70,7 +70,7 @@ arising from use of this software.
   Bluetooth it runs in a foreground service of its own, with an ongoing notification and **Stop RX**.
   **Notify on background reception** and **Detection vibration** alert while the app is out of sight.
   Turned off, Flipper reception stops when you leave the app (not for its own file pickers).
-- **KAT's core** — KAT 1.45.0's receive pipeline (burst detection, channel filtering, the AM and
+- **KAT's core** — KAT 1.47.1's receive pipeline (burst detection, channel filtering, the AM and
   FM slicers), its protocol decoders and encoders and its embedded keys, built from KAT's Rust
   source and called over JNI. A signal is listed with its protocol, bit count, whether its
   checksum holds, and its serial, button and counter, as KAT lists them; frames that fail their
@@ -168,7 +168,7 @@ device). Test a transmission on air with a receiver you own (KAT with an RTL-SDR
   USB (`HackRfUsb.kt`, and `Transmit.kt` for desktop KAT's transmit sequence), RTL-SDR over USB
   (`RtlSdrUsb.kt`), the Flipper Zero's console over USB CDC (`FlipperUsb.kt`), the radio service,
   storage, import and export, and the tests.
-- `native/src/` — KAT 1.45.0's code: its receive pipeline, decoders, encoders and transmit waveform
+- `native/src/` — KAT 1.47.1's code: its receive pipeline, decoders, encoders and transmit waveform
   (`radio/tx.rs`), and PSA's key search. Three files leave out what the app does not have (the
   other key recovery, the user's key files, the vulnerability database), a few carry small edits
   for the app, and the recordings
