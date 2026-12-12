@@ -1200,8 +1200,10 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("Nice FloR-S and Nice One remotes transmit",color=Green,fontWeight=FontWeight.Bold)
-        Text("The receive core moves to KAT 1.47.0: Nice FloR-S and Nice One gate and garage remotes now decode their serial and counter and transmit — Send next code, the remote's own buttons, and Replay for a saved capture — where before the app could only read them. These remotes roll their code with a table a Flipper keeps in its secure area; KAT now ships that table, so it emulates them the way doctor-firmware does on a Flipper.")
+        Text("Key recovery on the phone's GPU is much faster",color=Green,fontWeight=FontWeight.Bold)
+        Text("A HiTag2 or KeeLoq key search on the phone's GPU was running far slower than the hardware allows — it could estimate tens of hours for a search a desktop finishes in minutes. It sized its GPU work by the clock, but on a phone each round-trip to the GPU costs far more than the small amount of work it was sending, so the GPU sat idle between round-trips. It now sends much larger batches, keeping the GPU busy. Receive core: KAT 1.47.1.")
+        Text("1.47.0 · Nice FloR-S and Nice One remotes transmit",color=Green,fontWeight=FontWeight.Bold)
+        Text("The receive core moved to KAT 1.47.0: Nice FloR-S and Nice One gate and garage remotes now decode their serial and counter and transmit — Send next code, the remote's own buttons, and Replay for a saved capture — where before the app could only read them. These remotes roll their code with a table a Flipper keeps in its secure area; KAT now ships that table, so it emulates them the way doctor-firmware does on a Flipper.")
         Text("1.46.2 · Key recovery says how it ended",color=Green,fontWeight=FontWeight.Bold)
         Text("When a search ends, the app now shows whether it found a key, as desktop KAT does, with a notification if you are elsewhere, and the progress line has the time left. If the app closes during a search, its next start says why; if the search was on the GPU, key searches move to the CPU (Settings, KEY RECOVERY, turns the GPU back on). KeeLoq recovery also takes Microchip HCS361 / HCS362 remotes.")
         Text("1.46.2 · New protocol and decode fixes",color=Green,fontWeight=FontWeight.Bold)

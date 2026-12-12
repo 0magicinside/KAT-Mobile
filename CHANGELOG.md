@@ -2,6 +2,14 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.47.1] - 2026-12-12
+
+Key recovery on the phone's GPU no longer crawls. The receive core moves to [KAT 1.47.1](https://github.com/KaraZajac/KAT/releases/tag/v1.47.1).
+
+### Fixed
+
+- **Key recovery on the phone's GPU was pathologically slow** ([KAT 1.47.1](https://github.com/KaraZajac/KAT/releases/tag/v1.47.1)): a HiTag2 (Fiat / Renault) or KeeLoq search the desktop finishes in minutes could estimate tens of hours on the phone. The GPU search sized its work by wall-clock time, but on a phone the fixed CPU↔GPU round-trip per dispatch dwarfs the small amount of work it was sending, so it shrank the batch to one candidate per round-trip and the GPU sat almost idle between round-trips. It now sizes the work by GPU compute time and sends much larger batches, keeping the GPU busy.
+
 ## [1.47.0] - 2026-12-12
 
 Nice FloR-S and Nice One gate and garage remotes transmit. The receive core moves to [KAT 1.47.0](https://github.com/KaraZajac/KAT/releases/tag/v1.47.0).
