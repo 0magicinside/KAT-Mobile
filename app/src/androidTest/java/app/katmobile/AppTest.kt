@@ -225,6 +225,7 @@ class AppTest {
         assertTrue(NativeDecoder.protocols.any{it.name=="HT680"})
         assertTrue(NativeDecoder.protocols.any{it.name=="PPA"})
         compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
+        compose.onNodeWithTag("settings-list").performScrollToNode(hasText("View supported protocols"))
         compose.onNodeWithText("View supported protocols").performClick()
         capture("05-protocols");compose.onNodeWithText("KAT RX · 171").assertExists()
     }
