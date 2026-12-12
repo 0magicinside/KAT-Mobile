@@ -1200,10 +1200,12 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("Key recovery says how it ended",color=Green,fontWeight=FontWeight.Bold)
+        Text("Nice FloR-S and Nice One remotes transmit",color=Green,fontWeight=FontWeight.Bold)
+        Text("The receive core moves to KAT 1.47.0: Nice FloR-S and Nice One gate and garage remotes now decode their serial and counter and transmit — Send next code, the remote's own buttons, and Replay for a saved capture — where before the app could only read them. These remotes roll their code with a table a Flipper keeps in its secure area; KAT now ships that table, so it emulates them the way doctor-firmware does on a Flipper.")
+        Text("1.46.2 · Key recovery says how it ended",color=Green,fontWeight=FontWeight.Bold)
         Text("When a search ends, the app now shows whether it found a key, as desktop KAT does, with a notification if you are elsewhere, and the progress line has the time left. If the app closes during a search, its next start says why; if the search was on the GPU, key searches move to the CPU (Settings, KEY RECOVERY, turns the GPU back on). KeeLoq recovery also takes Microchip HCS361 / HCS362 remotes.")
-        Text("New protocol and decode fixes",color=Green,fontWeight=FontWeight.Bold)
-        Text("The receive core moves to KAT 1.45.0: it adds PPA gate and garage-door remotes (decode and transmit), checks Feron frames, stops a false Holtek HT12X repeat, reads a stretched Security+ 1.0 start pulse and sends its right next code, and descrambles a Nice O-Code counter.")
+        Text("1.46.2 · New protocol and decode fixes",color=Green,fontWeight=FontWeight.Bold)
+        Text("The receive core moved to KAT 1.45.0: it adds PPA gate and garage-door remotes (decode and transmit), checks Feron frames, stops a false Holtek HT12X repeat, reads a stretched Security+ 1.0 start pulse and sends its right next code, and descrambles a Nice O-Code counter.")
         Text("1.46.1 · Recover key for Fiat and Renault remotes",color=Green,fontWeight=FontWeight.Bold)
         Text("A Fiat V1, Fiat V2 or Renault V1 remote whose key KAT does not know now gets Recover key in its details: 1.45.0 and 1.46.0 never offered it for these. Until its key is known, it gets Replay alone: TX Lock and the other car commands sent its captured press whatever button they named.")
         Text("1.46.0 · Flipper app updates from the phone",color=Green,fontWeight=FontWeight.Bold)

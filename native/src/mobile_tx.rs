@@ -144,8 +144,9 @@ pub struct TxActions {
     pub buttons: Vec<TxButton>,
     /// KAT knows the remote's key ([key_known]): "Recover key" has nothing to find.
     pub key_known: bool,
-    /// Replay needs no recorded pulses: a remote KAT can only replay, whose encoder rebuilds the
-    /// captured frame ([plan]'s "replay" for an imported `.fob` saved without its pulses).
+    /// Replay needs no recorded pulses: an encoder rebuilds the captured frame — a remote KAT can
+    /// only replay (HiTag2), or a Nice FloR-S / Nice One at its captured counter ([plan]'s "replay"
+    /// for an imported key file saved without its pulses).
     pub rebuilds_replay: bool,
 }
 
@@ -177,16 +178,24 @@ pub fn key_known(decode: &Decode) -> bool {
     }
 }
 
-/// The captured frame of a remote KAT can only replay ([replay_only]), rebuilt by its encoder at
-/// the protocol's own timing: Replay of a capture the app has no pulses of.
+/// The captured frame rebuilt by its encoder at the protocol's own timing: Replay of a capture the
+/// app has no pulses of (an imported key file). Two encoders can: a HiTag2 remote KAT can only
+/// replay ([replay_only] — its encoder sends the captured frame unchanged), and a rolling encoder
+/// that re-emits the captured counter ([`crate::protocols::ProtocolDecoder::encode_captured`] —
+/// Nice FloR-S / Nice One, which also build the next code). None for any other capture.
 fn rebuilt_replay(decode: &Decode) -> Option<Vec<LevelDuration>> {
-    if !decode.encoder_capable || !replay_only(decode) {
+    if !decode.encoder_capable {
         return None;
     }
     let from = DecodedSignal { encoder_capable: true, ..decode.signal().ok()? };
     let registry = tx_engine();
     let p = registry.get(&decode.protocol).filter(|p| p.supports_encoding())?;
-    crate::protocols::transmission(p, &from, None, None, None)
+    if replay_only(decode) {
+        return crate::protocols::transmission(p, &from, None, None, None);
+    }
+    // Nice FloR-S / Nice One: the captured counter's whole 16-parcel airframe, as the remote sends
+    // it (its own transmission; the encoder needs no copy multiplier, as "Send next code" does not).
+    p.encode_captured(&from)
 }
 
 /// Desktop's signal menu for a capture (`signal_actions_base`): the car commands for a car remote
@@ -196,7 +205,9 @@ pub fn tx_actions(decode: &Decode) -> TxActions {
     let supported = tx_engine().get(&decode.protocol).is_some_and(|p| p.supports_encoding());
     let replays = replay_only(decode);
     let encodes = decode.encoder_capable && supported && !replays;
-    let rebuilds_replay = decode.encoder_capable && supported && replays;
+    // Replay works without recorded pulses when an encoder can rebuild the captured frame: a HiTag2
+    // remote KAT can only replay, or a Nice FloR-S / Nice One at its captured counter ([rebuilt_replay]).
+    let rebuilds_replay = rebuilt_replay(decode).is_some();
     let gate = crate::protocols::is_keeloq_non_car(&decode.protocol)
         || crate::protocols::protocol_info(&decode.protocol).is_some_and(|i| i.category == Category::Gate);
     let buttons = if !encodes {
@@ -801,3 +812,4 @@ pub extern "system" fn Java_app_katmobile_NativeTx_nativeFobDecode(mut env: JNIE
     let out = result.map(|d| json(&d)).unwrap_or_default();
     jstring_of(&mut env, out)
 }
+

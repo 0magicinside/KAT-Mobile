@@ -2,6 +2,14 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.47.0] - 2026-12-12
+
+Nice FloR-S and Nice One gate and garage remotes transmit. The receive core moves to [KAT 1.47.0](https://github.com/KaraZajac/KAT/releases/tag/v1.47.0).
+
+### Added
+
+- **Nice FloR-S / Nice One transmit** ([KAT 1.47.0](https://github.com/KaraZajac/KAT/releases/tag/v1.47.0)): these rolling-code gate and garage remotes now decode their serial, button and counter and transmit — **Send next code**, the remote's own buttons, and **Replay** of a saved capture (the captured press re-sent unchanged, all 16 parcels at its own counter) — where before the app could only read them, with the fields blank and no transmit. They roll their code with a 32-byte "rainbow table" a Flipper decrypts in its secure enclave; KAT now ships the decrypted table (the public one published in rtl_433, verified against the Flipper firmware's own worked example), so KAT Mobile emulates these remotes the way doctor-firmware does on a Flipper.
+
 ## [1.46.2] - 2026-12-11
 
 Key recovery, after a report that it closes the app: a search that ends now says how, a search the app did not finish is reported with Android's reason, and one that took the app down on the GPU moves the searches to the CPU. The receive core moves to [KAT 1.45.0](https://github.com/KaraZajac/KAT/releases/tag/v1.45.0), which adds the PPA gate protocol and a set of reference-sweep fixes.
