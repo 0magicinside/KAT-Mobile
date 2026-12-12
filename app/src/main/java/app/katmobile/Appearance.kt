@@ -57,6 +57,8 @@ internal val Dim:Color @Composable get()=if(Panel.luminance()>.45f) Color(0xff37
             secondary=Cyan,background=Bg,surface=Panel,onSurface=ink,onBackground=if(Bg.luminance()>.45f)Color.Black else Color.White)){content()}
     }
 }
+internal fun Appearance.allowsDetection(isNew: Boolean) = !muted && (!unique || isNew)
+
 internal fun alertSignal(context:Context,look:Appearance){
     if(look.muted)return
     if(look.sound) runCatching{

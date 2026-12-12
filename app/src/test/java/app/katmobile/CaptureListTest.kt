@@ -1,12 +1,34 @@
 package app.katmobile
 
 import org.junit.Assert.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import org.junit.Before
 import org.junit.Test
 
 /** The signal list: what makes two receptions one entry, and where a capture is sent. */
 class CaptureListTest {
     @Before fun emptyList(){Hub.restore(Saved())}
+
+    @Test fun newOnlyMatchesPerSourceEvenWhenRepeatsAreListedSeparately() = runBlocking {
+        val alerts = Appearance(sound=true,vibration=true,unique=true)
+        for (merge in listOf(true,false)) {
+            Hub.restore(Saved(settings=RadioSettings(ignoreDuplicates=merge)))
+            val events = async(start=CoroutineStart.UNDISPATCHED) {
+                withTimeout(5000) { Hub.detections.take(6).toList() }
+            }
+            for (source in listOf(RadioKind.HACKRF.label,RadioKind.FLIPPER.label,"Pocket BLE live")) {
+                Hub.add(press(1,1).copy(source=source))
+                Hub.add(press(1,1,time=5000).copy(source=source))
+            }
+            val flags = events.await()
+            assertEquals(listOf(true,false,true,false,true,false),flags.map(alerts::allowsDetection))
+            assertTrue(flags.all(alerts.copy(unique=false)::allowsDetection))
+            assertFalse(flags.any(alerts.copy(muted=true)::allowsDetection))
+            assertEquals(if(merge) 3 else 6,Hub.captures.value.size)
+        }
+    }
 
     /** A Ford V1 burst: 400 preamble pairs (more than the first 256 pulses), then 136 data half-bits that differ with `tail`. */
     private fun fordV1(tail:Int):List<Pulse> = List(400){listOf(Pulse(true,130),Pulse(false,130))}.flatten()+List(136){Pulse(it%3==tail%3,65)}+Pulse(false,50_000)

@@ -115,6 +115,47 @@ class AppTest {
         val file=File(compose.activity.filesDir,"session.enc");assertFalse(String(file.readBytes()).contains("Test signal"))
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Test signal").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick();compose.onNodeWithText("Counter: 171",substring=true).assertExists();capture("03-signal")
     }
+    @Test fun detectionSwitchesUpdateTheSharedPreferences(){
+        compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
+        val context = compose.activity
+        fun checkSwitch(label:String, read:(Appearance)->Boolean) {
+            val before = read(ConnectedRx.appearance(context))
+            compose.onNodeWithTag("settings-list").performScrollToNode(hasText(label))
+            val toggle = compose.onNodeWithTag("toggle-$label")
+            toggle.performScrollTo().performClick()
+            compose.waitUntil(5000){read(ConnectedRx.appearance(context))!=before}
+            toggle.performClick()
+            compose.waitUntil(5000){read(ConnectedRx.appearance(context))==before}
+        }
+        checkSwitch("Detection sound"){it.sound}
+        checkSwitch("Detection vibration"){it.vibration}
+        checkSwitch("New signals only"){it.unique}
+    }
+    @Test fun longPressDeletesOnlyTheChosenEntryAndUndoRestoresIt(){
+        val older = Capture(protocol="Test history",time=1000,pulses=listOf(Pulse(true,400)))
+        val newer = older.copy(id="newer",time=2000)
+        compose.runOnIdle { Hub.importCapture(older); Hub.importCapture(newer) }
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithTag("protocol-group-Test history").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("protocol-group-Test history").performClick()
+        val rows = compose.onAllNodesWithTag("capture-row")
+        compose.waitUntil(10000){rows.fetchSemanticsNodes().size==2}
+        rows.onFirst().performTouchInput { longClick() }
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(2,Hub.captures.value.size)
+        rows.onFirst().performTouchInput { longClick() }
+        compose.onNodeWithText("Delete signal").performClick()
+        compose.waitUntil(10000){rows.fetchSemanticsNodes().size==1}
+        assertEquals(older.id,Hub.captures.value.single().id)
+        compose.onNodeWithText("Delete this signal?").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Undo deletion").performClick()
+        compose.waitForIdle()
+        assertEquals(2, Hub.captures.value.size)
+        assertNotNull(Hub.library!!.get(newer.id))
+        // Undo inserts a new semantics node. Query again instead of retaining the original IDs.
+        compose.waitUntil(10000){compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().size==2}
+        assertEquals(setOf(older.id,newer.id),Hub.captures.value.map{it.id}.toSet())
+    }
     @Test fun clearHistoryHasConfirmationAndUndo(){
         compose.runOnIdle{Hub.importCapture(Capture(protocol="Test history",pulses=listOf(Pulse(true,400))))}
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()

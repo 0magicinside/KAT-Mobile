@@ -21,7 +21,7 @@ internal object ConnectedRx {
         Hub.detections.collect { isNew ->
             if (!visible && PocketBle.active.value == bluetooth && Hub.status.value.radioKind == RadioKind.FLIPPER) {
                 val look = appearance(context)
-                if (look.backgroundRx && !look.muted && (!look.unique || isNew)) {
+                if (look.backgroundRx && look.allowsDetection(isNew)) {
                     alertSignal(context, look)
                     if (look.backgroundNotice) notify(context, "Flipper received a signal")
                 }

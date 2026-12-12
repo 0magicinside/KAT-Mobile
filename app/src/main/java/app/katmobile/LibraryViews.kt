@@ -27,12 +27,31 @@ import java.util.Locale
 @Composable internal fun LibraryList(collection:String,search:String,protocol:String?,group:Boolean,limit:Int,openGroup:(String)->Unit,openRecord:(String)->Unit,kind:String="All",elapsed:Boolean=false){
     key(collection,search,protocol,group,limit,kind){LibraryPage(collection,search,protocol,group,limit,openGroup,openRecord,kind,elapsed)}
 }
+@OptIn(ExperimentalFoundationApi::class)
 @Composable private fun LibraryPage(collection:String,search:String,protocol:String?,group:Boolean,limit:Int,openGroup:(String)->Unit,openRecord:(String)->Unit,kind:String,elapsed:Boolean){
     val db=Hub.library?:return
     var number by remember(collection,search,protocol,group,limit){mutableIntStateOf(limit)}
     val rows=liveLibraryRows(db,collection,search,protocol,group,number+1,kind)
     Column{
-        if(collection=="live")Text("Newest first",color=Dim,fontSize=11.sp)
+        val individual = collection == "live" && !group
+        var pending by remember { mutableStateOf<LibraryRow?>(null) }
+        pending?.let { row ->
+            AlertDialog(
+                onDismissRequest = { pending = null },
+                title = { Text("Delete this signal?") },
+                text = {
+                    val whenHeard = SimpleDateFormat("dd MMM · HH:mm:ss", Locale.getDefault()).format(Date(row.heard))
+                    Text(row.protocol + String.format(Locale.US, " · %.3f MHz", row.frequency / 1e6) +
+                        "\n$whenHeard · ×${row.hits}\n\nThis removes the entry and its repeats from Signals. You can undo this from the list.")
+                },
+                confirmButton = { TextButton(onClick = {
+                    pending = null
+                    Hub.delete(setOf(row.id))
+                }) { Text("Delete signal", color = MaterialTheme.colorScheme.error) } },
+                dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } }
+            )
+        }
+        if(collection=="live")Text(if(individual) "Newest first · Hold a signal to delete" else "Newest first",color=Dim,fontSize=11.sp)
         if(rows.isEmpty())Text("No matching recordings",color=Dim,modifier=Modifier.padding(12.dp))
         val look=LocalLook.current
         val presentation=if(collection=="live")look.signalsLayout else "Follow Receive"
@@ -42,7 +61,12 @@ import java.util.Locale
             horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(if(compact)0.dp else 7.dp),modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=16.dp)){
             items(rows.take(number),key={if(group)it.protocol else it.id}){r->
                 Column(Modifier.fillMaxWidth().testTag(if(group)"protocol-group-"+r.protocol else "capture-row")
-                    .then(if(compact)Modifier else Modifier.background(Panel,androidx.compose.foundation.shape.RoundedCornerShape(8.dp))).clickable{if(group)openGroup(r.protocol)else openRecord(r.id)}.padding(horizontal=12.dp,vertical=if(compact)4.dp else 10.dp)){
+                    .then(if(compact)Modifier else Modifier.background(Panel,androidx.compose.foundation.shape.RoundedCornerShape(8.dp)))
+                    .combinedClickable(
+                        onClick = { if(group) openGroup(r.protocol) else openRecord(r.id) },
+                        onLongClickLabel = if(individual) "Delete signal" else null,
+                        onLongClick = if(individual) ({ pending = r }) else null
+                    ).padding(horizontal=12.dp,vertical=if(compact)4.dp else 10.dp)){
                     val commandKey by produceState<String?>(null,collection,r.id,r.protocol){
                         if(!group && collection=="live" && !r.protocol.equals("Unknown",true))
                             value=withContext(Dispatchers.IO){db.get(r.id)?.commandKey()}
