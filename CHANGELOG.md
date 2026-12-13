@@ -2,6 +2,18 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.50.0] - 2026-12-13
+
+Richer save files with location, plus KAT Vault, signal management and bug reports. The receive core moves to [KAT 1.50.0](https://github.com/KaraZajac/KAT/releases/tag/v1.50.0).
+
+### Added
+
+- **Save files carry more** ([KAT 1.50.0](https://github.com/KaraZajac/KAT/releases/tag/v1.50.0)): a capture's `.fob` now records the capture time, the raw SubGHz pulses, and — for an imported desktop recording — the burst's raw IQ, plus **where it was heard**. A new Settings toggle, **Tag captures with location (GPS)** (off by default, asks for the location permission when turned on), stamps each live reception with the phone's location and saves it in the `.fob`. The location stays on the phone — it is never sent anywhere. The signal detail shows the location and the raw-IQ summary.
+- **See the changelog on update**: the "Update available" dialog now shows the new release's notes.
+- **KAT Vault** (thanks @viruskrew, #17): an optional, local PIN lock with encrypted private files and recovery after an interrupted write. Off by default; Settings → Security & Privacy.
+- **Signal management** (thanks @viruskrew, #14): delete a protocol group or a single reception from Signals, with confirmation and Undo; alerts fire once per protocol, and HackRF / Flipper alerts can be silenced.
+- **Report a bug** (thanks @viruskrew, #16): About → Report a bug gathers the device, Android and KAT versions and recent event categories next to your description.
+
 ## [1.49.0] - 2026-12-13
 
 The 2023 Land Rover Defender key fob: read it and build its codes. The receive core moves to [KAT 1.49.0](https://github.com/KaraZajac/KAT/releases/tag/v1.49.0).
