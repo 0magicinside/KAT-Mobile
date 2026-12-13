@@ -42,6 +42,7 @@ class RadioService:Service() {
     override fun onBind(intent:Intent?)=null
     override fun onCreate(){super.onCreate();Hub.initialize(this);ConnectedRx.monitor(this,scope,bluetooth=false);getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("radio","USB radio reception",NotificationManager.IMPORTANCE_LOW))}
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+        if(AppLock.blocked(this)){stopSelf();return START_NOT_STICKY}
         val action=intent?.action
         if(action in FOREGROUND_ACTIONS){
             // Started with startForegroundService: Android requires startForeground() before the
@@ -263,6 +264,9 @@ class RadioService:Service() {
     private fun notification():Notification {
         val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop=PendingIntent.getService(this,1,Intent(this,RadioService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        if(AppLock.privateAlerts(this)) return Notification.Builder(this,"radio").setSmallIcon(R.drawable.ic_radio)
+            .setContentTitle("KAT Mobile").setContentText("Reception active").setContentIntent(open)
+            .setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
         val label=Hub.status.value.radioKind?.label?:"USB"
         return Notification.Builder(this,"radio").setSmallIcon(R.drawable.ic_radio).setContentTitle("KAT Mobile · RX ($label)")
             .setContentText("${"%.3f".format(Hub.status.value.frequency/1e6)} MHz · $label reception")
