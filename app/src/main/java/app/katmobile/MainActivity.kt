@@ -1131,6 +1131,8 @@ internal fun captureChannel(c:Capture):String{
     val uriHandler=androidx.compose.ui.platform.LocalUriHandler.current
     var whatsNew by rememberSaveable{mutableStateOf(false)}
     if(whatsNew)WhatsNew{whatsNew=false}
+    var reporting by rememberSaveable{mutableStateOf(false)}
+    if(reporting) BugReportDialog { reporting=false }
     LazyColumn(Modifier.testTag("about-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=24.dp)){
         item{Text("About",style=MaterialTheme.typography.headlineMedium)}
         item{Column(Modifier.fillMaxWidth().background(Panel,RoundedCornerShape(8.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -1143,6 +1145,11 @@ internal fun captureChannel(c:Capture):String{
                 AboutAction("Update",Icons.Outlined.SystemUpdate,Green,Modifier.weight(1f),checkUpdate)
                 AboutAction("Website",Icons.Outlined.AccountCircle,Color(0xffc3a5ff),Modifier.weight(1f)){uriHandler.openUri("https://kat.karazajac.io/")}
                 AboutAction("GitHub",Icons.Outlined.Code,Color(0xffe7bc83),Modifier.weight(1f)){uriHandler.openUri("https://github.com/KaraZajac/KAT-Mobile")}
+            }
+            OutlinedButton(onClick={reporting=true},modifier=Modifier.fillMaxWidth()){
+                Icon(Icons.Outlined.BugReport,null,tint=Green)
+                Spacer(Modifier.width(8.dp))
+                Text("Report a bug")
             }
             Text("Receive core: KAT ${BuildConfig.KAT_CORE}\nRadios: HackRF (RX + TX) · RTL-SDR R820T/R820T2/R828D (RX only) · Flipper Zero (RX + TX, its command line)\nConnections: Android USB Host or Bluetooth with KAT Pocket Remote.",fontSize=12.sp,color=Dim);Text("${NativeDecoder.protocols.size} native KAT receive decoders, plus Nexus/TFA and Rubicson/Solight sensors. A format match does not confirm a manufacturer; not every physical model has been verified.",fontSize=12.sp,color=Dim);Text("KAT's receive core identifies each signal, and KAT's encoders send Replay, Send next code and the car and gate buttons through the HackRF or a Flipper Zero (a signal's details, Transmit). Key recovery runs KAT's own engines on the phone, from a signal's details: HiTag2 (Fiat, Renault), KeeLoq magic-serial, Ford V1 (JLR) and FAAC SLH, from several presses of one remote — on the phone's GPU if it has one, else the CPU. PSA's key search still runs in the background (Settings, SIGNAL / DETECTION). Imported FOB metadata is preserved.",fontSize=12.sp,color=Dim);Text("Long Range Remote RX",fontWeight=FontWeight.Bold)
             Text("Before leaving a receiver on site, use Leave site to verify a new SD event over MQTT. When you return, While you were away shows how many events reached your phone and whether any are still missing.",fontSize=12.sp,color=Dim)
