@@ -107,10 +107,11 @@ class MainActivity:ComponentActivity(){
         if(savedInstanceState==null) acceptZip(intent)
         else incomingZip=savedInstanceState.getString("incomingZip")?.let(android.net.Uri::parse)
         setContent { InstrumentTheme {
-            VaultWindow(this)
+            SecurityHost(this) {
             if (AppLock.locked) VaultUnlock() else {
                 val opening by Hub.loading.collectAsStateWithLifecycle()
                 if(opening) Opening() else App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe,::choosePocket,incomingZip,{incomingZip=null})
+            }
             }
         } }
         if(!AppLock.locked && Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)

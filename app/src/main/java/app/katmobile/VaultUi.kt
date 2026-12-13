@@ -24,13 +24,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.*
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlinx.coroutines.delay
 
-@Composable internal fun VaultWindow(activity: Activity) {
-    val secure = AppLock.enabled && (AppLock.locked || AppLock.option("secure") ||
+private val LocalSecurityPanel = staticCompositionLocalOf<MutableState<Boolean>> { error("Missing security host") }
+
+@Composable internal fun SecurityHost(activity: Activity, content: @Composable () -> Unit) {
+    val panel = remember { mutableStateOf(false) }
+    val show = panel.value && !AppLock.locked
+    VaultWindow(activity, show)
+    if (AppLock.locked) SideEffect { panel.value = false }
+    CompositionLocalProvider(LocalSecurityPanel provides panel) {
+        Box(Modifier.fillMaxSize()) {
+            Box(if (show) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) { content() }
+            if (show) {
+                BackHandler { if (!AppLock.busy) panel.value = false }
+                Surface(Modifier.fillMaxSize(), color = Bg) { VaultPanel { panel.value = false } }
+            }
+        }
+    }
+}
+
+@Composable private fun VaultWindow(activity: Activity, editing: Boolean) {
+    val secure = editing || AppLock.enabled && (AppLock.locked || AppLock.option("secure") ||
         (Build.VERSION.SDK_INT < 33 && AppLock.option("recents")))
-    val hide = AppLock.enabled && AppLock.option("recents")
+    val hide = editing || AppLock.enabled && AppLock.option("recents")
     SideEffect {
         if (secure) activity.window.addFlags(FLAG_SECURE) else activity.window.clearFlags(FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!hide)
@@ -56,7 +74,10 @@ import kotlinx.coroutines.delay
     }
 }
 
-@Composable private fun LockCanvas(content: @Composable ColumnScope.()->Unit) {
+@Composable private fun LockCanvas(
+    footer: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.()->Unit
+) {
     val color=Green
     BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
         Canvas(Modifier.fillMaxSize()) {
@@ -66,10 +87,17 @@ import kotlinx.coroutines.delay
             for(i in 0..(size.width/grid).toInt()) drawLine(color.copy(.034f),Offset(grid*i,0f),Offset(grid*i,size.height))
             for(i in 0..(size.height/grid).toInt()) drawLine(color.copy(.034f),Offset(0f,grid*i),Offset(size.width,grid*i))
         }
-        val height=maxHeight
-        Column(Modifier.align(Alignment.TopCenter).widthIn(max=408.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-            .heightIn(min=height).safeDrawingPadding().imePadding().padding(horizontal=24.dp,vertical=14.dp),
-            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center,content=content)
+        val limit = if (footer != null && maxWidth >= 600.dp) 584.dp else 408.dp
+        Column(Modifier.align(Alignment.TopCenter).safeDrawingPadding().imePadding()
+            .widthIn(max=limit).fillMaxSize()) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val height=maxHeight
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .heightIn(min=height).padding(horizontal=20.dp,vertical=14.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center,content=content)
+            }
+            footer?.invoke()
+        }
     }
 }
 
@@ -162,17 +190,14 @@ import kotlinx.coroutines.delay
 }
 
 @Composable internal fun VaultSettings() {
-    var open by remember{mutableStateOf(false)}
+    var open by LocalSecurityPanel.current
     OutlinedButton(onClick={open=true;AppLock.message=""},modifier=Modifier.fillMaxWidth()) {
         Icon(Icons.Outlined.Shield,null,tint=Green)
         Spacer(Modifier.width(10.dp))
         Text("Security & Privacy",modifier=Modifier.weight(1f))
         Text(if(AppLock.enabled)"ON" else "OFF",fontFamily=MeterFont)
     }
-    if(open) Dialog(onDismissRequest={if(!AppLock.busy)open=false},
-        properties=DialogProperties(usePlatformDefaultWidth=false,securePolicy=SecureFlagPolicy.SecureOn)) {
-        Surface(Modifier.fillMaxSize(),color=Bg){VaultPanel{open=false}}
-    }
+
 }
 
 @Composable private fun VaultPanel(close:()->Unit){
@@ -191,7 +216,22 @@ import kotlinx.coroutines.delay
             first="";rescue=null;close()
         }
     }
-    LockCanvas {
+    val actions: @Composable () -> Unit = {
+        HorizontalDivider(color=Green.copy(alpha=.18f))
+        Row(Modifier.fillMaxWidth().background(Bg).padding(horizontal=20.dp,vertical=12.dp),
+            horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+            val button=Modifier.weight(1f).heightIn(min=52.dp)
+            OutlinedButton(onClick=close,enabled=!AppLock.busy,modifier=button.testTag("vault-cancel")) { Text("Cancel") }
+            Button(onClick={
+                if(AppLock.enabled) { AppLock.options(requireNotNull(token),options,seconds);close() }
+                else phase="create"
+            },enabled=!AppLock.busy,modifier=button.testTag("vault-primary")) {
+                Text(if(AppLock.enabled) "Save settings" else "Set PIN",textAlign=TextAlign.Center)
+            }
+        }
+    }
+    key(phase) {
+    LockCanvas(footer=if(phase=="settings") actions else null) {
         when(phase){
             "verify" -> PinPad("Security & Privacy",AppLock.length,"Confirm your PIN"){value->
                 AppLock.authorize(value){token=it;phase="settings"}
@@ -236,7 +276,7 @@ import kotlinx.coroutines.delay
                 Text("Files are open during use. Force-stopping or losing power before sealing finishes can leave files unsealed.",fontSize=12.sp,color=Dim)
                 Spacer(Modifier.height(12.dp))
                 Text(if(AppLock.enabled)"New PIN length · applies with Change PIN" else "PIN length")
-                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(10.dp)){
                     listOf(4,6,8).forEach{n-> FilterChip(length==n,{length=n},label={Text("$n digits")})}
                 }
                 if(length==4)Text("A 6 or 8 digit PIN is stronger.",color=Cyan)
@@ -254,12 +294,12 @@ import kotlinx.coroutines.delay
                 }
                 Text("PIN delays · 3 misses: 30s · 5 misses: 5m · 10 misses: 30m. Attempts never erase your data.",fontSize=12.sp,color=Dim)
                 if(AppLock.enabled){
-                    Button(onClick={AppLock.options(requireNotNull(token),options,seconds);close()},modifier=Modifier.fillMaxWidth()){Text("Save settings")}
                     OutlinedButton(onClick={phase="create"}){Text("Change PIN")}
                     TextButton(onClick={phase="disable"}){Text("Disable lock")}
-                } else Button(onClick={phase="create"},modifier=Modifier.fillMaxWidth()){Text("Set PIN")}
+                }
             }
         }
-        TextButton(onClick=close,enabled=!AppLock.busy){Text("Cancel")}
+        if(phase!="settings") TextButton(onClick=close,enabled=!AppLock.busy){Text("Cancel")}
+    }
     }
 }

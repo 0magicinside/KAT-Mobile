@@ -13,7 +13,35 @@ class VaultDeviceTest {
     private val pin="391286"
     private fun waitFor(test:()->Boolean) = compose.waitUntil(30000,test)
     private fun text(label:String)=compose.onNodeWithText(label)
-    private fun tap(label:String){text(label).performScrollTo().performClick()}
+    private fun tap(label:String){
+        if(label=="Set PIN" || label=="Save settings") text(label).assertIsDisplayed().performClick()
+        else text(label).performScrollTo().performClick()
+    }
+    @Test fun footerRemainsVisible(){
+        Assume.assumeTrue(ctx.packageName.endsWith(".cookie.qa"))
+        waitFor{!Hub.loading.value}
+        check(!AppLock.enabled)
+        settings()
+        fun rect(tag:String)=compose.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+        waitFor { compose.onAllNodesWithTag("vault-cancel").fetchSemanticsNodes().isNotEmpty() }
+        val cancel=rect("vault-cancel")
+        val primary=rect("vault-primary")
+        assertEquals(cancel.top,primary.top)
+        assertEquals(cancel.bottom,primary.bottom)
+        assertTrue(cancel.right < primary.left)
+        text("Private notifications").performScrollTo().assertIsDisplayed()
+        assertEquals(cancel,rect("vault-cancel"))
+        assertEquals(primary,rect("vault-primary"))
+        tap("Set PIN")
+        text("Create PIN").assertExists()
+        tap("Cancel")
+        settings()
+        compose.onNodeWithTag("vault-cancel").performClick()
+        text("Set PIN").assertDoesNotExist()
+        text("Security & Privacy").assertIsDisplayed()
+        compose.onNodeWithTag("settings-list").assertIsDisplayed()
+        assertFalse(AppLock.enabled)
+    }
     private fun enter(value:String){
         for(d in value) compose.onNodeWithTag("pad-$d").performScrollTo().performClick()
     }
