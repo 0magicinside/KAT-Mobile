@@ -74,6 +74,7 @@ internal fun CompanionCheck(usbFlipper: UsbDevice?, device: BluetoothDevice?, au
         scope.launch {
             try {
                 val installed = withDevice(usb, bluetooth, CompanionStorage::inspect)
+                ReportSnapshot.lastRemote = installed.current?.versionLabel ?: "Not installed"
                 message = "Downloading the official FAP and verifying SHA-256…"
                 val (bytes, manifest) = CompanionPackage.fetch(UpdateFeed.fetch(), installed.firmware)
                 val current = installed.current
@@ -136,6 +137,7 @@ internal fun CompanionCheck(usbFlipper: UsbDevice?, device: BluetoothDevice?, au
                                 check(CompanionStorage.inspect(it).current == update.manifest) { "Could not confirm installation. Check Flipper Status again." }
                             }
                             pending = null
+                            ReportSnapshot.lastRemote = update.manifest.versionLabel
                             done = true
                             message = "Success! KAT Pocket Remote ${update.manifest.versionLabel} is installed. Open Apps → Sub-GHz → KAT Pocket Remote on your Flipper."
                         } catch (e: CancellationException) { throw e }
