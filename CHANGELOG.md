@@ -2,6 +2,14 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.50.1] - 2026-12-13
+
+A crash fix for key recovery. The receive core is unchanged ([KAT 1.50.0](https://github.com/KaraZajac/KAT/releases/tag/v1.50.0)).
+
+### Fixed
+
+- **Key recovery could crash the app** when a search was cancelled quickly, or started with a large saved session: the recovery foreground service could miss Android's `startForeground()` deadline (`ForegroundServiceDidNotStartInTimeException`). It now enters the foreground immediately, before loading the session. (This also fixes the instrumentation CI, which the crash had been failing on every run.)
+
 ## [1.50.0] - 2026-12-13
 
 Richer save files with location, plus KAT Vault, signal management and bug reports. The receive core moves to [KAT 1.50.0](https://github.com/KaraZajac/KAT/releases/tag/v1.50.0).
