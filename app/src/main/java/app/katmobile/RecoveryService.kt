@@ -26,19 +26,17 @@ class RecoveryService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Hub.initialize(this)
+        // The channel must exist before the first startForeground() builds a notification on it.
+        // Heavier start-up (Hub.initialize) is deferred to onStartCommand, after startForeground.
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("recovery", "Key recovery", NotificationManager.IMPORTANCE_LOW))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (AppLock.blocked(this)) { stopSelf();return START_NOT_STICKY }
-        if (intent?.action == "CANCEL") {
-            KeyRecovery.cancel()
-            // A Cancel from a notification the app's last process left: nothing here to follow.
-            if (job?.isActive != true) stopSelf()
-            return START_NOT_STICKY
-        }
+        // Honour the foreground-service contract first, before any other work: a service started
+        // with startForegroundService() must call startForeground() within a few seconds or Android
+        // kills the process (ForegroundServiceDidNotStartInTimeException). Loading the session, an
+        // immediate cancel, or a locked app must not delay this call.
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(9, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -50,7 +48,15 @@ class RecoveryService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (AppLock.blocked(this)) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "CANCEL") {
+            KeyRecovery.cancel()
+            // A Cancel from a notification the app's last process left: nothing here to follow.
+            if (job?.isActive != true) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+            return START_NOT_STICKY
+        }
         if (job?.isActive == true) return START_STICKY
+        Hub.initialize(this)
         wake = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kat:recovery")
             .apply { runCatching { acquire(12 * 60 * 60 * 1000L) } }
