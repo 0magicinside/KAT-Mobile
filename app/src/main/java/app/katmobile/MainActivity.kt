@@ -607,6 +607,12 @@ class MainActivity:ComponentActivity(){
         if(c.edgePreview!=null) SavedEdgePreview(c.edgePreview) else if(c.rfPeak!=null) SavedRfPeak(c.rfPeak) else Text("${c.pulses.size} pulses · ${c.durationUs/1000.0} ms · ×${c.repeats}",fontFamily=MeterFont,fontSize=12.sp)
         if(c.recognition.isNotBlank())Text(c.recognition,color=Green,fontSize=12.sp)
         if(c.offsetHz?.isFinite()==true)Text("Receiver tuned to ${frequency(c.frequency)}",color=Dim,fontSize=12.sp)
+        // Where it was heard and the burst's raw IQ, when the capture carries them (saved in its .fob).
+        c.location?.let{g->
+            val acc=g.accuracyM?.let{" (±${Math.round(it)} m)"}.orEmpty()
+            Text(String.format(Locale.US,"Heard at: %.6f, %.6f%s [%s]",g.latitude,g.longitude,acc,g.source),color=Dim,fontSize=12.sp)
+        }
+        c.iqSummary?.let{Text("Raw IQ: $it",color=Dim,fontSize=12.sp)}
         // A frame can carry a button and counter but no serial (an Audi BCM2 key, Audi V3: the
         // car's key number, a MAC and a counter): say so, rather than hide what was read.
         if(c.serial.isNotBlank()||c.button.isNotBlank()||c.counter.isNotBlank())Text("Serial: ${c.serial.ifBlank{"none in this frame"}}\nButton: ${c.button.ifBlank{"-"}}\nCounter: ${c.counter.ifBlank{"-"}}",fontFamily=MeterFont,fontSize=12.sp)

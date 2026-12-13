@@ -85,6 +85,12 @@ data class Capture(
     }
     /** Where the remote sent, as heard (desktop KAT's `heard_frequency`): [frequency] plus the measured offset, to the nearest kHz. Transmissions and exports use it: a remote heard 330 kHz from the tuned frequency is on a channel of its own, which its car's receiver listens on. */
     val heardFrequency:Long get()=offsetHz?.takeIf{it.isFinite()}?.let{Math.round((frequency+it)/1000.0)*1000L}?:frequency
+    /** The burst's raw IQ summary, when an imported desktop .fob embedded it (the app itself records pulses, not IQ): e.g. "180000 samples (cs8 @ 2.000 MS/s)". */
+    val iqSummary:String? get()=metadata.takeIf{it.contains("\"iq\"")}?.let{runCatching{
+        val iq=JsonParser.parseString(it).asJsonObject.getAsJsonObject("capture").getAsJsonObject("iq")
+        val n=iq["sample_count"]?.takeIf{p->p.isJsonPrimitive}?.asLong?:return@runCatching null
+        String.format(java.util.Locale.US,"%,d samples (%s @ %.3f MS/s)",n,iq["format"].asString,iq["sample_rate"].asLong/1e6)
+    }.getOrNull()}
 }
 
 /** The capture with KAT's decode [json], and the serial, button and counter desktop KAT lists from it. */

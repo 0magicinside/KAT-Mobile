@@ -4,11 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -17,10 +20,12 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
-internal data class OfficialRelease(val version:String,val apk:String?, val digest:String?=null)
+internal data class OfficialRelease(val version:String,val apk:String?, val digest:String?=null, val notes:String="")
 internal object UpdateFeed {
     const val repo="https://github.com/KaraZajac/KAT-Mobile"
     private val stable=Regex("""[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}""")
+    /** The release notes for the popup: CRLF normalised and KAT's trailing Claude Code attribution dropped. */
+    fun cleanNotes(body:String):String=body.replace("\r\n","\n").substringBefore("\n🤖").trim()
     fun newer(candidate:String, installed:String):Boolean {
         val current=installed.substringBefore('-')
         require(stable.matches(candidate) && stable.matches(current))
@@ -37,7 +42,8 @@ internal object UpdateFeed {
         val found=data.getAsJsonArray("assets").firstOrNull{it.asJsonObject.let{asset->
             asset["name"].asString==name && asset["browser_download_url"].asString==url
         }}
-        return OfficialRelease(version,url.takeIf{found!=null},found?.asJsonObject?.get("digest")?.takeIf{it.isJsonPrimitive}?.asString)
+        val notes=data["body"]?.takeIf{it.isJsonPrimitive}?.asString?.let{cleanNotes(it)}.orEmpty()
+        return OfficialRelease(version,url.takeIf{found!=null},found?.asJsonObject?.get("digest")?.takeIf{it.isJsonPrimitive}?.asString,notes)
     }
     suspend fun fetch():OfficialRelease=withContext(Dispatchers.IO){
         val connection=URL("https://api.github.com/repos/KaraZajac/KAT-Mobile/releases/latest").openConnection() as HttpURLConnection
@@ -127,6 +133,12 @@ internal object UpdateFeed {
             Text("Installed · "+BuildConfig.VERSION_NAME)
             if(latest!=null){
                 Text("Latest stable · "+latest.version,color=Green)
+                if(latest.notes.isNotBlank()){
+                    Text("What's new",color=Green)
+                    Box(Modifier.heightIn(max=240.dp).verticalScroll(rememberScrollState())){
+                        Text(latest.notes,fontSize=13.sp)
+                    }
+                }
                 Text("Install the official GitHub release on this device.")
             } else Text(message.orEmpty())
         }},
