@@ -1200,7 +1200,9 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("Key recovery on the phone's GPU is much faster",color=Green,fontWeight=FontWeight.Bold)
+        Text("Fiat V1 remotes transmit Close, and every button by its real name",color=Green,fontWeight=FontWeight.Bold)
+        Text("A Fiat V1 remote's Transmit buttons now read Close, Trunk, Lock and Unlock — the remote's own buttons — in place of the generic Lock, Unlock, Trunk and Panic. Close, which no generic button could reach, now transmits. Receive core: KAT 1.48.0.")
+        Text("1.47.1 · Key recovery on the phone's GPU is much faster",color=Green,fontWeight=FontWeight.Bold)
         Text("A HiTag2 or KeeLoq key search on the phone's GPU was running far slower than the hardware allows — it could estimate tens of hours for a search a desktop finishes in minutes. It sized its GPU work by the clock, but on a phone each round-trip to the GPU costs far more than the small amount of work it was sending, so the GPU sat idle between round-trips. It now sends much larger batches, keeping the GPU busy. Receive core: KAT 1.47.1.")
         Text("1.47.0 · Nice FloR-S and Nice One remotes transmit",color=Green,fontWeight=FontWeight.Bold)
         Text("The receive core moved to KAT 1.47.0: Nice FloR-S and Nice One gate and garage remotes now decode their serial and counter and transmit — Send next code, the remote's own buttons, and Replay for a saved capture — where before the app could only read them. These remotes roll their code with a table a Flipper keeps in its secure area; KAT now ships that table, so it emulates them the way doctor-firmware does on a Flipper.")

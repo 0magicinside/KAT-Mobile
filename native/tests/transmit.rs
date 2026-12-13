@@ -179,10 +179,16 @@ fn a_hitag2_remote_without_its_key_is_replayed_only() {
     let known = fiat_v1(0x5EED_0F52, 0x101, "15EED0F528406", "4BFB62A21C");
     let actions = tx_actions(&known);
     assert!(actions.encodes && actions.key_known && !actions.rebuilds_replay, "{actions:?}");
-    assert_eq!(actions.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Lock", "Unlock", "Trunk", "Panic"]);
-    let lock = plan(&request("button", Some(&known), Some(0x01))).unwrap();
-    let sent = lock.sent.expect("a fresh code");
-    assert_eq!((sent.serial, sent.button, sent.counter), (Some(0x5EED_0F52), Some(0x4), Some(0x102)));
+    // Fiat V1 now lists its native buttons, so Close (0x1) — unreachable through the generic car
+    // commands — is offered and named.
+    assert_eq!(actions.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Close", "Trunk", "Lock", "Unlock"]);
+    let close = plan(&request("button", Some(&known), Some(0x1))).unwrap();
+    assert_eq!(close.button_label.as_deref(), Some("Close"));
+    let sent = close.sent.expect("a fresh code");
+    assert_eq!((sent.serial, sent.button, sent.counter), (Some(0x5EED_0F52), Some(0x1), Some(0x102)));
+    // A native Lock (0x4) signs the same way; the generic 0x01 no longer stands in for it.
+    let lock = plan(&request("button", Some(&known), Some(0x4))).unwrap();
+    assert_eq!(lock.sent.and_then(|s| s.button), Some(0x4));
     assert!(plan(&request("replay", Some(&known), None)).is_err(), "no pulses, and KAT builds its codes");
 }
 

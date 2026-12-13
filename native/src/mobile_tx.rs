@@ -212,16 +212,19 @@ pub fn tx_actions(decode: &Decode) -> TxActions {
         || crate::protocols::protocol_info(&decode.protocol).is_some_and(|i| i.category == Category::Gate);
     let buttons = if !encodes {
         Vec::new()
-    } else if gate {
-        match decode.signal() {
-            Ok(d) => gate_buttons::tx_buttons(&decode.protocol, &d)
+    } else {
+        // A gate / garage / barrier / alarm remote, or a car remote that has its own native buttons
+        // (Fiat V1, whose 0x1 Close no generic command reaches), lists those; every other car remote
+        // gets KAT's generic car commands. Native codes are sent through `encode_button` ([plan]).
+        let native: Vec<u8> = decode.signal().ok().map(|d| gate_buttons::tx_buttons(&decode.protocol, &d)).unwrap_or_default();
+        if gate || !native.is_empty() {
+            native
                 .into_iter()
                 .map(|code| TxButton { code, label: gate_buttons::button_label(&decode.protocol, code).to_string() })
-                .collect(),
-            Err(_) => Vec::new(),
+                .collect()
+        } else {
+            CAR_COMMANDS.iter().map(|&(code, label)| TxButton { code, label: label.to_string() }).collect()
         }
-    } else {
-        CAR_COMMANDS.iter().map(|&(code, label)| TxButton { code, label: label.to_string() }).collect()
     };
     TxActions { encodes, gate, buttons, key_known: key_known(decode), rebuilds_replay }
 }
@@ -380,6 +383,10 @@ pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
     let protocol = req.decode.as_ref().map(|d| d.protocol.as_str()).unwrap_or("");
     // The remote's frame, which tells how its type numbers the buttons (PSA's XOR, BF1, BF2).
     let frame = req.decode.as_ref().and_then(|d| d.signal().ok());
+    // A car remote with its own native buttons (Fiat V1) names them like a gate remote; only a
+    // remote that uses KAT's generic car commands gets a CAR_COMMANDS label (its 0x1 is Lock, not
+    // Fiat's native Close).
+    let native_buttons = frame.as_ref().is_some_and(|f| !gate_buttons::tx_buttons(protocol, f).is_empty());
     Ok(TxPlan {
         pulses: signal.iter().map(|p| if p.level { p.duration_us as i32 } else { -(p.duration_us as i32) }).collect(),
         frequency: req.frequency,
@@ -389,7 +396,7 @@ pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
         preset: preset.label(),
         air_us,
         button_label: button.map(|b| match req.action.as_str() {
-            "button" if CAR_COMMANDS.iter().any(|&(c, _)| c == b) && !is_gate(protocol) => {
+            "button" if !native_buttons && CAR_COMMANDS.iter().any(|&(c, _)| c == b) && !is_gate(protocol) => {
                 CAR_COMMANDS.iter().find(|&&(c, _)| c == b).map(|&(_, l)| l.to_string()).unwrap_or_default()
             }
             _ => frame
@@ -435,8 +442,14 @@ fn encode(decode: &Decode, button: Option<u8>, recorded: &[LevelDuration]) -> Re
         // (`encode_at_clock`), the others re-timed to it within a few percent. Without pulses (an
         // imported key file), the encoder's nominal timing.
         let clock = if recorded.is_empty() { None } else { p.tx_clock(&from, recorded) };
-        crate::protocols::transmission(p, &from, button, None, clock)
-            .ok_or_else(|| format!("{}: the encoder made no frame for this capture", decode.protocol))?
+        let built = match button {
+            // A chosen native button (Fiat V1's Close/Trunk/Lock/Unlock, a gate remote's own),
+            // signed straight by `encode_button` rather than read as a generic command code.
+            Some(b) => crate::protocols::transmission_native(p, &from, b, None, clock),
+            // "Send next code": the captured button's next rolling code.
+            None => crate::protocols::transmission(p, &from, None, None, clock),
+        };
+        built.ok_or_else(|| format!("{}: the encoder made no frame for this capture", decode.protocol))?
     };
     let sent_signal = sent_frame(&mut registry, &decode.protocol, &from, button, &upload);
     // The button the frame sent carries (a BF2 PSA remote's held capture goes out as a new press).

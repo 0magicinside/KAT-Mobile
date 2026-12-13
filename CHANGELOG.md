@@ -2,6 +2,14 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.48.0] - 2026-12-12
+
+Fiat V1 remotes transmit every button, Close included. The receive core moves to [KAT 1.48.0](https://github.com/KaraZajac/KAT/releases/tag/v1.48.0).
+
+### Added
+
+- **Fiat V1's Transmit buttons are its own** ([KAT 1.48.0](https://github.com/KaraZajac/KAT/releases/tag/v1.48.0)): a Fiat V1 remote now lists Close, Trunk, Lock and Unlock — the buttons the remote actually has — instead of KAT's generic Lock / Unlock / Trunk / Panic. Close (native `0x1`), which no generic command could reach, now transmits: the encoder signs the chosen native button straight rather than mapping a generic command code. A remote whose key KAT does not know stays replay-only.
+
 ## [1.47.1] - 2026-12-12
 
 Key recovery on the phone's GPU no longer crawls. The receive core moves to [KAT 1.47.1](https://github.com/KaraZajac/KAT/releases/tag/v1.47.1).
