@@ -166,9 +166,24 @@ private val LocalSecurityPanel = staticCompositionLocalOf<MutableState<Boolean>>
     val activity=LocalContext.current as Activity
     BackHandler { activity.moveTaskToBack(true) }
     var recover by remember{mutableStateOf(false)}
+    var retry by remember(AppLock.incomplete){mutableStateOf(false)}
     LockCanvas {
+        if(AppLock.incomplete && !AppLock.busy) {
+            Text("Protection incomplete",color=MaterialTheme.colorScheme.error,fontWeight=FontWeight.Bold)
+            Text("Some files may still be unencrypted. Free up storage if needed. Retry with your PIN to keep the app locked.",
+                textAlign=TextAlign.Center,fontSize=14.sp)
+            if(!recover) OutlinedButton(onClick={retry=!retry;AppLock.message=""}) {
+                Text(if(retry)"Back to unlock" else "Retry encryption")
+            }
+        }
         if(!recover) {
-            PinPad("KAT Vault",AppLock.length,"Enter your PIN to unlock"){AppLock.unlock(it)}
+            val sealing=retry && AppLock.incomplete
+            key(sealing) {
+                PinPad(if(sealing)"Retry encryption" else "KAT Vault",AppLock.length,
+                    if(sealing)"Enter your PIN to encrypt and stay locked" else "Enter your PIN to unlock"){
+                    if(sealing) AppLock.retry(it) else AppLock.unlock(it)
+                }
+            }
             if(AppLock.recoverable) TextButton(onClick={recover=true;AppLock.message=""},enabled=!AppLock.busy){Text("Use recovery code")}
         } else {
             VaultMark()
@@ -207,6 +222,7 @@ private val LocalSecurityPanel = staticCompositionLocalOf<MutableState<Boolean>>
     var first by remember{mutableStateOf("")}
     var rescue by remember{mutableStateOf<String?>(null)}
     var wantCode by remember{mutableStateOf(true)}
+    var details by remember { mutableStateOf(false) }
     var seconds by remember{mutableIntStateOf(AppLock.seconds)}
     var options by remember { mutableStateOf(listOf("screen","secure","recents","haptic","shuffle","private")
         .associateWith{AppLock.option(it,it!="shuffle")}) }
@@ -272,9 +288,14 @@ private val LocalSecurityPanel = staticCompositionLocalOf<MutableState<Boolean>>
                     }
                     Spacer(Modifier.height(10.dp))
                 }
-                Text("Locking stops reception and recording. The session, signals database, private recordings and selected preferences are sealed on lock and restored on unlock. Large files need time and free space. Exports are outside the vault.",fontSize=13.sp,color=Dim)
-                Text("Files are open during use. Force-stopping or losing power before sealing finishes can leave files unsealed.",fontSize=12.sp,color=Dim)
-                Spacer(Modifier.height(12.dp))
+                Text("Locking stops RX and encrypts private files. Exports stay outside the vault.",
+                    fontSize=13.sp,color=Dim,textAlign=TextAlign.Center)
+                TextButton(onClick={details=!details}) { Text(if(details)"Hide details" else "How it works") }
+                if(details) {
+                    Text("Your session, signal library, private recordings and selected settings are open while you use KAT. Keep space free and let encryption finish. If interrupted, check the warning and retry.",
+                        fontSize=13.sp,color=Dim)
+                    Spacer(Modifier.height(12.dp))
+                }
                 Text(if(AppLock.enabled)"New PIN length · applies with Change PIN" else "PIN length")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement=Arrangement.spacedBy(10.dp)){
                     listOf(4,6,8).forEach{n-> FilterChip(length==n,{length=n},label={Text("$n digits")})}
@@ -292,7 +313,7 @@ private val LocalSecurityPanel = staticCompositionLocalOf<MutableState<Boolean>>
                     "secure" to "Block screenshots","recents" to "Hide recent preview","private" to "Private notifications").forEach{(k,label)->
                     Toggle(label,options.getValue(k),true){options=options+(k to it)}
                 }
-                Text("PIN delays · 3 misses: 30s · 5 misses: 5m · 10 misses: 30m. Attempts never erase your data.",fontSize=12.sp,color=Dim)
+                if(details) Text("Wrong PIN delays after 3, 5 and 10 attempts are 30 seconds, 5 minutes and 30 minutes. No data is erased.",fontSize=12.sp,color=Dim)
                 if(AppLock.enabled){
                     OutlinedButton(onClick={phase="create"}){Text("Change PIN")}
                     TextButton(onClick={phase="disable"}){Text("Disable lock")}

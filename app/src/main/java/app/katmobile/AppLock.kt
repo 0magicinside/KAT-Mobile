@@ -18,6 +18,8 @@ internal object AppLock {
         private set
     var busy by mutableStateOf(false)
         private set
+    var incomplete by mutableStateOf(false)
+        private set
     var message by mutableStateOf("")
     var progress by mutableStateOf("")
         private set
@@ -32,6 +34,13 @@ internal object AppLock {
         app = ctx.applicationContext as android.app.Application
         enabled = prefs.contains("pin")
         locked = enabled
+        if (enabled) {
+            incomplete = prefs.getBoolean("unsealed",true)
+            work {
+                progress="Checking storage…"
+                withContext(Dispatchers.IO) { LockedFiles(app,ByteArray(0)).cleanup() }
+            }
+        }
     }
     fun blocked(ctx: Context): Boolean { init(ctx); return locked }
     fun privateAlerts(ctx: Context): Boolean {
@@ -76,7 +85,14 @@ internal object AppLock {
         scope.launch {
             try { block() }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { message="Operation incomplete. Some files may be unsealed. Check free space and try again." }
+            catch (failure: Exception) {
+                if (enabled && locked) incomplete=true
+                val full = generateSequence<Throwable>(failure) { it.cause }.any {
+                    it is VaultSpaceException || it.message?.contains("ENOSPC")==true
+                }
+                message=if(full) "Operation incomplete. Free up space on this device, then try again."
+                    else "Operation incomplete. Check storage and try again."
+            }
             finally {
                 busy=false
                 if (relock) { relock=false; lock() }
@@ -112,7 +128,7 @@ internal object AppLock {
         val wrapped=withContext(Dispatchers.Default) { PinEnvelope.wrap(key,pin,"pin") }
         val rescue=withContext(Dispatchers.Default) { recovery?.let { PinEnvelope.wrap(key,it,"recovery") } }
         val edit=prefs.edit().putString("pin",wrapped).putInt("length",pin.length)
-        if (!enabled) edit.putString("recovery",rescue)
+        if (!enabled) edit.putString("recovery",rescue).putBoolean("unsealed",true)
         check(edit.commit())
         master=key
         enabled=true
@@ -139,36 +155,49 @@ internal object AppLock {
         locked=true
         timeout?.cancel()
         due=Long.MAX_VALUE
-        Hub.pendingTx.set(null)
-        PocketBle.stop()
-        Hub.cancelAnalysis()
-        KeyRecovery.cancel()
-        val bleService=Intent(app, ConnectedBleService::class.java)
-        val radioService=Intent(app, RadioService::class.java)
-        app.stopService(bleService)
-        app.stopService(radioService)
-        app.getSystemService(NotificationManager::class.java)?.apply { cancel(6202);cancel(10) }
-        work {
+        val key=requireNotNull(master)
+        master=null
+        work { seal(key) }
+    }
+    private suspend fun seal(key:ByteArray) {
+        incomplete=true
+        try {
+            Hub.pendingTx.set(null)
+            PocketBle.stop()
+            Hub.cancelAnalysis()
+            KeyRecovery.cancel()
+            val bleService=Intent(app, ConnectedBleService::class.java)
+            val radioService=Intent(app, RadioService::class.java)
+            app.stopService(bleService)
+            app.stopService(radioService)
+            app.getSystemService(NotificationManager::class.java)?.apply { cancel(6202);cancel(10) }
             progress="Closing session…"
-            val key=requireNotNull(master)
-            try {
-                withContext(Dispatchers.IO) {
-                    withTimeoutOrNull(30_000) {
-                        while (Hub.offlineBusy.value || Hub.exportingIq.value || PocketBle.active.value ||
-                            Hub.status.value.running || Hub.status.value.recording.isNotEmpty()) delay(100)
-                        true
-                    } ?: error("Receiver busy")
-                    Hub.closeForLock()
-                    progress="Sealing files…"
-                    LockedFiles(app,key).run(true)
-                }
-            } finally { key.fill(0);master=null }
-        }
+            withContext(Dispatchers.IO) {
+                withTimeoutOrNull(30_000) {
+                    while (Hub.offlineBusy.value || Hub.exportingIq.value || PocketBle.active.value ||
+                        Hub.status.value.running || Hub.status.value.recording.isNotEmpty()) delay(100)
+                    true
+                } ?: error("Receiver busy")
+                Hub.closeForLock()
+                progress="Sealing files…"
+                LockedFiles(app,key).run(true)
+            }
+            check(prefs.edit().putBoolean("unsealed",false).commit())
+            incomplete=false
+            message=""
+        } finally { key.fill(0) }
+    }
+    fun retry(pin:String) = work {
+        if (!locked || !enabled || !incomplete) return@work
+        val key=verify(pin) ?: return@work
+        seal(key)
+        progress="Encryption complete"
     }
     fun unlock(input: String, recovery: Boolean=false) = work {
         if (!locked) return@work
         val key=verify(input,recovery) ?: return@work
         try {
+            check(prefs.edit().putBoolean("unsealed",true).commit())
             progress="Opening files…"
             withContext(Dispatchers.IO) { LockedFiles(app,key).run(false) }
             if (recovery) {
@@ -180,6 +209,7 @@ internal object AppLock {
             epoch++
             Hub.initialize(app,unlocked=true)
             locked=false
+            incomplete=false
             version++
         } catch (e: Exception) { key.fill(0);throw e }
     }

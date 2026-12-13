@@ -22,6 +22,9 @@ class VaultDeviceTest {
         waitFor{!Hub.loading.value}
         check(!AppLock.enabled)
         settings()
+        tap("How it works")
+        text("Hide details").assertExists()
+        tap("Hide details")
         fun rect(tag:String)=compose.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
         waitFor { compose.onAllNodesWithTag("vault-cancel").fetchSemanticsNodes().isNotEmpty() }
         val cancel=rect("vault-cancel")
@@ -168,6 +171,12 @@ class VaultDeviceTest {
         assertTrue(AppLock.message.contains("incomplete"))
         assertFalse(recording.exists())
         sealed.writeBytes(encrypted)
+        assertTrue(AppLock.incomplete)
+        tap("Retry encryption")
+        enter(pin)
+        waitFor{!AppLock.busy && !AppLock.incomplete}
+        assertTrue(AppLock.locked)
+        assertFalse(recording.exists())
         enter("000000")
         waitFor{!AppLock.busy && AppLock.attempts==1}
         assertTrue(AppLock.locked)
