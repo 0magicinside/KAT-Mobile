@@ -1200,7 +1200,9 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("Fiat V1 remotes transmit Close, and every button by its real name",color=Green,fontWeight=FontWeight.Bold)
+        Text("The 2023 Land Rover Defender key fob — read and build its codes",color=Green,fontWeight=FontWeight.Bold)
+        Text("A new decoder and encoder for the 2023 Land Rover Defender (L663) keyless fob: the app reads its button, counter and key identity, and can build the next code. The fob's rolling code has no cryptographic authentication — the button and counter are only XOR-masked with the key's own identity, which is sent in the clear in the same message — so one captured press determines every future code. Written up as a KAT research report, with Tomasz Drewczynski. Receive core: KAT 1.49.0.")
+        Text("1.48.0 · Fiat V1 remotes transmit Close, and every button by its real name",color=Green,fontWeight=FontWeight.Bold)
         Text("A Fiat V1 remote's Transmit buttons now read Close, Trunk, Lock and Unlock — the remote's own buttons — in place of the generic Lock, Unlock, Trunk and Panic. Close, which no generic button could reach, now transmits. Receive core: KAT 1.48.0.")
         Text("1.47.1 · Key recovery on the phone's GPU is much faster",color=Green,fontWeight=FontWeight.Bold)
         Text("A HiTag2 or KeeLoq key search on the phone's GPU was running far slower than the hardware allows — it could estimate tens of hours for a search a desktop finishes in minutes. It sized its GPU work by the clock, but on a phone each round-trip to the GPU costs far more than the small amount of work it was sending, so the GPU sat idle between round-trips. It now sends much larger batches, keeping the GPU busy. Receive core: KAT 1.47.1.")

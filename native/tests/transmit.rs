@@ -408,3 +408,42 @@ fn exports_write_the_preset_kat_sends_never_ook_for_an_fm_protocol() {
     assert_eq!(ask(None, None, Some("FM")).label, "FM476");
     assert_eq!(ask(None, None, Some("AM")).lines, OOK650);
 }
+
+/// JLR V2 (2023 Land Rover Defender): a car remote whose next code is pure arithmetic — no key, no
+/// secret. It uses KAT's generic car commands, so the Mobile TX layer offers Lock/Unlock/Trunk and
+/// builds the next counter; a read-only "release" frame is replay-only.
+#[test]
+fn a_jlr_v2_defender_remote_builds_its_next_code() {
+    // A Lock press of a (made-up) key 8A31C6E5 at press 12488 — the example in docs/jlr_v2.md.
+    let lock = Decode {
+        protocol: "JLR V2".into(),
+        serial: Some(0x8A31_C6E5),
+        button: Some(0x01),
+        counter: Some(12_488),
+        crc_valid: true,
+        data: "8B35A7758A31C6E5".into(),
+        bits: 144,
+        encoder_capable: true,
+        extra: Some("27404CD4D2E3".into()),
+        key_search: false,
+        unchecked: false,
+    };
+    let actions = tx_actions(&lock);
+    assert!(actions.encodes && !actions.rebuilds_replay, "{actions:?}");
+    // Generic car commands (not a native-button picker): Lock/Unlock/Trunk/Panic.
+    assert_eq!(actions.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Lock", "Unlock", "Trunk", "Panic"]);
+    // Build Unlock: the counter advances one press and the sent frame reads back as Unlock.
+    let sent = plan(&request("button", Some(&lock), Some(0x02))).unwrap();
+    assert_eq!(sent.button_label.as_deref(), Some("Unlock"));
+    let heard = decode(&sent.pulses, u64::from(F433), true, false).unwrap();
+    let back = &heard.iter().find(|d| d.name == "JLR V2").expect("the built code decodes").decode;
+    assert_eq!((back.serial, back.button, back.counter), (Some(0x8A31_C6E5), Some(0x02), Some(12_489)));
+    // "Send next code" keeps the captured button (Lock) and still advances.
+    let next = plan(&request("next", Some(&lock), None)).unwrap();
+    let heard = decode(&next.pulses, u64::from(F433), true, false).unwrap();
+    let back = &heard.iter().find(|d| d.name == "JLR V2").expect("decodes").decode;
+    assert_eq!((back.button, back.counter), (Some(0x01), Some(12_489)));
+    // A release frame (button 0) is read-only: Mobile offers replay only, not a built code.
+    let release = Decode { button: Some(0), encoder_capable: false, ..lock.clone() };
+    assert!(!tx_actions(&release).encodes, "a release frame is not encodable");
+}

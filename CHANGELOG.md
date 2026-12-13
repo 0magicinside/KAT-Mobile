@@ -2,6 +2,14 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.49.0] - 2026-12-13
+
+The 2023 Land Rover Defender key fob: read it and build its codes. The receive core moves to [KAT 1.49.0](https://github.com/KaraZajac/KAT/releases/tag/v1.49.0).
+
+### Added
+
+- **JLR V2 — the 2023 Land Rover Defender fob** ([KAT 1.49.0](https://github.com/KaraZajac/KAT/releases/tag/v1.49.0)): a new decoder and encoder for the Defender (L663) keyless fob's RKE button messages. The app reads the button, counter and the key's identity, and transmits — Send next code, the Lock/Unlock/Trunk commands, and Replay for a saved capture. The fob's rolling code carries **no cryptographic authentication**: the button and counter are only XOR-masked with the key's own identity, which is sent in the clear in the same message, under an unkeyed CRC — so one captured press determines every future code. Written up as a KAT research report, credited with Tomasz Drewczynski.
+
 ## [1.48.0] - 2026-12-12
 
 Fiat V1 remotes transmit every button, Close included. The receive core moves to [KAT 1.48.0](https://github.com/KaraZajac/KAT/releases/tag/v1.48.0).
