@@ -55,7 +55,26 @@ object Hub {
             pulseCount<=200_000&&metadataSize<=4*1024*1024
         }.asReversed()
     }
-    @Synchronized fun initialize(context:Context){
+    internal suspend fun closeForLock() {
+        load?.join()
+        pending?.cancelAndJoin()
+        writer.withLock {
+            synchronized(this@Hub) {
+                if (readable) vault?.save(Saved(settings.value,captures.value))
+                library?.close()
+                library=null; vault=null
+                captures.value=emptyList(); settings.value=RadioSettings()
+                latestReception.value=null; lastRecognized.value=null; lastFlipperBurst.value=null
+                lastHeard.value=emptyMap(); removed=emptyList(); finishedIq.value=null
+                logs.value=emptyList(); notice.value=""; txMessage.value=""
+                status.value=RadioStatus(); flipperProbe.value=emptyList()
+                verifiedFlipperUsb.value=null
+                generation++; readable=true; saveWhenLoaded=false
+            }
+        }
+    }
+    @Synchronized fun initialize(context:Context, unlocked:Boolean=false){
+        if (!unlocked && AppLock.blocked(context)) return
         if(vault!=null)return
         // The core's key folder: where key recovery saves and reads the user's recovered keys.
         runCatching{val dir=java.io.File(context.applicationContext.filesDir,"kat").apply{mkdirs()};log(NativeDecoder.setConfigDir(dir.absolutePath))}
@@ -213,7 +232,7 @@ object Hub {
         persist()
     }
     @Synchronized fun persist(){
-        if(!readable)return
+        if(!readable || AppLock.locked)return
         // Never over a session still being read: once it is in.
         if(loading.value){saveWhenLoaded=true;return}
         pending?.cancel();val snapshot=Saved(settings.value,captures.value.toList())

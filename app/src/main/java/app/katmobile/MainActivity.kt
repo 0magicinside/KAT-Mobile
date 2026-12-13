@@ -74,7 +74,12 @@ class MainActivity:ComponentActivity(){
     private val deviceChoices=kotlinx.coroutines.flow.MutableStateFlow<List<android.hardware.usb.UsbDevice>>(emptyList())
     private val receiver=object:BroadcastReceiver(){override fun onReceive(context:Context,intent:Intent){
         // Locked with one of KAT Mobile's own screens open: onStop has come and gone, so this is the leaving.
-        if(intent.action==Intent.ACTION_SCREEN_OFF){if(ownScreen)leftApp();return}
+        if(intent.action==Intent.ACTION_SCREEN_OFF){
+            if(ownScreen)leftApp()
+            AppLock.background(screenOff=true)
+            return
+        }
+        if(AppLock.locked)return
         if(intent.action==permissionAction||intent.action==txPermissionAction||intent.action==probePermissionAction){
             @Suppress("DEPRECATION")val device=intent.getParcelableExtra<android.hardware.usb.UsbDevice>(UsbManager.EXTRA_DEVICE)
             if(device==null||!getSystemService(UsbManager::class.java).hasPermission(device)){Hub.pendingTx.set(null);Hub.notice.value="USB permission was not granted"}
@@ -83,7 +88,7 @@ class MainActivity:ComponentActivity(){
         }
     }}
     private val nearby=registerForActivityResult(ActivityResultContracts.RequestPermission()){ allowed ->
-        if(allowed) PocketBle.choose(this) else Hub.notice.value="Nearby devices permission is required for Bluetooth."
+        if(allowed && !AppLock.locked) PocketBle.choose(this) else Hub.notice.value="Nearby devices permission is required for Bluetooth."
     }
     private fun choosePocket(){
         if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -91,15 +96,24 @@ class MainActivity:ComponentActivity(){
         else PocketBle.choose(this)
     }
     private val notifications=registerForActivityResult(ActivityResultContracts.RequestPermission()){}
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);Hub.initialize(this)
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
+        AppLock.init(this)
+        if(AppLock.enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        Hub.initialize(this)
         if(!NativeDecoder.available)Hub.notice.value="The native KAT core could not be loaded. Only basic decoders are available; check the APK architecture."
         val filter=IntentFilter().apply{addAction(permissionAction);addAction(txPermissionAction);addAction(probePermissionAction);addAction(Intent.ACTION_SCREEN_OFF)}
         androidx.core.content.ContextCompat.registerReceiver(this,receiver,filter,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         // The saved session is read off the main thread (Hub.startLoad); nothing can change it until it is in.
         if(savedInstanceState==null) acceptZip(intent)
         else incomingZip=savedInstanceState.getString("incomingZip")?.let(android.net.Uri::parse)
-        setContent{InstrumentTheme{val opening by Hub.loading.collectAsStateWithLifecycle();if(opening)Opening() else App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe,::choosePocket,incomingZip,{incomingZip=null})}}
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        setContent { InstrumentTheme {
+            VaultWindow(this)
+            if (AppLock.locked) VaultUnlock() else {
+                val opening by Hub.loading.collectAsStateWithLifecycle()
+                if(opening) Opening() else App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe,::choosePocket,incomingZip,{incomingZip=null})
+            }
+        } }
+        if(!AppLock.locked && Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
     private fun startRadio(){
         if(PocketBle.active.value) return
@@ -175,8 +189,8 @@ class MainActivity:ComponentActivity(){
         if(PocketBle.active.value)PocketBle.stop()
         else if(Hub.status.value.running && Hub.status.value.radioKind==RadioKind.FLIPPER)RadioService.action(this,"STOP")
     }
-    override fun onStart(){super.onStart();ConnectedRx.visible=true;ownScreen=false}
-    override fun onResume(){super.onResume();ownScreen=false}
+    override fun onStart(){AppLock.foreground();super.onStart();ConnectedRx.visible=true;ownScreen=false}
+    override fun onResume(){AppLock.foreground();super.onResume();ownScreen=false}
     override fun onDestroy(){
         // During active background RX the foreground service owns the radio.
         val receiving=PocketBle.active.value && Hub.status.value.running
@@ -186,6 +200,7 @@ class MainActivity:ComponentActivity(){
     }
     override fun onStop(){super.onStop();ConnectedRx.visible=false
         if(!isChangingConfigurations && !ownScreen)leftApp()
+        if(!isChangingConfigurations) AppLock.background()
         Hub.persist()}
 }
 
@@ -628,6 +643,7 @@ class MainActivity:ComponentActivity(){
                 }
                 Text("coded by AcidCooKie",color=Dim,fontFamily=MeterFont,fontSize=10.sp)
             }
+            if(AppLock.enabled) IconButton(onClick={AppLock.lock()}){Icon(Icons.Outlined.Lock,"Lock now",tint=Green)}
             if(attached&&tab==0)IconButton(onClick={update(look.copy(muted=!look.muted))}){Icon(if(look.muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,if(look.muted)"Unmute alerts" else "Mute alerts")}
             val flipperConnected=(bluetooth && (btReady || pocketActive && flipperLive)) || (!bluetooth && usbReady)
             val headerConnected=if(tab==5) flipperConnected else attached||status.running
@@ -1024,6 +1040,7 @@ internal fun captureChannel(c:Capture):String{
     LazyColumn(Modifier.testTag("settings-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=30.dp)){
         item{Text("Settings",fontSize=28.sp,fontWeight=FontWeight.Bold);Text("KAT controls · USB reception",color=Dim,fontSize=12.sp)}
         item{OutlinedTextField(search,{search=it},label={Text("Search settings")},singleLine=true,modifier=Modifier.fillMaxWidth())}
+        if(matches("security privacy pin lock kat vault"))item{VaultSettings()}
         if(matches("updates github stable check on startup version"))item{Frame("APP UPDATES"){UpdateSettings(checkUpdate)}}
         if(matches("appearance theme colors vibration sound mute alerts waterfall palette shortcuts layout signals"))item{OutlinedButton(onClick=appearance,modifier=Modifier.fillMaxWidth()){Text("Appearance & alerts   ·   "+look.theme)}}
         if(matches("PROTOCOLS / KAT RX "))item{Frame("PROTOCOLS / KAT RX"){

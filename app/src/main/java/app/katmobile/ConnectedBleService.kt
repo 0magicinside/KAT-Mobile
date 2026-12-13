@@ -19,7 +19,7 @@ internal object ConnectedRx {
 
     fun monitor(context: Context, scope: CoroutineScope, bluetooth: Boolean) = scope.launch {
         Hub.detections.collect { isNew ->
-            if (!visible && PocketBle.active.value == bluetooth && Hub.status.value.radioKind == RadioKind.FLIPPER) {
+            if (!AppLock.locked && !visible && PocketBle.active.value == bluetooth && Hub.status.value.radioKind == RadioKind.FLIPPER) {
                 val look = appearance(context)
                 if (look.backgroundRx && !look.muted && (!look.unique || isNew)) {
                     alertSignal(context, look)
@@ -37,7 +37,7 @@ internal object ConnectedRx {
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_radio)
-            .setContentTitle(title).setContentIntent(open)
+            .setContentTitle(if(AppLock.privateAlerts(context)) "KAT Mobile" else title).setContentIntent(open)
     }
 
     private fun notify(context: Context, title: String) {

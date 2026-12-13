@@ -32,6 +32,7 @@ class RecoveryService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (AppLock.blocked(this)) { stopSelf();return START_NOT_STICKY }
         if (intent?.action == "CANCEL") {
             KeyRecovery.cancel()
             // A Cancel from a notification the app's last process left: nothing here to follow.
@@ -100,8 +101,8 @@ class RecoveryService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         runCatching {
             getSystemService(NotificationManager::class.java).notify(10, Notification.Builder(this, "recovery")
-                .setContentTitle("Key recovery finished")
-                .setContentText(message)
+                .setContentTitle(if(AppLock.privateAlerts(this)) "KAT Mobile" else "Key recovery finished")
+                .setContentText(if(AppLock.privateAlerts(this)) "Task finished" else message)
                 .setStyle(Notification.BigTextStyle().bigText(message))
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setContentIntent(open)
@@ -119,8 +120,8 @@ class RecoveryService : Service() {
         val cancel = PendingIntent.getService(this, 1, Intent(this, RecoveryService::class.java).setAction("CANCEL"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "recovery")
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(if(AppLock.privateAlerts(this)) "KAT Mobile" else title)
+            .setContentText(if(AppLock.privateAlerts(this)) "Task active" else text)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .setContentIntent(open)
