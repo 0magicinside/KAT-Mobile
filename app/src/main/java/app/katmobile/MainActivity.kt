@@ -226,7 +226,7 @@ class MainActivity:ComponentActivity(){
     if(showBleAlerts) AlertDialog(onDismissRequest={showBleAlerts=false},title={Text("Detection alerts")},text={Column {
         Toggle("Detection sound",look.sound,true){update(look.copy(sound=it))}
         Toggle("Detection vibration",look.vibration,true){update(look.copy(vibration=it))}
-        Toggle("New signals only",look.unique,true){update(look.copy(unique=it))}
+        Toggle("New protocols only",look.unique,true){update(look.copy(unique=it))}
         if(look.muted) TextButton(onClick={update(look.copy(muted=false))}){Text("Alerts muted · Unmute")}
         TextButton(onClick={alertSignal(context,look)},enabled=!look.muted && (look.sound || look.vibration)){Text("Test alert")}
     }},confirmButton={TextButton(onClick={showBleAlerts=false}){Text("Done")}})
@@ -259,7 +259,7 @@ class MainActivity:ComponentActivity(){
         onDispose{context.unregisterReceiver(watcher);lifecycle.removeObserver(observer)}
     }
     val alerts=rememberUpdatedState(look)
-    LaunchedEffect(Unit){Hub.detections.collect{isNew->val a=alerts.value;if((ConnectedRx.visible || Hub.status.value.radioKind!=RadioKind.FLIPPER) && (!a.unique||isNew))alertSignal(context,a)}}
+    LaunchedEffect(Unit){Hub.detections.collect{event->val a=alerts.value;if((ConnectedRx.visible || !event.flipper) && a.allowsDetection(event))alertSignal(context,a)}}
     if(quick)AlertDialog(onDismissRequest={quick=false},title={Text("Display & alerts")},text={Column(Modifier.verticalScroll(rememberScrollState())){AppearanceControls()}},confirmButton={TextButton(onClick={quick=false}){Text("Done")}})
     var tab by rememberSaveable{mutableIntStateOf(if(PocketBle.active.value || (status.running && status.radioKind==RadioKind.FLIPPER)) 5 else 0)}
     val iqReport by Hub.openedIqReport.collectAsStateWithLifecycle()
@@ -581,7 +581,7 @@ class MainActivity:ComponentActivity(){
         try{Hub.restore(sessionImport!!);Hub.notice.value="Import complete"}catch(e:Exception){Hub.notice.value=e.message?:"The session was not imported"};sessionImport=null}){Text("Import")}},dismissButton={TextButton(onClick={sessionImport=null}){Text("Cancel")}})
     if(selected!=null){val c=captures.firstOrNull{it.id==selected?.id}?:selected!!;AlertDialog(onDismissRequest={selected=null},title={Text("Signal details",fontFamily=MeterFont)},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text("${captureChannel(c)} · ${c.modulation}\n${c.protocol} · ${captureSource(c)}",color=Cyan)
-        SignalHistory(c)
+        SignalHistory(c){selected=it}
         Text("Received: ${dateTime(c.time)}",color=Dim,fontSize=12.sp)
         if(c.pairedLampPreview()!=null){
             val ready=pocketChoice!=null && PocketBle.standalone && (btReady || (pocketActive && status.running))
@@ -1024,6 +1024,19 @@ internal fun captureChannel(c:Capture):String{
     LazyColumn(Modifier.testTag("settings-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=30.dp)){
         item{Text("Settings",fontSize=28.sp,fontWeight=FontWeight.Bold);Text("KAT controls · USB reception",color=Dim,fontSize=12.sp)}
         item{OutlinedTextField(search,{search=it},label={Text("Search settings")},singleLine=true,modifier=Modifier.fillMaxWidth())}
+        if(matches("general detection alerts sound vibration notifications mute new signals only new protocols only duplicates repeats hackrf flipper usb bluetooth"))item{
+            Frame("GENERAL · DETECTION ALERTS"){
+                val context = LocalContext.current
+                Toggle("HackRF alerts",!look.silenceHackRF,true){update(look.copy(silenceHackRF=!it))}
+                Toggle("Flipper alerts · USB & Bluetooth",!look.silenceFlipper,true){update(look.copy(silenceFlipper=!it))}
+                Toggle("Detection sound",look.sound,true){update(look.copy(sound=it))}
+                Toggle("Detection vibration",look.vibration,true){update(look.copy(vibration=it))}
+                Toggle("New protocols only",look.unique,true){update(look.copy(unique=it))}
+                Text("One alert per protocol name across all radios while it is in Signals. Repeats are still saved. Deleting the last entry resets that name.",color=Dim,fontSize=12.sp)
+                if(look.muted) TextButton(onClick={update(look.copy(muted=false))}){Text("Alerts muted · Unmute")}
+                OutlinedButton(onClick={alertSignal(context,look)},enabled=!look.muted && (look.sound || look.vibration)){Text("Test alert")}
+            }
+        }
         if(matches("updates github stable check on startup version"))item{Frame("APP UPDATES"){UpdateSettings(checkUpdate)}}
         if(matches("appearance theme colors vibration sound mute alerts waterfall palette shortcuts layout signals"))item{OutlinedButton(onClick=appearance,modifier=Modifier.fillMaxWidth()){Text("Appearance & alerts   ·   "+look.theme)}}
         if(matches("PROTOCOLS / KAT RX "))item{Frame("PROTOCOLS / KAT RX"){
@@ -1079,8 +1092,7 @@ internal fun captureChannel(c:Capture):String{
             ReportSettings()
             Toggle("Keep connected RX running in background",look.backgroundRx,!running){update(look.copy(backgroundRx=it))}
             Toggle("Notify on background reception",look.backgroundNotice,look.backgroundRx){update(look.copy(backgroundNotice=it))}
-            Toggle("Detection vibration",look.vibration,true){update(look.copy(vibration=it))}
-            Text("While connected over USB or Bluetooth, detections go to Signals even with the screen locked. Alerts follow your mute and new-signals-only settings. Turned off, Flipper RX stops when you leave KAT Mobile.",color=Dim,fontSize=12.sp)
+            Text("While connected over USB or Bluetooth, detections go to Signals even with the screen locked. Alerts follow your mute and new-protocols-only settings. Turned off, Flipper RX stops when you leave KAT Mobile.",color=Dim,fontSize=12.sp)
             Choice("USB activity scale",if(look.usbPlotCeiling>0) look.usbPlotCeiling.toString() else "Auto",listOf("Auto","100","300","1000"),true){update(look.copy(usbPlotCeiling=it.toIntOrNull() ?: 0))}
             Choice("Pulse spectrum range (relative dB)",(look.pulseRangeDb.takeIf{it in listOf(30,60,90)} ?: 60).toString(),listOf("30","60","90"),true){update(look.copy(pulseRangeDb=it.toInt()))}
             Text("USB scale sets the top of the activity graph in pulses per update. Spectrum range sets the depth below the strongest band. Both apply immediately and only change the display.",color=Dim,fontSize=12.sp)
@@ -1367,7 +1379,7 @@ internal fun captureChannel(c:Capture):String{
     }
 }
 @Composable internal fun Choice(label:String,value:String,values:List<String>,enabled:Boolean,change:(String)->Unit){var open by remember{mutableStateOf(false)};Box{OutlinedButton(onClick={open=true},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text("$label: $value",modifier=Modifier.weight(1f));Icon(Icons.Outlined.ExpandMore,null)};DropdownMenu(expanded=open,onDismissRequest={open=false}){values.forEach{v->DropdownMenuItem(text={Text(v)},onClick={change(v);open=false})}}}}
-@Composable internal fun Toggle(label:String,value:Boolean,enabled:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,modifier=Modifier.weight(1f),fontSize=13.sp);Switch(checked=value,onCheckedChange=change,enabled=enabled)}}
+@Composable internal fun Toggle(label:String,value:Boolean,enabled:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,modifier=Modifier.weight(1f),fontSize=13.sp);Switch(checked=value,onCheckedChange=change,enabled=enabled,modifier=Modifier.testTag("toggle-$label"))}}
 @Composable private fun NumberField(label:String,value:Int,enabled:Boolean,change:(Int)->Unit){var text by remember(value){mutableStateOf(value.toString())};OutlinedTextField(text,{text=it;it.toIntOrNull()?.let(change)},label={Text(label)},singleLine=true,enabled=enabled,modifier=Modifier.fillMaxWidth())}
 
 @Composable private fun Archive(status:RadioStatus, openRecording:(File,Boolean)->Unit){

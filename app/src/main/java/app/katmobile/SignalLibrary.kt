@@ -118,6 +118,30 @@ internal class SignalLibrary(context:Context):SQLiteOpenHelper(context,"signals.
         db.delete("records","collection='live'",null)
         captures.forEach{db.insertOrThrow("records",null,values("live",it,it.time))}
     }
+    fun hasProtocol(name:String):Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM records WHERE collection='live' AND deleted=0 AND trim(protocol)=? COLLATE NOCASE LIMIT 1",arrayOf(name)).use{it.moveToFirst()}
+
+    fun liveGroup(protocol:String):Map<String,Long> =
+        readableDatabase.rawQuery("SELECT id,hits FROM records WHERE collection='live' AND deleted=0 AND protocol=?",arrayOf(protocol)).use{rows->
+            buildMap { while(rows.moveToNext()) put(rows.getString(0),rows.getLong(1)) }
+        }
+
+    fun removeRepeat(id:String,seq:Long):Pair<Capture,Long> {
+        lateinit var result:Pair<Capture,Long>
+        transaction { db ->
+            val current=requireNotNull(readCapture(db,id,"live",true))
+            check(current.repeats>1)
+            check(db.delete("receipts","parent=? AND seq=?",arrayOf(id,seq.toString()))==1)
+            val heard=db.rawQuery("SELECT heard FROM receipts WHERE parent=? ORDER BY seq DESC LIMIT 1",arrayOf(id)).use {
+                if(it.moveToFirst())it.getLong(0) else current.time
+            }
+            val updated=current.copy(repeats=current.repeats-1)
+            check(db.update("records",values("live",updated,heard),"collection='live' AND id=? AND deleted=0",arrayOf(id))==1)
+            result=updated to heard
+        }
+        return result
+    }
+
     fun hide(ids:Set<String>?,undo:Boolean=false)=transaction{db->
         if(undo)db.execSQL("UPDATE records SET deleted=0 WHERE collection='live' AND deleted=1")
         else{

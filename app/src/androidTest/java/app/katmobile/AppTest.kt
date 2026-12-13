@@ -115,6 +115,137 @@ class AppTest {
         val file=File(compose.activity.filesDir,"session.enc");assertFalse(String(file.readBytes()).contains("Test signal"))
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Test signal").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick();compose.onNodeWithText("Counter: 171",substring=true).assertExists();capture("03-signal")
     }
+    @Test fun detectionSwitchesUpdateTheSharedPreferences(){
+        compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
+        val context = compose.activity
+        fun checkSwitch(label:String, read:(Appearance)->Boolean) {
+            val before = read(ConnectedRx.appearance(context))
+            compose.onNodeWithTag("settings-list").performScrollToNode(hasText(label))
+            val toggle = compose.onNodeWithTag("toggle-$label")
+            toggle.performScrollTo().performClick()
+            compose.waitUntil(5000){read(ConnectedRx.appearance(context))!=before}
+            toggle.performClick()
+            compose.waitUntil(5000){read(ConnectedRx.appearance(context))==before}
+        }
+        checkSwitch("Detection sound"){it.sound}
+        checkSwitch("Detection vibration"){it.vibration}
+        checkSwitch("New protocols only"){it.unique}
+        checkSwitch("HackRF alerts"){!it.silenceHackRF}
+        checkSwitch("Flipper alerts · USB & Bluetooth"){!it.silenceFlipper}
+    }
+    @Test fun olderPageOnlyRemovesTheSelectedTimestamp(){
+        val sample=Capture(protocol="Nexus",source=RadioKind.HACKRF.label,pulses=listOf(Pulse(true,430)))
+        compose.runOnIdle { repeat(13){Hub.add(sample.copy(id="older-$it",time=1000L+it*100L))} }
+        val db=requireNotNull(Hub.library)
+        val id=Hub.captures.value.single().id
+        val firstPage=db.receptionPage(id,Long.MAX_VALUE)
+        val older=db.receptionPage(id,firstPage[9].first)
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        fun waitTag(tag:String){
+            compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        }
+        waitTag("protocol-group-Nexus")
+        compose.onNodeWithTag("protocol-group-Nexus").performClick()
+        waitTag("capture-row")
+        compose.onNodeWithTag("capture-row").performClick()
+        compose.onNodeWithText("Show receptions · ×13").performScrollTo().performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Older").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("Older").performScrollTo().performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithTag("reception-row").fetchSemanticsNodes().size==3}
+        compose.onAllNodesWithTag("reception-row")[1].performScrollTo().performTouchInput{longClick()}
+        compose.onNodeWithText("Delete reception").performClick()
+        compose.waitUntil(10000){Hub.captures.value.single().repeats==12}
+        assertEquals(older.filterIndexed{i,_->i!=1},db.receptionPage(id,firstPage[9].first))
+        assertEquals(2200L,Hub.lastHeard.value[id])
+        compose.onNodeWithText("Hide receptions").performScrollTo().performClick()
+        compose.onNodeWithText("Show receptions · ×12").assertExists()
+    }
+
+    @Test fun groupDeletionLeavesOtherProtocolsAndRestoresAllMembers(){
+        val sample=Capture(protocol="Nexus",pulses=listOf(Pulse(true,500)))
+        compose.runOnIdle {
+            Hub.importCapture(sample.copy(id="a"))
+            Hub.importCapture(sample.copy(id="b",repeats=51))
+            Hub.importCapture(sample.copy(id="other",protocol="Other"))
+        }
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        val tag="protocol-group-Nexus"
+        compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag(tag).performTouchInput{longClick()}
+        compose.onNodeWithText("Delete group").performClick()
+        compose.waitForIdle()
+        assertEquals("other",Hub.captures.value.single().id)
+        compose.onNodeWithContentDescription("Undo deletion").performClick()
+        compose.waitForIdle()
+        assertEquals(mapOf("a" to 1L,"b" to 51L),Hub.library!!.liveGroup("Nexus"))
+        assertEquals(3,Hub.captures.value.size)
+    }
+
+    @Test fun nexusGroupAndSingleReceptionAreIndependent(){
+        val first=Capture(protocol="Nexus",source=RadioKind.HACKRF.label,time=1000L,pulses=listOf(Pulse(true,410),Pulse(false,810)))
+        compose.runOnIdle {
+            repeat(52){Hub.add(first.copy(id="sample-$it",time=1000L+it*100L))}
+        }
+        val db=requireNotNull(Hub.library)
+        val id=Hub.captures.value.single().id
+        val newest=db.receptionPage(id,Long.MAX_VALUE).first().first
+        assertEquals(52,db.get(id)!!.repeats)
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        fun waitTag(tag:String){
+            compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        }
+        val tag="protocol-group-Nexus"
+        waitTag(tag)
+        compose.onNodeWithTag(tag).performClick()
+        waitTag("capture-row")
+        compose.onNodeWithTag("capture-row").performClick()
+        compose.onNodeWithText("Show receptions · ×52").performScrollTo().performClick()
+        waitTag("reception-row")
+        compose.onAllNodesWithTag("reception-row").onFirst().performScrollTo().performTouchInput{longClick()}
+        compose.onNodeWithText("Delete reception").performClick()
+        compose.waitUntil(10000){Hub.captures.value.single().repeats==51}
+        assertNull(db.receipt(id,newest))
+        assertEquals(6000L,Hub.lastHeard.value[id])
+        assertEquals(51,db.get(id)!!.repeats)
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("All protocols").performClick()
+        waitTag(tag)
+        compose.onNodeWithTag(tag).performTouchInput{longClick()}
+        compose.onNodeWithText("Delete group").performClick()
+        compose.waitForIdle()
+        assertFalse(db.hasProtocol("NEXUS"))
+        compose.onNodeWithContentDescription("Undo deletion").performClick()
+        compose.waitForIdle()
+        assertEquals(51,db.get(id)!!.repeats)
+        assertTrue(db.hasProtocol("nexus"))
+        assertNull(db.receipt(id,newest))
+    }
+
+    @Test fun longPressDeletesOnlyTheChosenEntryAndUndoRestoresIt(){
+        val older = Capture(protocol="Test history",time=1000,pulses=listOf(Pulse(true,400)))
+        val newer = older.copy(id="newer",time=2000)
+        compose.runOnIdle { Hub.importCapture(older); Hub.importCapture(newer) }
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithTag("protocol-group-Test history").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("protocol-group-Test history").performClick()
+        val rows = compose.onAllNodesWithTag("capture-row")
+        compose.waitUntil(10000){rows.fetchSemanticsNodes().size==2}
+        rows.onFirst().performTouchInput { longClick() }
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(2,Hub.captures.value.size)
+        rows.onFirst().performTouchInput { longClick() }
+        compose.onNodeWithText("Delete signal").performClick()
+        compose.waitUntil(10000){rows.fetchSemanticsNodes().size==1}
+        assertEquals(older.id,Hub.captures.value.single().id)
+        compose.onNodeWithText("Delete this signal?").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Undo deletion").performClick()
+        compose.waitForIdle()
+        assertEquals(2, Hub.captures.value.size)
+        assertNotNull(Hub.library!!.get(newer.id))
+        // Undo inserts a new semantics node. Query again instead of retaining the original IDs.
+        compose.waitUntil(10000){compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().size==2}
+        assertEquals(setOf(older.id,newer.id),Hub.captures.value.map{it.id}.toSet())
+    }
     @Test fun clearHistoryHasConfirmationAndUndo(){
         compose.runOnIdle{Hub.importCapture(Capture(protocol="Test history",pulses=listOf(Pulse(true,400))))}
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
@@ -184,6 +315,7 @@ class AppTest {
         assertTrue(NativeDecoder.protocols.any{it.name=="HT680"})
         assertTrue(NativeDecoder.protocols.any{it.name=="PPA"})
         compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
+        compose.onNodeWithTag("settings-list").performScrollToNode(hasText("View supported protocols"))
         compose.onNodeWithText("View supported protocols").performClick()
         capture("05-protocols");compose.onNodeWithText("KAT RX · 171").assertExists()
     }
@@ -398,7 +530,13 @@ class AppTest {
         assertEquals(c.pulses.size,root["capture"].asJsonObject["raw_pair_count"].asInt)
         assertTrue(c.pulses.size>=190)
         compose.runOnIdle{Hub.importCapture(c)}
-        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Princeton").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        // The library reads group headers and entries asynchronously on Dispatchers.IO.
+        compose.waitUntil(10_000){compose.onAllNodesWithTag("protocol-group-Princeton").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("protocol-group-Princeton").performClick()
+        compose.waitUntil(10_000){compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().isNotEmpty()}
+        compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.waitUntil(10_000){compose.onAllNodesWithText("KAT FOB").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("KAT FOB").assertExists();capture("07-fob-export")
     }
     @Test fun protocolsGroupManySignalsAndKeepDateAndExportAccessible(){

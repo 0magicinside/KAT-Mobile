@@ -27,12 +27,32 @@ import java.util.Locale
 @Composable internal fun LibraryList(collection:String,search:String,protocol:String?,group:Boolean,limit:Int,openGroup:(String)->Unit,openRecord:(String)->Unit,kind:String="All",elapsed:Boolean=false){
     key(collection,search,protocol,group,limit,kind){LibraryPage(collection,search,protocol,group,limit,openGroup,openRecord,kind,elapsed)}
 }
+@OptIn(ExperimentalFoundationApi::class)
 @Composable private fun LibraryPage(collection:String,search:String,protocol:String?,group:Boolean,limit:Int,openGroup:(String)->Unit,openRecord:(String)->Unit,kind:String,elapsed:Boolean){
     val db=Hub.library?:return
     var number by remember(collection,search,protocol,group,limit){mutableIntStateOf(limit)}
     val rows=liveLibraryRows(db,collection,search,protocol,group,number+1,kind)
     Column{
-        if(collection=="live")Text("Newest first",color=Dim,fontSize=11.sp)
+        val live = collection == "live"
+        var pending by remember { mutableStateOf<LibraryRow?>(null) }
+        pending?.let { row ->
+            AlertDialog(
+                onDismissRequest = { pending = null },
+                title = { Text(if(group) "Delete entire group?" else "Delete this signal?") },
+                text = {
+                    val whenHeard = SimpleDateFormat("dd MMM · HH:mm:ss", Locale.getDefault()).format(Date(row.heard))
+                    if(group) Text("${row.protocol} · ${recordCount(row.count)} · ×${row.hits}\n\nRemove every entry and repeat in this group? You can undo this from the list.")
+                    else Text(row.protocol + String.format(Locale.US, " · %.3f MHz", row.frequency / 1e6) +
+                        "\n$whenHeard · ×${row.hits}\n\nThis removes the entry and its repeats from Signals. You can undo this from the list.")
+                },
+                confirmButton = { TextButton(onClick = {
+                    pending = null
+                    if(group) Hub.deleteGroup(row) else Hub.delete(setOf(row.id))
+                }) { Text(if(group) "Delete group" else "Delete signal", color = MaterialTheme.colorScheme.error) } },
+                dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } }
+            )
+        }
+        if(collection=="live")Text(if(group) "Newest first · Hold to delete a group" else "Newest first · Hold a signal to delete",color=Dim,fontSize=11.sp)
         if(rows.isEmpty())Text("No matching recordings",color=Dim,modifier=Modifier.padding(12.dp))
         val look=LocalLook.current
         val presentation=if(collection=="live")look.signalsLayout else "Follow Receive"
@@ -42,7 +62,12 @@ import java.util.Locale
             horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(if(compact)0.dp else 7.dp),modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=16.dp)){
             items(rows.take(number),key={if(group)it.protocol else it.id}){r->
                 Column(Modifier.fillMaxWidth().testTag(if(group)"protocol-group-"+r.protocol else "capture-row")
-                    .then(if(compact)Modifier else Modifier.background(Panel,androidx.compose.foundation.shape.RoundedCornerShape(8.dp))).clickable{if(group)openGroup(r.protocol)else openRecord(r.id)}.padding(horizontal=12.dp,vertical=if(compact)4.dp else 10.dp)){
+                    .then(if(compact)Modifier else Modifier.background(Panel,androidx.compose.foundation.shape.RoundedCornerShape(8.dp)))
+                    .combinedClickable(
+                        onClick = { if(group) openGroup(r.protocol) else openRecord(r.id) },
+                        onLongClickLabel = if(live) (if(group) "Delete group" else "Delete signal") else null,
+                        onLongClick = if(live) ({ pending = r }) else null
+                    ).padding(horizontal=12.dp,vertical=if(compact)4.dp else 10.dp)){
                     val commandKey by produceState<String?>(null,collection,r.id,r.protocol){
                         if(!group && collection=="live" && !r.protocol.equals("Unknown",true))
                             value=withContext(Dispatchers.IO){db.get(r.id)?.commandKey()}
@@ -73,7 +98,8 @@ import java.util.Locale
 
 @Composable internal fun ArchivedRecord(collection:String,id:String,analysis:AnalysisResult?=null,sourceUri:android.net.Uri?=null,close:()->Unit){
     val context=LocalContext.current;val scope=rememberCoroutineScope()
-    val c by produceState<Capture?>(null,collection,id){
+    var refresh by remember(id){mutableIntStateOf(0)}
+    val c by produceState<Capture?>(null,collection,id,refresh){
         val result=withContext(Dispatchers.IO){runCatching{
             requireNotNull(Hub.library?.get(id,collection)){"Recording unavailable"}
         }}
@@ -110,7 +136,7 @@ import java.util.Locale
     }
     AlertDialog(modifier=Modifier.testTag("archived-record-$id"),onDismissRequest=close,title={Text(c?.protocol?:"Recording")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
         c?.let{r->
-            if(collection=="live")SignalHistory(r)
+            if(collection=="live")SignalHistory(r){if(it==null)close() else refresh++}
             Text(captureChannel(r)+"  ·  "+r.modulation,color=Cyan)
             Text(captureSource(r),color=Dim,fontFamily=MeterFont,fontSize=12.sp)
             if(r.edgePreview!=null) SavedEdgePreview(r.edgePreview) else if(r.rfPeak!=null) SavedRfPeak(r.rfPeak) else {

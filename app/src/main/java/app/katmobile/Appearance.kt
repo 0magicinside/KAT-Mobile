@@ -34,7 +34,8 @@ internal data class Appearance(
     val accent:String="60EBA9", val known:String="60EBA9", val unknown:String="FFA877",
     val signalsLayout:String="Follow Receive", val layout:String="Auto", val groups:Boolean=true, val home:Int=6, val signals:Int=50, val height:Int=150, val flipperHeight:Int=120, val reviewHeight:Int=100, val usbPlotCeiling:Int=0, val pulseRangeDb:Int=60, val waterfall:Int=64,
     val favorites:List<Station> = emptyList(),val step:Int=10,val palette:String="Ocean",val muted:Boolean=false,
-    val shortcuts:List<String> = listOf("Mute","Tune","Favorites"),val sound:Boolean=false, val vibration:Boolean=false, val unique:Boolean=true, val auto:Boolean=false, val backgroundRx:Boolean=true, val backgroundNotice:Boolean=false
+    val shortcuts:List<String> = listOf("Mute","Tune","Favorites"),val sound:Boolean=false, val vibration:Boolean=false, val unique:Boolean=true, val auto:Boolean=false, val backgroundRx:Boolean=true, val backgroundNotice:Boolean=false,
+    val silenceHackRF:Boolean=false, val silenceFlipper:Boolean=false
 )
 internal val LocalLook=compositionLocalOf { Appearance() }
 internal val LocalUpdate=staticCompositionLocalOf<(Appearance)->Unit> { error("Missing appearance store") }
@@ -57,6 +58,17 @@ internal val Dim:Color @Composable get()=if(Panel.luminance()>.45f) Color(0xff37
             secondary=Cyan,background=Bg,surface=Panel,onSurface=ink,onBackground=if(Bg.luminance()>.45f)Color.Black else Color.White)){content()}
     }
 }
+data class Detection(val source:String, val newProtocol:Boolean) {
+    val flipper get() = source == RadioKind.FLIPPER.label || source == "Pocket BLE live"
+}
+
+internal fun Appearance.allowsDetection(event:Detection) =
+    !muted && (!unique || event.newProtocol) && when {
+        event.flipper -> !silenceFlipper
+        event.source == RadioKind.HACKRF.label -> !silenceHackRF
+        else -> true
+    }
+
 internal fun alertSignal(context:Context,look:Appearance){
     if(look.muted)return
     if(look.sound) runCatching{
@@ -90,7 +102,7 @@ internal fun alertSignal(context:Context,look:Appearance){
         Choice("Signals limit",p.signals.toString(),listOf("10","25","50","100","250","500"),true){change(p.copy(signals=it.toInt()))}
         Toggle("Detection sound",p.sound,true){change(p.copy(sound=it))}
         Toggle("Detection vibration",p.vibration,true){change(p.copy(vibration=it))}
-        Toggle("Alert on new signals only",p.unique,true){change(p.copy(unique=it))}
+        Toggle("Alert on new protocols only",p.unique,true){change(p.copy(unique=it))}
         TextButton(onClick={alertSignal(context,p)},enabled=p.sound||p.vibration){Text("Test alert")}
     }
 }

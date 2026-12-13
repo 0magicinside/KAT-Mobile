@@ -10,7 +10,7 @@ object Hub {
     val settings=MutableStateFlow(RadioSettings())
     val captures=MutableStateFlow<List<Capture>>(emptyList())
     // Session-only monitoring: never substitute a duplicate for the archived waveform.
-    val detections=kotlinx.coroutines.flow.MutableSharedFlow<Boolean>(extraBufferCapacity=32,onBufferOverflow=kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    val detections=kotlinx.coroutines.flow.MutableSharedFlow<Detection>(extraBufferCapacity=32,onBufferOverflow=kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
     val manualTune=java.util.concurrent.atomic.AtomicReference<Long?>(null)
     val lastHeard=MutableStateFlow<Map<String,Long>>(emptyMap())
     val lastRecognized=MutableStateFlow<Capture?>(null)
@@ -136,6 +136,9 @@ object Hub {
     }
     /** [c] into the list ([add] once PSA's key search, if any, has ended). */
     @Synchronized private fun addListed(c:Capture){
+        val name=c.protocol.trim()
+        val newProtocol = !offlineBusy.value && captures.value.none { it.protocol.trim().equals(name,true) } &&
+            runCatching { library?.hasProtocol(name) != true }.getOrDefault(false)
         val identity=c.identity
         val same=captures.value.lastOrNull{it.frequency==c.frequency && it.modulation==c.modulation && it.identity==identity &&
                 it.source==c.source}
@@ -167,7 +170,7 @@ object Hub {
                     if(entry.protocol.isNotBlank()&&!entry.protocol.equals("Unknown",true))lastRecognized.value=liveReading
                 val times=lastHeard.value
                 lastHeard.value=(if(times.size>=settings.value.maxCaptures)captures.value.mapNotNull{item->times[item.id]?.let{item.id to it}}.toMap() else times)+(entry.id to c.time)
-                detections.tryEmit(c.repeats==1 && entry.id==c.id && same==null)
+                detections.tryEmit(Detection(c.source,newProtocol))
             }
         }
         if(settings.value.autosave)persist()
@@ -185,6 +188,32 @@ object Hub {
         log(txMessage.value)
         persist()
     }
+    @Synchronized internal fun deleteGroup(row:LibraryRow) {
+        val members=library?.liveGroup(row.protocol) ?: return
+        if(members.size!=row.count || members.values.sum()!=row.hits){
+            notice.value="Group changed. Review it and try again."
+            return
+        }
+        delete(members.keys)
+    }
+
+    @Synchronized internal fun deleteReception(id:String,seq:Long):Capture? {
+        val db=requireNotNull(library)
+        val before=requireNotNull(db.get(id))
+        if(before.repeats<=1){
+            requireNotNull(db.receipt(id,seq))
+            delete(setOf(id))
+            return null
+        }
+        val (updated,heard)=db.removeRepeat(id,seq)
+        captures.value=captures.value.map{if(it.id==id)it.copy(repeats=updated.repeats) else it}
+        if(id in lastHeard.value) lastHeard.value=lastHeard.value+(id to heard)
+        if(lastFlipperBurst.value?.capture?.id==id)lastFlipperBurst.value=null
+        refreshLatest(setOf(id),false)
+        persist()
+        return updated
+    }
+
     private var removedTimes = emptyMap<String,Long>()
     @Synchronized fun delete(ids:Set<String>,all:Boolean=false) {
         val targets = if (all) captures.value.mapTo(mutableSetOf()) { it.id } else ids
@@ -193,6 +222,10 @@ object Hub {
         removedTimes = lastHeard.value.filterKeys { all || it in targets }
         captures.value = if (all) emptyList() else captures.value.filterNot { it.id in targets }
         lastHeard.value = if (all) emptyMap() else lastHeard.value - targets
+        refreshLatest(targets,all)
+        persist()
+    }
+    private fun refreshLatest(targets:Set<String>,all:Boolean){
         fun newest(knownOnly:Boolean):Capture? {
             val times = lastHeard.value
             val entry = captures.value.filter { !knownOnly || it.protocol.isNotBlank() && !it.protocol.equals("Unknown",true) }
@@ -202,7 +235,6 @@ object Hub {
         if (all || lastFlipperBurst.value?.capture?.id in targets) lastFlipperBurst.value=null
         if (all || latestReception.value?.id in targets) latestReception.value = newest(false)
         if (all || lastRecognized.value?.id in targets) lastRecognized.value = newest(true)
-        persist()
     }
     @Synchronized fun undo(){
         library?.hide(null,true)
