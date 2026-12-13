@@ -7,6 +7,9 @@ import kotlinx.coroutines.launch
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -60,7 +63,8 @@ internal fun Capture.commandKey():String? {
     if(name.isNotBlank())Text(name,color=Cyan)
 }
 
-@Composable internal fun SignalHistory(c:Capture){
+@OptIn(ExperimentalFoundationApi::class)
+@Composable internal fun SignalHistory(c:Capture,onChange:(Capture?)->Unit){
     val key=remember(c){c.commandKey()}
     if(key!=null){
         val prefs=LocalContext.current.getSharedPreferences("command_names",Context.MODE_PRIVATE)
@@ -84,6 +88,21 @@ internal fun Capture.commandKey():String? {
     val db=Hub.library ?: return
     val pages=remember(c.id){mutableStateListOf(Long.MAX_VALUE)}
     val cursor=pages.last()
+    var pending by remember(c.id){mutableStateOf<Pair<Long,String>?>(null)}
+    var refresh by remember(c.id){mutableIntStateOf(0)}
+    Text("Hold a time to delete one reception",color=Dim)
+    pending?.let{(seq,stamp)->
+        AlertDialog(onDismissRequest={pending=null},title={Text("Delete this reception?")},
+            text={Text("${c.protocol} · $stamp\n"+if(c.repeats==1)"This is the last reception. The signal will be removed." else "Only this time entry will be removed permanently. The original signal and exported files stay unchanged.")},
+            confirmButton={TextButton(onClick={
+                pending=null
+                runCatching { Hub.deleteReception(c.id,seq) }.onSuccess { updated->
+                    pages.clear();pages.add(Long.MAX_VALUE);refresh++
+                    onChange(updated)
+                }.onFailure{Hub.notice.value="Reception unavailable. Reopen the signal."}
+            }){Text("Delete reception",color=MaterialTheme.colorScheme.error)}},
+            dismissButton={TextButton(onClick={pending=null}){Text("Cancel")}})
+    }
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     var exportSeq by rememberSaveable { mutableLongStateOf(0L) }
@@ -103,7 +122,7 @@ internal fun Capture.commandKey():String? {
         }
     }
     // Refresh the newest page only when this group's count changes.
-    val rows by produceState(emptyList<Pair<Long,Reception>>(),db,c.id,cursor,if(cursor==Long.MAX_VALUE)c.repeats else 0){
+    val rows by produceState(emptyList<Pair<Long,Reception>>(),db,c.id,cursor,refresh,if(cursor==Long.MAX_VALUE)c.repeats else 0){
         value=withContext(Dispatchers.IO){db.receptionPage(c.id,cursor)}
     }
     if(rows.isEmpty())Text("No individual receptions saved for this entry.",color=Dim)
@@ -111,7 +130,10 @@ internal fun Capture.commandKey():String? {
         var expanded by remember(seq){mutableStateOf(false)}
         val stamp=SimpleDateFormat("HH:mm:ss.SSS",Locale.getDefault()).format(Date(event.time))
         val gap=rows.getOrNull(index+1)?.second?.let{event.time-it.time}
-        TextButton(onClick={expanded=!expanded}){Text(stamp+(gap?.takeIf{it>=0}?.let{" · +$it ms"} ?: ""))}
+        Text(stamp+(gap?.takeIf{it>=0}?.let{" · +$it ms"} ?: ""),color=MaterialTheme.colorScheme.primary,
+            modifier=Modifier.fillMaxWidth().testTag("reception-row").combinedClickable(
+                onClick={expanded=!expanded},onLongClickLabel="Delete reception",
+                onLongClick={pending=seq to stamp}).padding(14.dp))
         if(expanded){
             Text("${event.protocol} · ${event.source} · ${frequency(event.frequencyHz)}")
             Text("${event.pulseCount} pulses · ${event.durationUs} µs"+(event.peakDbm?.let{" · $it dBm"} ?: ""))

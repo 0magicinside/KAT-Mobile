@@ -79,10 +79,11 @@ internal object FlipperReports {
         CoroutineScope(SupervisorJob()+Dispatchers.IO).launch {
             for(job in writes) {
                 runCatching { writeReport(job) }.onSuccess { (name,uri) ->
-                    lastFile.value=uri
                     recent.value=(listOf(job.report.copy(fileName=name,createdAt=System.currentTimeMillis()))+recent.value).take(24)
                     prefs.edit().putString("recent",gson.toJson(recent.value)).apply()
                     status.value=(if(job.test) "Test passed" else "Saved")+" · "+name
+                    // Publish completion only once the matching status is available.
+                    lastFile.value=uri
                 }.onFailure { status.value="Export failed: "+it.message }
             }
         }

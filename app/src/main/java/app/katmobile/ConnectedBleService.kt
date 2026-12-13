@@ -18,10 +18,10 @@ internal object ConnectedRx {
     }
 
     fun monitor(context: Context, scope: CoroutineScope, bluetooth: Boolean) = scope.launch {
-        Hub.detections.collect { isNew ->
-            if (!visible && PocketBle.active.value == bluetooth && Hub.status.value.radioKind == RadioKind.FLIPPER) {
+        Hub.detections.collect { event ->
+            if (!visible && event.flipper && (event.source == "Pocket BLE live") == bluetooth) {
                 val look = appearance(context)
-                if (look.backgroundRx && look.allowsDetection(isNew)) {
+                if (look.backgroundRx && look.allowsDetection(event)) {
                     alertSignal(context, look)
                     if (look.backgroundNotice) notify(context, "Flipper received a signal")
                 }

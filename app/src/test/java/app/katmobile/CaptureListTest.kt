@@ -11,7 +11,18 @@ import org.junit.Test
 class CaptureListTest {
     @Before fun emptyList(){Hub.restore(Saved())}
 
-    @Test fun newOnlyMatchesPerSourceEvenWhenRepeatsAreListedSeparately() = runBlocking {
+    @Test fun protocolNameIgnoresCaseSpacingAndDifferentEntries() = runBlocking {
+        val events=async(start=CoroutineStart.UNDISPATCHED) {
+            withTimeout(5000){Hub.detections.take(4).toList()}
+        }
+        for ((index,name) in listOf("Nexus"," NEXUS ","Another","nexus").withIndex()){
+            Hub.add(Capture(protocol=name,source=RadioKind.HACKRF.label,frequency=433920000L+index*1000,
+                pulses=listOf(Pulse(true,410+index))))
+        }
+        assertEquals(listOf(true,false,true,false),events.await().map{it.newProtocol})
+    }
+
+    @Test fun newOnlyMatchesAcrossSourcesEvenWhenRepeatsAreListedSeparately() = runBlocking {
         val alerts = Appearance(sound=true,vibration=true,unique=true)
         for (merge in listOf(true,false)) {
             Hub.restore(Saved(settings=RadioSettings(ignoreDuplicates=merge)))
@@ -23,7 +34,9 @@ class CaptureListTest {
                 Hub.add(press(1,1,time=5000).copy(source=source))
             }
             val flags = events.await()
-            assertEquals(listOf(true,false,true,false,true,false),flags.map(alerts::allowsDetection))
+            assertEquals(listOf(true,false,false,false,false,false),flags.map(alerts::allowsDetection))
+            assertEquals(2, flags.count(alerts.copy(unique=false,silenceFlipper=true)::allowsDetection))
+            assertEquals(4, flags.count(alerts.copy(unique=false,silenceHackRF=true)::allowsDetection))
             assertTrue(flags.all(alerts.copy(unique=false)::allowsDetection))
             assertFalse(flags.any(alerts.copy(muted=true)::allowsDetection))
             assertEquals(if(merge) 3 else 6,Hub.captures.value.size)

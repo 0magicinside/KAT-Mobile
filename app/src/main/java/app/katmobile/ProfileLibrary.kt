@@ -23,7 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class ProfileAlerts(val sound:Boolean, val vibration:Boolean, val muted:Boolean,
-    val unique:Boolean, val backgroundRx:Boolean, val backgroundNotice:Boolean)
+    val unique:Boolean, val backgroundRx:Boolean, val backgroundNotice:Boolean,
+    val silenceHackRF:Boolean=false, val silenceFlipper:Boolean=false)
 private data class SettingsProfile(val format:String, val version:Int, val name:String,
     val radio:JsonObject, val alerts:ProfileAlerts, val prefix:String, val timestamp:Boolean, val autoExport:Boolean)
 
@@ -114,7 +115,7 @@ private fun parseProfile(json:String):SettingsProfile {
                     val radio=snapshot().also { it.validate() }
                     require(profiles.none { it.second.name.equals(name.trim(),true) }) { "Choose a new profile name" }
                     store(SettingsProfile("kat-mobile-settings",1,name.trim(),portableRadio(radio),
-                        ProfileAlerts(look.sound,look.vibration,look.muted,look.unique,look.backgroundRx,look.backgroundNotice),
+                        ProfileAlerts(look.sound,look.vibration,look.muted,look.unique,look.backgroundRx,look.backgroundNotice,look.silenceHackRF,look.silenceFlipper),
                         FlipperReports.prefix,FlipperReports.timestamp,FlipperReports.enabled))
                 }.onSuccess { name=""; notice="Saved on this phone. Use Export to choose a backup location." }.onFailure { notice=it.message.orEmpty() }
             }) { Text("Save profile") }
@@ -133,6 +134,7 @@ private fun parseProfile(json:String):SettingsProfile {
                         applied(next)
                         val a=profile.alerts
                         update(look.copy(sound=a.sound,vibration=a.vibration,muted=a.muted,unique=a.unique,
+                            silenceHackRF=a.silenceHackRF,silenceFlipper=a.silenceFlipper,
                             backgroundRx=a.backgroundRx,backgroundNotice=a.backgroundNotice))
                         FlipperReports.prefix=profile.prefix
                         FlipperReports.timestamp=profile.timestamp

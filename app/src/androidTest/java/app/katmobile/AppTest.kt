@@ -129,8 +129,98 @@ class AppTest {
         }
         checkSwitch("Detection sound"){it.sound}
         checkSwitch("Detection vibration"){it.vibration}
-        checkSwitch("New signals only"){it.unique}
+        checkSwitch("New protocols only"){it.unique}
+        checkSwitch("HackRF alerts"){!it.silenceHackRF}
+        checkSwitch("Flipper alerts · USB & Bluetooth"){!it.silenceFlipper}
     }
+    @Test fun olderPageOnlyRemovesTheSelectedTimestamp(){
+        val sample=Capture(protocol="Nexus",source=RadioKind.HACKRF.label,pulses=listOf(Pulse(true,430)))
+        compose.runOnIdle { repeat(13){Hub.add(sample.copy(id="older-$it",time=1000L+it*100L))} }
+        val db=requireNotNull(Hub.library)
+        val id=Hub.captures.value.single().id
+        val firstPage=db.receptionPage(id,Long.MAX_VALUE)
+        val older=db.receptionPage(id,firstPage[9].first)
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        fun waitTag(tag:String){
+            compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        }
+        waitTag("protocol-group-Nexus")
+        compose.onNodeWithTag("protocol-group-Nexus").performClick()
+        waitTag("capture-row")
+        compose.onNodeWithTag("capture-row").performClick()
+        compose.onNodeWithText("Show receptions · ×13").performScrollTo().performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Older").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("Older").performScrollTo().performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithTag("reception-row").fetchSemanticsNodes().size==3}
+        compose.onAllNodesWithTag("reception-row")[1].performScrollTo().performTouchInput{longClick()}
+        compose.onNodeWithText("Delete reception").performClick()
+        compose.waitUntil(10000){Hub.captures.value.single().repeats==12}
+        assertEquals(older.filterIndexed{i,_->i!=1},db.receptionPage(id,firstPage[9].first))
+        assertEquals(2200L,Hub.lastHeard.value[id])
+        compose.onNodeWithText("Hide receptions").performScrollTo().performClick()
+        compose.onNodeWithText("Show receptions · ×12").assertExists()
+    }
+
+    @Test fun groupDeletionLeavesOtherProtocolsAndRestoresAllMembers(){
+        val sample=Capture(protocol="Nexus",pulses=listOf(Pulse(true,500)))
+        compose.runOnIdle {
+            Hub.importCapture(sample.copy(id="a"))
+            Hub.importCapture(sample.copy(id="b",repeats=51))
+            Hub.importCapture(sample.copy(id="other",protocol="Other"))
+        }
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        val tag="protocol-group-Nexus"
+        compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag(tag).performTouchInput{longClick()}
+        compose.onNodeWithText("Delete group").performClick()
+        compose.waitForIdle()
+        assertEquals("other",Hub.captures.value.single().id)
+        compose.onNodeWithContentDescription("Undo deletion").performClick()
+        compose.waitForIdle()
+        assertEquals(mapOf("a" to 1L,"b" to 51L),Hub.library!!.liveGroup("Nexus"))
+        assertEquals(3,Hub.captures.value.size)
+    }
+
+    @Test fun nexusGroupAndSingleReceptionAreIndependent(){
+        val first=Capture(protocol="Nexus",source=RadioKind.HACKRF.label,time=1000L,pulses=listOf(Pulse(true,410),Pulse(false,810)))
+        compose.runOnIdle {
+            repeat(52){Hub.add(first.copy(id="sample-$it",time=1000L+it*100L))}
+        }
+        val db=requireNotNull(Hub.library)
+        val id=Hub.captures.value.single().id
+        val newest=db.receptionPage(id,Long.MAX_VALUE).first().first
+        assertEquals(52,db.get(id)!!.repeats)
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        fun waitTag(tag:String){
+            compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        }
+        val tag="protocol-group-Nexus"
+        waitTag(tag)
+        compose.onNodeWithTag(tag).performClick()
+        waitTag("capture-row")
+        compose.onNodeWithTag("capture-row").performClick()
+        compose.onNodeWithText("Show receptions · ×52").performScrollTo().performClick()
+        waitTag("reception-row")
+        compose.onAllNodesWithTag("reception-row").onFirst().performScrollTo().performTouchInput{longClick()}
+        compose.onNodeWithText("Delete reception").performClick()
+        compose.waitUntil(10000){Hub.captures.value.single().repeats==51}
+        assertNull(db.receipt(id,newest))
+        assertEquals(6000L,Hub.lastHeard.value[id])
+        assertEquals(51,db.get(id)!!.repeats)
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("All protocols").performClick()
+        waitTag(tag)
+        compose.onNodeWithTag(tag).performTouchInput{longClick()}
+        compose.onNodeWithText("Delete group").performClick()
+        compose.waitForIdle()
+        assertFalse(db.hasProtocol("NEXUS"))
+        compose.onNodeWithContentDescription("Undo deletion").performClick()
+        compose.waitForIdle()
+        assertEquals(51,db.get(id)!!.repeats)
+        assertTrue(db.hasProtocol("nexus"))
+        assertNull(db.receipt(id,newest))
+    }
+
     @Test fun longPressDeletesOnlyTheChosenEntryAndUndoRestoresIt(){
         val older = Capture(protocol="Test history",time=1000,pulses=listOf(Pulse(true,400)))
         val newer = older.copy(id="newer",time=2000)
