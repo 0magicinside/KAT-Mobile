@@ -530,7 +530,13 @@ class AppTest {
         assertEquals(c.pulses.size,root["capture"].asJsonObject["raw_pair_count"].asInt)
         assertTrue(c.pulses.size>=190)
         compose.runOnIdle{Hub.importCapture(c)}
-        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Princeton").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        // The library reads group headers and entries asynchronously on Dispatchers.IO.
+        compose.waitUntil(10_000){compose.onAllNodesWithTag("protocol-group-Princeton").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("protocol-group-Princeton").performClick()
+        compose.waitUntil(10_000){compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().isNotEmpty()}
+        compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.waitUntil(10_000){compose.onAllNodesWithText("KAT FOB").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("KAT FOB").assertExists();capture("07-fob-export")
     }
     @Test fun protocolsGroupManySignalsAndKeepDateAndExportAccessible(){
