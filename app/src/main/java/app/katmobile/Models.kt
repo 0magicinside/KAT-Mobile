@@ -55,6 +55,9 @@ data class RadioSettings(
 }
 data class Pulse(val level:Boolean=false,val duration_us:Int=0)
 data class IqSampleRange(val start:Long,val end:Long)
+/** A GPS fix recorded with a capture (mirrors desktop KAT's `GpsFix` / the `.fob` `location`). */
+data class CaptureLocation(val latitude:Double,val longitude:Double,val altitudeM:Double?=null,val accuracyM:Float?=null,val fixTime:Long?=null,val source:String="android")
+
 data class Capture(
     val id:String=UUID.randomUUID().toString(),val time:Long=System.currentTimeMillis(),
     val frequency:Long=433_920_000,val modulation:String="AM",val protocol:String="Unknown",
@@ -66,7 +69,9 @@ data class Capture(
     val offsetHz:Double?=null,
     /** The preset an imported `.sub` / `.fob` was recorded with, as `.sub` header lines (`Preset:`, and for a custom CC1101 preset `Custom_preset_module` / `Custom_preset_data`); empty for the app's own receptions. Transmissions and exports keep it, as desktop KAT keeps a capture's `rf_preset`. */
     val subPreset:String="",
-    val recentPeakDbm:Int?=null, val rfPeak:RfPeak?=null, val edgePreview:EdgePreview?=null, val iqSampleRange:IqSampleRange?=null
+    val recentPeakDbm:Int?=null, val rfPeak:RfPeak?=null, val edgePreview:EdgePreview?=null, val iqSampleRange:IqSampleRange?=null,
+    /** Where the signal was heard: the phone's GPS when location tagging is on (Settings), or an imported file's location. Local to the save only — never sent anywhere. */
+    val location:CaptureLocation?=null
 ){
     val durationUs get()=pulses.sumOf{it.duration_us.toLong()}
     /** The whole pulse train (from the first pulse, without the trailing gap) in 20 µs steps. */
@@ -168,7 +173,7 @@ object StateFormat {
         return state
     }
     fun importFob(text:String):Capture {
-        require(text.length<=4*1024*1024)
+        require(text.length<=32*1024*1024) // a desktop .fob can embed the burst's raw IQ (Base64)
         val root=JsonParser.parseString(text).asJsonObject
         val c=if(root["capture"]?.isJsonObject==true)root["capture"].asJsonObject else root
         val signal=root["signal"]?.takeIf{it.isJsonObject}?.asJsonObject
@@ -185,10 +190,18 @@ object StateFormat {
         // "Manchester": read as the path, it left a desktop .fob without one, sent with its protocol's first preset.)
         fun path(v:String)=v.uppercase(java.util.Locale.US).takeIf{it=="AM"||it=="FM"}
         val modulation=path(str("received_rf"))?:Presets.rf(preset)?:path(str("modulation"))?:"AM"
+        // Where it was heard, if the file carries a location (desktop KAT's GPS / IQ-sidecar, or the app's own).
+        val loc=c["location"]?.takeIf{it.isJsonObject}?.asJsonObject?.let{l->
+            val lat=l["latitude"]?.takeIf{it.isJsonPrimitive}?.asDouble;val lon=l["longitude"]?.takeIf{it.isJsonPrimitive}?.asDouble
+            if(lat!=null&&lon!=null)CaptureLocation(lat,lon,
+                l["altitude_m"]?.takeIf{it.isJsonPrimitive}?.asDouble,l["accuracy_m"]?.takeIf{it.isJsonPrimitive}?.asFloat,
+                l["fix_time"]?.takeIf{it.isJsonPrimitive}?.asString?.let{s->runCatching{java.time.Instant.parse(s).toEpochMilli()}.getOrNull()},
+                l["source"]?.takeIf{it.isJsonPrimitive}?.asString?.ifBlank{"imported"}?:"imported") else null
+        }
         // A desktop KAT .fob holds its capture's decode (after each transmission's counter too), which the encoders send from.
         return Capture(time=recordedTime,frequency=str("frequency").toLongOrNull()?:433_920_000,protocol=str("protocol").ifBlank{"Imported"},
             modulation=modulation,source="FOB import",pulses=pulses,subPreset=preset,
-            serial=str("serial"),button=str("button"),counter=str("counter"),metadata=text).withDecode(NativeTx.fobDecode(text))
+            serial=str("serial"),button=str("button"),counter=str("counter"),metadata=text,location=loc).withDecode(NativeTx.fobDecode(text))
     }
     /** KAT v2 interchange. A waveform export always carries every saved pair. */
     fun fob(c:Capture):String {
@@ -214,7 +227,16 @@ object StateFormat {
             add("vehicle",JsonObject().apply{addProperty("make","")})
             add("capture",JsonObject().apply{addProperty("timestamp",java.time.Instant.ofEpochMilli(c.time).toString())})
         }
-        root.getAsJsonObject("capture").apply{add("raw_pairs",gson.toJsonTree(c.pulses));addProperty("raw_pair_count",c.pulses.size)}
+        root.getAsJsonObject("capture").apply{
+            add("raw_pairs",gson.toJsonTree(c.pulses));addProperty("raw_pair_count",c.pulses.size)
+            // Where it was heard (the phone's GPS, or an imported file's); the same shape desktop KAT writes.
+            c.location?.let{loc->add("location",JsonObject().apply{
+                addProperty("latitude",loc.latitude);addProperty("longitude",loc.longitude)
+                loc.altitudeM?.let{addProperty("altitude_m",it)};loc.accuracyM?.let{addProperty("accuracy_m",it)}
+                loc.fixTime?.let{addProperty("fix_time",java.time.Instant.ofEpochMilli(it).toString())}
+                addProperty("source",loc.source)
+            })}?:remove("location")
+        }
         // KAT's decode, as desktop KAT writes it, so desktop KAT continues from it (a rolling code's last counter sent).
         val d=c.decode.takeIf{it.isNotBlank()}?.let{runCatching{JsonParser.parseString(it).asJsonObject}.getOrNull()}
         if(d!=null)root.getAsJsonObject("signal").apply{

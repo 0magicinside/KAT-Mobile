@@ -9,6 +9,11 @@
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+ <!-- Optional: tag captures with where they were heard. Off by default; requested only when the
+      user turns on location tagging in Settings. Used only to write the location into the save
+      file on this phone — never sent anywhere. -->
+ <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+ <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
  <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
  <application android:label="KAT Mobile RX" android:icon="@drawable/ic_radio" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/backup_rules" android:supportsRtl="true">

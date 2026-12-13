@@ -1,4 +1,5 @@
 #![allow(dead_code,unused_imports,unused_variables)]
+mod b64;
 mod capture;
 #[cfg(feature = "gpu")]
 mod gpu;

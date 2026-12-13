@@ -103,6 +103,12 @@ pub struct FobCapture {
     pub raw_pairs: Option<Vec<FobPair>>,
     #[serde(default)]
     pub raw_pair_count: usize,
+    /// Where the signal was heard (a phone's GPS, or an IQ recording's sidecar).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub location: Option<FobLocation>,
+    /// The burst's raw IQ, when the capture came from an SDR or an IQ recording.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub iq: Option<FobIq>,
 }
 
 /// A single level+duration pair in the .fob file
@@ -110,6 +116,43 @@ pub struct FobCapture {
 pub struct FobPair {
     pub level: bool,
     pub duration_us: u32,
+}
+
+/// Where the signal was heard (mirrors [crate::capture::GpsFix]).
+#[derive(Serialize, Deserialize)]
+pub struct FobLocation {
+    pub latitude: f64,
+    pub longitude: f64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub altitude_m: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub accuracy_m: Option<f32>,
+    /// When the fix was taken, RFC 3339.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fix_time: Option<String>,
+    #[serde(default)]
+    pub source: String,
+}
+
+/// The burst's raw IQ embedded in the .fob (Base64 of the device bytes).
+#[derive(Serialize, Deserialize)]
+pub struct FobIq {
+    /// "cs8" (HackRF), "cu8" (RTL-SDR) or "cf32".
+    pub format: String,
+    pub sample_rate: u32,
+    pub center_frequency: u32,
+    /// Number of IQ samples (for a reader; `data_base64` decodes to `sample_count * bytes/sample`).
+    pub sample_count: usize,
+    pub data_base64: String,
+}
+
+/// Bytes per IQ sample for a format name (defaults to 2 for the 8-bit formats).
+fn iq_bytes_per_sample(format: &str) -> usize {
+    match format {
+        "cf32" => 8,
+        "cs16" | "cu16" => 4,
+        _ => 2,
+    }
 }
 
 /// Export a capture to .fob format with optional user metadata
@@ -170,9 +213,30 @@ pub fn export_fob(
         None
     };
 
+    // Where it was heard, and the burst's raw IQ (embedded as Base64 when raw is included).
+    let location = capture.location.as_ref().map(|g| FobLocation {
+        latitude: g.latitude,
+        longitude: g.longitude,
+        altitude_m: g.altitude_m,
+        accuracy_m: g.accuracy_m,
+        fix_time: g.fix_time.map(|t| t.to_rfc3339()),
+        source: g.source.clone(),
+    });
+    let iq = if include_raw {
+        capture.iq.as_ref().map(|q| FobIq {
+            format: q.format.clone(),
+            sample_rate: q.sample_rate,
+            center_frequency: q.center_frequency,
+            sample_count: q.samples.len() / iq_bytes_per_sample(&q.format).max(1),
+            data_base64: crate::b64::encode(&q.samples),
+        })
+    } else {
+        None
+    };
+
     let preset = capture.export_preset();
     let fob = FobFile {
-        version: "2.0".to_string(),
+        version: "2.1".to_string(),
         format: "kat-fob".to_string(),
         signal: FobSignalInfo {
             protocol: protocol_name.clone(),
@@ -214,6 +278,8 @@ pub fn export_fob(
             raw_data_hex: Some(capture.data_hex()),
             raw_pair_count: capture.raw_pairs.len(),
             raw_pairs,
+            location,
+            iq,
         },
     };
 
@@ -386,6 +452,26 @@ fn import_fob_v2(fob: &FobFile, next_id: u32) -> Result<Capture> {
         radio: None,
         own_tx: None,
         measured: None,
+        location: cap.location.as_ref().map(|l| crate::capture::GpsFix {
+            latitude: l.latitude,
+            longitude: l.longitude,
+            altitude_m: l.altitude_m,
+            accuracy_m: l.accuracy_m,
+            fix_time: l
+                .fix_time
+                .as_deref()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|t| t.with_timezone(&chrono::Utc)),
+            source: if l.source.trim().is_empty() { "sidecar".to_string() } else { l.source.clone() },
+        }),
+        iq: cap.iq.as_ref().and_then(|q| {
+            crate::b64::decode(&q.data_base64).map(|samples| crate::capture::BurstIq {
+                format: q.format.clone(),
+                sample_rate: q.sample_rate,
+                center_frequency: q.center_frequency,
+                samples,
+            })
+        }),
     })
 }
 
@@ -465,6 +551,8 @@ fn import_fob_v1(fob: &FobFileV1, next_id: u32) -> Result<Capture> {
         radio: None,
         own_tx: None,
         measured: None,
+        location: None,
+        iq: None,
     })
 }
 

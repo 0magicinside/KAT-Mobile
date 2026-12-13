@@ -84,6 +84,7 @@ object Hub {
         val v=Vault(context.applicationContext);vault=v
         library=SignalLibrary(context.applicationContext)
         FlipperReports.init(context)
+        LocationTag.init(context)
         startLoad({v.load().let { it.copy(captures=it.captures.map(Capture::identifyPrincetonPreview)) }.also{state->runCatching{library?.migrate(state.captures)}.onFailure{notice.value="Signal library could not be opened: "+it.message}}},v::keepAside)
     }
     /** Read the saved session on a worker thread: on the main thread, the Keystore's AES-GCM and up to 32 MB of
@@ -130,7 +131,11 @@ object Hub {
     }
     @Synchronized fun rememberPocketFrequency(hz:Long){settings.value=settings.value.copy(frequency=hz);persist()}
     @Synchronized fun configure(s:RadioSettings){check(!loading.value){"The saved session is still opening"};check(!status.value.running&&!offlineBusy.value){"Stop reception or analysis before changing settings"};s.validate();settings.value=s;persist()}
-    @Synchronized fun add(c:Capture){
+    @Synchronized fun add(incoming:Capture){
+        // Tag a live reception with where it was heard, when location tagging is on (Settings).
+        // Imports keep the location from their file; rf-peak previews are not stamped.
+        val c=if(incoming.location==null && !incoming.source.contains("import",ignoreCase=true) && incoming.rfPeak==null && incoming.edgePreview==null)
+            LocationTag.current()?.let{incoming.copy(location=it)}?:incoming else incoming
         // An undecrypted PSA (TEA) frame waits for PSA's key search ([KeySearch]) and joins the list
         // when it ends. Without the search (Settings): a listed PSA frame joins undecrypted and an
         // unchecked one is dropped, as desktop KAT does without `autobf`.

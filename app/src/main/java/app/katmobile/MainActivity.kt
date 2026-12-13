@@ -1133,6 +1133,19 @@ internal fun captureChannel(c:Capture):String{
             Toggle("Use the GPU",gpu,true){gpu=it;KeyRecovery.setGpuAllowed(context,it)}
             Text(remember(gpu){KeyRecovery.gpuNote(context)},color=Dim,fontSize=12.sp)
         }}
+        if(matches("LOCATION GPS tag captures where heard geotag"))item{Frame("LOCATION"){
+            val context=LocalContext.current
+            var on by remember{mutableStateOf(LocationTag.enabled)}
+            val ask=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()){ res->
+                LocationTag.setEnabled(context,res.values.any{it});on=LocationTag.enabled
+            }
+            Toggle("Tag captures with location (GPS)",on,true){want->
+                if(want){if(LocationTag.hasPermission(context)){LocationTag.setEnabled(context,true);on=LocationTag.enabled}
+                    else ask.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION))}
+                else{LocationTag.setEnabled(context,false);on=false}
+            }
+            Text("When on, each new capture is tagged with the phone's location and saved in its .fob. The location stays on this phone — KAT never sends it anywhere. Needs the location permission and location switched on in Android.",color=Dim,fontSize=12.sp)
+        }}
         if(matches("SESSION / ARCHIVE maximum quota session raw export font size keep screen on"))item{Frame("SESSION / ARCHIVE"){NumberField("Recent session limit",edit.maxCaptures,!running){edit=edit.copy(maxCaptures=it)};Toggle("Save session automatically",edit.autosave,!running){edit=edit.copy(autosave=it)};Toggle("Include RAW pulses in JSON export",edit.includeRaw,!running){edit=edit.copy(includeRaw=it)};Toggle("Keep screen on",edit.keepScreen,!running){edit=edit.copy(keepScreen=it)};NumberField("Signal text size",edit.fontSize,!running){edit=edit.copy(fontSize=it)}}}
         item{Toggle("Auto-save radio settings",look.auto,true){update(look.copy(auto=it))};Button(onClick=::save,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Save settings")};Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){TextButton(onClick={reset=true},enabled=!running){Text("Restore defaults",color=MaterialTheme.colorScheme.error,fontSize=12.sp)}};OutlinedButton(onClick=import,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Import KAT config.ini / RAW / FOB")};if(running)Text("Stop RX to change settings.",color=Cyan)}
 
