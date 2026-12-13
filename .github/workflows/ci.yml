@@ -119,6 +119,9 @@ jobs:
             adb shell pm grant io.karazajac.katmobile.qa android.permission.POST_NOTIFICATIONS
             adb shell am instrument -w -e class app.katmobile.AppTest,app.katmobile.FlipperDeviceTest,app.katmobile.StudioUiTest,app.katmobile.BleSessionUiTest,app.katmobile.RemoteJournalTest,app.katmobile.FlipperReportDeviceTest io.karazajac.katmobile.qa.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.txt
             adb exec-out run-as io.karazajac.katmobile.qa tar -cf - files/qa > screenshots.tar || true
+            # Keep logcat (native tombstones, the foreground-service deadline) so a failure here is
+            # diagnosable from the uploaded artifact without a re-run.
+            adb logcat -d > logcat.txt || true
             grep -q 'OK (' instrumentation.txt
 
       - name: Upload the results
@@ -129,4 +132,5 @@ jobs:
           path: |
             instrumentation.txt
             screenshots.tar
+            logcat.txt
           retention-days: 14
