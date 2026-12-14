@@ -2,6 +2,19 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.54.0] - 2026-12-14
+
+Old Chamberlain remotes whose clock runs off now read. The receive core moves to
+[KAT 1.54.0](https://github.com/KaraZajac/KAT/releases/tag/v1.54.0); KAT Mobile and KAT are both 1.54.0.
+
+### Fixed
+
+- **Chamberlain / LiftMaster DIP remotes with an off clock** (`Cham_Code`, `Cham_Tristate`): the decoder
+  took the time unit as exactly 1 ms (± 200 µs per pulse or gap, as the Flipper original does), so a remote
+  whose oscillator runs fast or slow read as nothing — a 1983 Chamberlain G-3494 runs 7 % fast and had
+  never decoded. The receive core now measures each frame's own unit and reads every pulse in it, as
+  strictly as before.
+
 ## [1.53.0] - 2026-12-14
 
 A clearer answer when a Jaguar / Land Rover car key cannot be recovered. The receive core moves to
