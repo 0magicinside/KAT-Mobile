@@ -277,7 +277,7 @@ internal val LocalStyle = staticCompositionLocalOf<DisplayStyle> { error("Missin
         .selectable(selected=selected,enabled=enabled,role=Role.Tab,onClick=onClick)
         .padding(vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally,
         verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        Icon(themedIcon(glyph),null,Modifier.size(22.dp),tint=tint)
+        Icon(themedIcon(glyph),name,Modifier.size(22.dp),tint=tint)
         Text(name,color=tint,fontFamily=DisplayFont,fontWeight=FontWeight.SemiBold,
             fontSize=if(screen.screenWidthDp>=600) 12.sp else 10.sp,
             lineHeight=14.sp,letterSpacing=0.sp,maxLines=1,softWrap=false)
