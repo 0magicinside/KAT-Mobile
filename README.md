@@ -11,6 +11,18 @@ desktop KAT does.
 KAT Mobile was written by **AcidCooKie** as an Android adaptation of KAT, and is maintained here as
 KAT's official Android app.
 
+<p align="center">
+  <img src="docs/images/studio-receive.png" alt="Live receive — spectrum and waterfall" width="22%">
+  &nbsp;
+  <img src="docs/iq-and-signals/screenshots/03-signals-import-and-labels.png" alt="Signals grouped by protocol" width="22%">
+  &nbsp;
+  <img src="docs/iq-and-signals/screenshots/04-reception-history-and-export.png" alt="Signal detail — pulses and export" width="22%">
+  &nbsp;
+  <img src="docs/dual-rx/dual-event.png" alt="Flipper dual-channel RX" width="22%">
+</p>
+
+<p align="center"><sub>Live receive · Signals grouped by protocol · Signal detail &amp; export · Flipper dual-channel RX — on a phone, no computer</sub></p>
+
 ---
 
 ## Security and legal disclaimer
