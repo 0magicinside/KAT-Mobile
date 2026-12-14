@@ -2,6 +2,19 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.53.0] - 2026-12-14
+
+A clearer answer when a Jaguar / Land Rover car key cannot be recovered. The receive core moves to
+[KAT 1.53.0](https://github.com/KaraZajac/KAT/releases/tag/v1.53.0); KAT Mobile and KAT are both 1.53.0.
+
+### Changed
+
+- **Key recovery explains a full-entropy car**: when a key search finds nothing for a Ford V1 (JLR)
+  fob whose presses were confirmed to be one remote, the result now says why — the car most likely
+  uses a **full-entropy key** (2016 and newer, Hitag-Pro), which cannot be recovered from captured
+  presses and lives only in the car module's memory. Before, the app said "Capture another press and
+  try again", which can never help for such a car.
+
 ## [1.52.0] - 2026-12-14
 
 Key recovery on Snapdragon phones: the HiTag2 search runs on OpenCL, and a GPU that stops answering

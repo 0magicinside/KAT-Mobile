@@ -1309,7 +1309,9 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("Key recovery on Snapdragon phones runs on OpenCL",color=Green,fontWeight=FontWeight.Bold)
+        Text("A clear answer when a JLR car key can't be recovered",color=Green,fontWeight=FontWeight.Bold)
+        Text("When a key search finds nothing for a confirmed single Jaguar / Land Rover (Ford V1 JLR) fob, the app now explains why: the car most likely uses a full-entropy key (2016 and newer, Hitag-Pro), which can't be recovered from captured presses — it lives only in the car module's memory. Before, it asked you to capture another press and try again, which can never help for such a car. Receive core: KAT 1.53.0.")
+        Text("1.52.0 · Key recovery on Snapdragon phones runs on OpenCL",color=Green,fontWeight=FontWeight.Bold)
         Text("On a phone with a Qualcomm Adreno GPU, the HiTag2 key search now runs on Qualcomm's OpenCL, a separate driver from Vulkan, which could stop answering partway through a search (#15). Other phones keep Vulkan; Settings → KEY RECOVERY → GPU backend chooses Auto, OpenCL or Vulkan. When a search's GPU stalls or fails and the CPU takes over, the progress view now says what the GPU was doing, for a bug report. Receive core: KAT 1.52.0.")
         Text("1.51.0 · A new look, four interface styles, and a phone-battery meter",color=Green,fontWeight=FontWeight.Bold)
         Text("KAT Mobile has a new design. Pick from four interface styles — Cyber (the new default), AMOLED (true black for OLED screens), Minimal, and Classic (the previous look) — plus Reduce motion, in Settings → Appearance → Interface style; Classic is the old look exactly. The Receive screen also shows a live phone-battery meter — level, charge or drain, power and temperature — with a Display Power Saver toggle that hides the spectrum to save power on long captures. By AcidCooKie. Receive core: KAT 1.50.0 (unchanged).")

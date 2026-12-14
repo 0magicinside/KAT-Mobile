@@ -553,7 +553,7 @@ fn build_jlr(
             }
             [] => Finished {
                 status: "not_found",
-                message: format!("No JLR key found for fob {folded:04X}. Capture another press and try again."),
+                message: format!("No key fits fob {folded:04X}. This car most likely uses a full-entropy key (2016 and newer, Hitag-Pro), which can't be recovered from captures — it's only in the car module's memory. More presses won't help."),
                 redecode: false,
             },
             many => Finished {
