@@ -2,6 +2,15 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.51.0] - 2026-12-14
+
+A new look with selectable interface styles, and a phone-battery meter on the Receive screen. The receive core is unchanged ([KAT 1.50.0](https://github.com/KaraZajac/KAT/releases/tag/v1.50.0)).
+
+### Added
+
+- **A redesigned interface** (by AcidCooKie): four styles — **Cyber** (the new default), **AMOLED** (true black for OLED screens), **Minimal**, and **Classic** (the previous look) — chosen in Settings → Appearance → Interface style, plus a **Reduce motion** option. Classic reproduces the previous appearance exactly, so the old look is one tap away.
+- **Phone-battery meter** (by AcidCooKie): the Receive screen shows the phone's battery level, charge/drain current, power and temperature, with a **Display Power Saver** toggle that hides the spectrum/waterfall to save power during long captures. The current/power reading auto-detects the phone's sensor units (microamps vs milliamps) rather than assuming one model.
+
 ## [1.50.1] - 2026-12-13
 
 A crash fix for key recovery. The receive core is unchanged ([KAT 1.50.0](https://github.com/KaraZajac/KAT/releases/tag/v1.50.0)).
