@@ -19,9 +19,10 @@ object NativeRecover {
     data class Start(val id: Long?, val error: String?)
 
     /** A running search's progress (0..=99 while running, 100 when done); [done] of [total]
-     * candidates, for the time left; the [gpu] searching, once it is up. */
+     * candidates, for the time left; the [gpu] searching, once it is up; and why the GPU failed or
+     * was set aside during this search ([gpu_problem]: the phase it stalled in, a driver error). */
     data class Progress(val running: Boolean = false, val percent: Int = 0, val engine: String = "CPU", val cpu_from: Int = 0,
-        val done: Long = 0, val total: Long = 0, val gpu: String? = null)
+        val done: Long = 0, val total: Long = 0, val gpu: String? = null, val gpu_problem: String? = null)
 
     /** A finished search: "found" | "not_found" | "cancelled" | "error", a message, and whether the
      * app should re-decode the remote's captures (a key was saved). */
@@ -60,9 +61,17 @@ object NativeRecover {
     /** Keep key searches off the GPU until the app restarts (a GPU driver that closed the app). */
     fun avoidGpu(why: String) { if (NativeDecoder.available) runCatching { nativeAvoidGpu(why) } }
 
+    /** The GPU backend the key searches use: "Auto" (OpenCL on a Qualcomm Adreno, else Vulkan),
+     * "Vulkan" or "OpenCL" (Settings, KEY RECOVERY). */
+    fun setGpuBackend(name: String) {
+        val code = when (name) { "Vulkan" -> 1; "OpenCL" -> 2; else -> 0 }
+        if (NativeDecoder.available) runCatching { nativeSetGpuBackend(code) }
+    }
+
     @JvmStatic private external fun nativeStart(request: String): String?
     @JvmStatic private external fun nativeProgress(id: Long): String?
     @JvmStatic private external fun nativeCancel(id: Long)
     @JvmStatic private external fun nativeTake(id: Long): String?
     @JvmStatic private external fun nativeAvoidGpu(why: String)
+    @JvmStatic private external fun nativeSetGpuBackend(backend: Int)
 }

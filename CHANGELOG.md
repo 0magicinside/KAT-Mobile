@@ -2,6 +2,25 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.52.0] - 2026-12-14
+
+Key recovery on Snapdragon phones: the HiTag2 search runs on OpenCL, and a GPU that stops answering
+says why. The receive core moves to [KAT 1.52.0](https://github.com/KaraZajac/KAT/releases/tag/v1.52.0);
+KAT Mobile and KAT are both 1.52.0 again.
+
+### Added
+
+- **HiTag2 key recovery on OpenCL** ([#15](https://github.com/KaraZajac/KAT-Mobile/issues/15)): on a
+  phone with a Qualcomm Adreno GPU, the HiTag2 key search now runs on Qualcomm's OpenCL, a separate
+  driver from Vulkan, which stopped answering partway through a search on an Adreno 750. Other phones
+  keep Vulkan, and an Adreno whose OpenCL cannot build the search's kernel goes to Vulkan too.
+  **Settings → KEY RECOVERY → GPU backend** chooses Auto (the default), OpenCL or Vulkan. The app
+  declares the vendor library it may load (`uses-native-library` `libOpenCL.so`, optional).
+- **Why the GPU stopped**: when a search's GPU stalls or fails and the CPU takes over, the progress
+  view now says what the GPU was doing: the step it never finished (compiling its kernel, or which
+  dispatch), the dispatches before it, and any driver error — for a bug report, since a phone has no
+  log to read.
+
 ## [1.51.0] - 2026-12-14
 
 A new look with selectable interface styles, and a phone-battery meter on the Receive screen. The receive core is unchanged ([KAT 1.50.0](https://github.com/KaraZajac/KAT/releases/tag/v1.50.0)).

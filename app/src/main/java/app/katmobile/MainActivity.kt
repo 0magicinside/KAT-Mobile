@@ -1181,11 +1181,14 @@ internal fun captureChannel(c:Capture):String{
         if(matches("TRANSMIT "))item{Frame("TRANSMIT"){Choice("TX power",txPowerLabel(edit.txVga,edit.txAmp),TX_POWER_STEPS.map{(g,a)->txPowerLabel(g,a)},!running){label->TX_POWER_STEPS.firstOrNull{(g,a)->txPowerLabel(g,a)==label}?.let{(g,a)->edit=edit.copy(txVga=g,txAmp=a)}};Text("Replay, Send next code and the car and gate buttons (in a signal's details) transmit through the HackRF with this TX gain and RF amplifier, as desktop KAT does. Receiving pauses for a transmission. Transmit only to systems you own or may test.",color=Dim,fontSize=11.sp)}}
         if(matches("FREQUENCY HOPPING dwell interval frequencies"))item{Frame("FREQUENCY HOPPING"){Toggle("Hop",edit.hopping,!running){edit=edit.copy(hopping=it)};OutlinedTextField(edit.hopFrequencies,{edit=edit.copy(hopFrequencies=it)},label={Text("Frequencies in MHz, separated by commas")},enabled=!running,modifier=Modifier.fillMaxWidth());NumberField("Time per frequency (ms)",edit.hopDwellMs,!running){edit=edit.copy(hopDwellMs=it)};Text("Hop continuously cycles through the list at the set interval, without waiting for a signal to end. A transmission crossing a hop may be incomplete. IQ recording uses one fixed frequency.",color=Dim,fontSize=11.sp)}}
         if(matches("SIGNAL / DETECTION PSA key search"))item{Frame("SIGNAL / DETECTION"){Text("Original KAT DSP: carrier detection, channel filtering, adaptive AM/FM thresholds and pulse extraction. Bursts close after 80 ms of silence. Legacy manual detector settings do not control this pipeline.",color=Dim,fontSize=12.sp);Toggle("Show unknown signals",edit.showUnknown,!running){edit=edit.copy(showUnknown=it)};Toggle("Merge duplicates",edit.ignoreDuplicates,!running){edit=edit.copy(ignoreDuplicates=it)};Toggle("PSA key search",edit.psaKeySearch,!running){edit=edit.copy(psaKeySearch=it)};Text("An undecrypted PSA (Peugeot, Citroën) remote's key is searched in the background, as desktop KAT does: a few seconds of every core for each new remote. Its signal appears when the search ends.",color=Dim,fontSize=12.sp)}}
-        if(matches("KEY RECOVERY GPU Vulkan HiTag2 KeeLoq search"))item{Frame("KEY RECOVERY"){
+        if(matches("KEY RECOVERY GPU Vulkan OpenCL backend Adreno HiTag2 KeeLoq search"))item{Frame("KEY RECOVERY"){
             val context=LocalContext.current
             var gpu by remember{mutableStateOf(KeyRecovery.gpuAllowed(context))}
             Toggle("Use the GPU",gpu,true){gpu=it;KeyRecovery.setGpuAllowed(context,it)}
             Text(remember(gpu){KeyRecovery.gpuNote(context)},color=Dim,fontSize=12.sp)
+            var backend by remember{mutableStateOf(KeyRecovery.gpuBackend(context))}
+            Choice("GPU backend",backend,KeyRecovery.GPU_BACKENDS,gpu){backend=it;KeyRecovery.setGpuBackend(context,it)}
+            Text(KeyRecovery.gpuBackendNote(backend),color=Dim,fontSize=12.sp)
         }}
         if(matches("LOCATION GPS tag captures where heard geotag"))item{Frame("LOCATION"){
             val context=LocalContext.current
@@ -1288,6 +1291,7 @@ internal fun captureChannel(c:Capture):String{
             Text("Recovering ${r.label} · ${r.serial}",color=Green,fontSize=12.sp)
             LinearProgressIndicator(progress={r.percent/100f},modifier=Modifier.fillMaxWidth())
             Text(r.progressLine,color=Dim,fontSize=11.sp,fontFamily=MeterFont)
+            if(r.gpuProblem.isNotBlank()&&r.engine.startsWith("CPU"))Text(r.gpuProblem,color=Dim,fontSize=11.sp)
             OutlinedButton(onClick={KeyRecovery.cancel()}){Text("Cancel recovery")}
         }
         offer is KeyRecovery.Offer.Ready->{
@@ -1305,7 +1309,9 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("A new look, four interface styles, and a phone-battery meter",color=Green,fontWeight=FontWeight.Bold)
+        Text("Key recovery on Snapdragon phones runs on OpenCL",color=Green,fontWeight=FontWeight.Bold)
+        Text("On a phone with a Qualcomm Adreno GPU, the HiTag2 key search now runs on Qualcomm's OpenCL, a separate driver from Vulkan, which could stop answering partway through a search (#15). Other phones keep Vulkan; Settings → KEY RECOVERY → GPU backend chooses Auto, OpenCL or Vulkan. When a search's GPU stalls or fails and the CPU takes over, the progress view now says what the GPU was doing, for a bug report. Receive core: KAT 1.52.0.")
+        Text("1.51.0 · A new look, four interface styles, and a phone-battery meter",color=Green,fontWeight=FontWeight.Bold)
         Text("KAT Mobile has a new design. Pick from four interface styles — Cyber (the new default), AMOLED (true black for OLED screens), Minimal, and Classic (the previous look) — plus Reduce motion, in Settings → Appearance → Interface style; Classic is the old look exactly. The Receive screen also shows a live phone-battery meter — level, charge or drain, power and temperature — with a Display Power Saver toggle that hides the spectrum to save power on long captures. By AcidCooKie. Receive core: KAT 1.50.0 (unchanged).")
         Text("1.50.1 · Key recovery no longer crashes when cancelled quickly",color=Green,fontWeight=FontWeight.Bold)
         Text("Cancelling a key search right after starting it — or starting one with a large saved session — could close the app. Recovery now enters the foreground immediately, so it can't miss Android's deadline. Receive core: KAT 1.50.0 (unchanged).")

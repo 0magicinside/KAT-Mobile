@@ -17,6 +17,9 @@
  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
  <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
  <application android:label="KAT Mobile RX" android:icon="@drawable/ic_radio" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/backup_rules" android:supportsRtl="true">
+  <!-- The GPU vendor's OpenCL (Qualcomm's on a Snapdragon phone), loaded at run time for the HiTag2
+       key search. Optional: a phone without one keeps Vulkan or the CPU (KAT-Mobile #15). -->
+  <uses-native-library android:name="libOpenCL.so" android:required="false"/>
   <provider android:name=".IqShareProvider" android:authorities="${applicationId}.iqfiles" android:exported="false" android:grantUriPermissions="true">
    <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/iq_share_paths"/>
   </provider>

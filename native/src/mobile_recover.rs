@@ -80,6 +80,34 @@ struct Progress {
     /// report of a GPU that closed the app.
     #[serde(skip_serializing_if = "Option::is_none")]
     gpu: Option<String>,
+    /// Why the GPU failed or was set aside during this search ([`crate::gpu::last_problem`]: the
+    /// phase it stalled in, a driver error, an OpenCL that could not come up), for the progress
+    /// view and bug reports — a phone has no log to read (KAT-Mobile #15).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpu_problem: Option<String>,
+}
+
+/// The problems the GPU module has noted so far ([`crate::gpu::problems_noted`]).
+fn gpu_problems() -> u64 {
+    #[cfg(feature = "gpu")]
+    {
+        crate::gpu::problems_noted()
+    }
+    #[cfg(not(feature = "gpu"))]
+    0
+}
+
+/// The GPU problems noted since `since` ([`gpu_problems`]), oldest first, as one line.
+fn gpu_problem_since(since: u64) -> Option<String> {
+    #[cfg(feature = "gpu")]
+    {
+        let problems = crate::gpu::problems_since(since);
+        if !problems.is_empty() {
+            return Some(problems.join(" · "));
+        }
+    }
+    let _ = since;
+    None
 }
 
 /// The GPU key searches run on, when it is up (never brings it up: the caller may be the UI thread).
@@ -152,6 +180,8 @@ type Built = Result<(Ctl, Worker), String>;
 
 struct Job {
     ctl: Ctl,
+    /// [`gpu_problems`] when it started: the progress shows a GPU problem noted after that.
+    problems_at_start: u64,
     /// Filled by the worker thread once the search ends.
     result: Arc<Mutex<Option<Finished>>>,
     handle: Option<JoinHandle<()>>,
@@ -251,6 +281,8 @@ pub fn start(request: &str) -> StartReply {
     }
     let result = Arc::new(Mutex::new(None));
     let sink = Arc::clone(&result);
+    // Before the search starts, so a GPU problem it runs into counts as this search's.
+    let problems_at_start = gpu_problems();
     let spawned = std::thread::Builder::new().name("kat-recover".into()).spawn(move || {
         // A search that panics ends as an error, as desktop KAT reports a failed search thread:
         // without this its result never came, and the app showed it running for good.
@@ -270,7 +302,7 @@ pub fn start(request: &str) -> StartReply {
     // A search the app stopped following (cancelled when its service could not run, its result
     // never taken) has ended by now (none runs): drop it.
     jobs.retain(|_, j| j.handle.as_ref().is_some_and(|h| !h.is_finished()));
-    jobs.insert(id, Job { ctl, result, handle: Some(handle) });
+    jobs.insert(id, Job { ctl, problems_at_start, result, handle: Some(handle) });
     StartReply { id: Some(id), error: None }
 }
 
@@ -598,6 +630,7 @@ pub fn progress(id: i64) -> String {
             done: 0,
             total: 0,
             gpu: None,
+            gpu_problem: None,
         })
         .unwrap_or_default();
     };
@@ -614,6 +647,7 @@ pub fn progress(id: i64) -> String {
         done,
         total,
         gpu: if matches!(engine, key_search::ENGINE_GPU | key_search::ENGINE_GPU_STARTING) { gpu_in_use() } else { None },
+        gpu_problem: gpu_problem_since(job.problems_at_start),
     })
     .unwrap_or_default()
 }
@@ -647,7 +681,7 @@ pub fn take(id: i64) -> Option<String> {
 // ---- JNI -------------------------------------------------------------------------------------------
 
 use jni::objects::{JClass, JString};
-use jni::sys::{jlong, jstring};
+use jni::sys::{jint, jlong, jstring};
 use jni::JNIEnv;
 
 #[no_mangle]
@@ -686,6 +720,22 @@ pub extern "system" fn Java_app_katmobile_NativeRecover_nativeAvoidGpu(mut env: 
     let _ = std::panic::catch_unwind(|| crate::gpu::give_up(&why));
     #[cfg(not(feature = "gpu"))]
     let _ = why;
+}
+
+/// The GPU backend the key searches use (Settings, KEY RECOVERY): 0 Auto (OpenCL first on a
+/// Qualcomm Adreno, else Vulkan), 1 Vulkan, 2 OpenCL ([`crate::gpu::Backend`]).
+#[no_mangle]
+pub extern "system" fn Java_app_katmobile_NativeRecover_nativeSetGpuBackend(_env: JNIEnv, _class: JClass, backend: jint) {
+    #[cfg(feature = "gpu")]
+    let _ = std::panic::catch_unwind(|| {
+        crate::gpu::set_backend(match backend {
+            1 => crate::gpu::Backend::Vulkan,
+            2 => crate::gpu::Backend::OpenCl,
+            _ => crate::gpu::Backend::Auto,
+        })
+    });
+    #[cfg(not(feature = "gpu"))]
+    let _ = backend;
 }
 
 #[no_mangle]

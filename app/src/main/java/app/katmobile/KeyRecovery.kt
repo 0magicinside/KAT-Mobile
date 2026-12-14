@@ -50,6 +50,9 @@ object KeyRecovery {
         val left: String = "",
         /** The GPU it runs on, once that is up. */
         val gpu: String = "",
+        /** Why the GPU failed or was set aside during this search, when it was: the phase it stalled
+         * in or the driver's error, which a phone has no other place to show (KAT-Mobile #15). */
+        val gpuProblem: String = "",
     ) {
         /** "37% · GPU (Adreno (TM) 740 (Vulkan)) · at most 12 min left", as desktop's progress line. */
         val progressLine: String get() = buildString {
@@ -209,7 +212,7 @@ object KeyRecovery {
                     val left = if (p.done > from && now > since) {
                         durationLabel((p.total - p.done).toDouble() * (now - since) / (p.done - from) / 1000.0)
                     } else ""
-                    val next = r.copy(percent = p.percent, engine = p.engine, cpuFrom = p.cpu_from, left = left, gpu = p.gpu.orEmpty())
+                    val next = r.copy(percent = p.percent, engine = p.engine, cpuFrom = p.cpu_from, left = left, gpu = p.gpu.orEmpty(), gpuProblem = p.gpu_problem.orEmpty())
                     if (next.engine != r.engine || next.gpu != r.gpu) mark(app, next)
                     running.value = next
                 }
@@ -273,6 +276,25 @@ object KeyRecovery {
      * or a GPU search closed the app. */
     fun gpuAllowed(context: Context) = prefs(context).getBoolean("gpu", true)
 
+    /** The GPU backends Settings offers. */
+    val GPU_BACKENDS = listOf("Auto", "OpenCL", "Vulkan")
+
+    /** The GPU backend the key searches use (Settings, KEY RECOVERY): "Auto" unless the user chose. */
+    fun gpuBackend(context: Context): String =
+        prefs(context).getString("gpu_backend", "Auto")?.takeIf { it in GPU_BACKENDS } ?: "Auto"
+
+    fun setGpuBackend(context: Context, name: String) {
+        prefs(context).edit().putString("gpu_backend", name).apply()
+        NativeRecover.setGpuBackend(name)
+    }
+
+    /** What a backend choice does, for Settings. */
+    fun gpuBackendNote(name: String): String = when (name) {
+        "OpenCL" -> "OpenCL only: the GPU vendor's compute API (Qualcomm's on a Snapdragon phone). On a phone without OpenCL, HiTag2 searches run on the CPU; KeeLoq's use Vulkan."
+        "Vulkan" -> "Vulkan only: how key searches ran before OpenCL."
+        else -> "Auto: HiTag2 searches use OpenCL on a Snapdragon (Adreno) phone, where Vulkan could stall partway, and Vulkan elsewhere."
+    }
+
     fun setGpuAllowed(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("gpu", on).remove("gpu_off").apply()
         if (!on) avoidGpu("turned off in Settings")
@@ -285,7 +307,7 @@ object KeyRecovery {
             ?.let { "Off since a key recovery on the GPU closed the app ($it)." }
             ?: "Off: key searches run on the CPU."
         gpuAvoided -> "On from the next time KAT Mobile starts; this session's searches stay on the CPU."
-        else -> "Key searches run on the phone's GPU when it has one (Vulkan), else on every CPU core; the result is the same."
+        else -> "Key searches run on the phone's GPU when it has one, else on every CPU core; the result is the same."
     }
 
     private fun avoidGpu(why: String) {
@@ -317,6 +339,7 @@ object KeyRecovery {
     @android.annotation.SuppressLint("ApplySharedPref") // reported once, even if this process ends too
     fun checkLastRun(context: Context) {
         val app = context.applicationContext
+        NativeRecover.setGpuBackend(gpuBackend(app))
         if (!gpuAllowed(app)) avoidGpu("turned off in Settings")
         val p = prefs(app)
         val marker = p.getString("running", null)?.let { runCatching { gson.fromJson(it, Marker::class.java) }.getOrNull() } ?: return
