@@ -1,5 +1,8 @@
 package app.katmobile
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import android.app.PendingIntent
@@ -206,6 +209,10 @@ class MainActivity:ComponentActivity(){
 }
 
 @Composable private fun Frame(title:String,modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
+    if (!LocalStyle.current.classic) {
+        VaultSection(title,modifier,content)
+        return
+    }
     Column(modifier.fillMaxWidth().background(Panel,RoundedCornerShape(6.dp)).padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Spacer(Modifier.size(3.dp,12.dp).background(Cyan));Text(title,color=Cyan,fontSize=11.sp,letterSpacing=1.2.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold)
@@ -557,6 +564,9 @@ class MainActivity:ComponentActivity(){
     }},confirmButton={TextButton(onClick=dismissDevices){Text("Cancel")}})
     var pickFrequency by rememberSaveable{mutableStateOf(false)}
     var peakHold by rememberSaveable{mutableStateOf(false)}
+    val displayContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val displayPrefs = remember(displayContext) { LocalDisplayPreferences(displayContext) }
+    var hideCharts by remember { mutableStateOf(displayPrefs.hidden) }
     val lastKnown by Hub.lastRecognized.collectAsStateWithLifecycle()
     val pocketTuning=tab==5 && bluetooth && pocketChoice!=null && PocketBle.standalone
     var savedDual by remember { mutableStateOf(false) }
@@ -627,9 +637,11 @@ class MainActivity:ComponentActivity(){
         }
         if(c.edgePreview==null) Row{TextButton(onClick={exportCapture(c,"fob")},enabled=c.pulses.isNotEmpty()){Text("KAT FOB")};TextButton(onClick={exportCapture(c,"sub")},enabled=c.pulses.isNotEmpty()){Text("RAW SUB")};TextButton(onClick={exportCapture(c,"json")}){Text("JSON")}}
     }},dismissButton={TextButton(onClick={Hub.delete(setOf(c.id));selected=null}){Text("Delete signal",color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
-    Scaffold(containerColor=Bg,bottomBar={NavigationBar(containerColor=Bg){
+    val visualStyle = LocalStyle.current
+    val screen = androidx.compose.ui.platform.LocalConfiguration.current
+    Scaffold(containerColor=Bg,bottomBar={VaultNavigation {
         val tabs=listOf(0 to ("HackRF" to Icons.Outlined.GraphicEq),5 to ("Flipper" to Icons.Outlined.Sensors),6 to ("Long RX" to Icons.Outlined.CloudQueue),1 to ("Signals" to Icons.Outlined.ListAlt),2 to ("Archive" to Icons.Outlined.FolderOpen),3 to ("Settings" to Icons.Outlined.Tune),4 to ("About" to Icons.Outlined.AutoAwesome))
-        tabs.forEach { (id,item) -> NavigationBarItem(selected=tab==id,onClick={
+        tabs.forEach { (id,item) -> VaultTab(item.first,item.second,selected=tab==id,onClick={
             if(id==6 && (pocketActive || btReady || flipperLive || usbReady)) {
                 modeNotice=when {
                     pocketActive || btReady -> "Disconnect the Bluetooth link in Flipper before opening Long RX."
@@ -641,21 +653,26 @@ class MainActivity:ComponentActivity(){
                     else "In Long RX, tap Disconnect server before opening Flipper."
             } else if((id==0 && (pocketActive || flipperLive)) || (id==5 && status.running && !flipperLive)) switchTo=id
             else {tab=id;if(id==1) protocolFilter=null}
-        },enabled=!switching && !(status.transmitting && id in listOf(0,5)), icon={Icon(item.second,item.first)},label={Text(item.first,fontSize=10.sp,maxLines=1,softWrap=false)},colors=NavigationBarItemDefaults.colors(indicatorColor=Green.copy(alpha=.15f),selectedIconColor=Green)) }
-    }}){insets->Column(Modifier.fillMaxSize().padding(insets).padding(horizontal=18.dp)){
-        Row(Modifier.fillMaxWidth().padding(vertical=16.dp),verticalAlignment=Alignment.CenterVertically){
+        },enabled=!switching && !(status.transmitting && id in listOf(0,5))) }
+    }}){insets->Column(Modifier.fillMaxSize().padding(insets).vaultBackdrop().padding(horizontal=when {
+        visualStyle.classic -> 18.dp
+        screen.screenWidthDp >= 700 -> 28.dp
+        else -> 14.dp
+    })){
+        Row(Modifier.fillMaxWidth().vaultHeader(),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){
+                val tight = !visualStyle.classic && (screen.screenWidthDp < 400 || screen.fontScale > 1.1f)
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    Text("KAT",fontSize=23.sp,fontWeight=FontWeight.Black);ActivityDot(attached||status.running);Text("MOBILE",fontSize=19.sp,letterSpacing=1.sp)
+                    Text("KAT",fontSize=if(tight) 18.sp else 23.sp,fontWeight=FontWeight.Black,color=if(visualStyle.classic) LocalContentColor.current else Green);ActivityDot(attached||status.running);Text("MOBILE",maxLines=1,fontSize=if(tight) 15.sp else 19.sp,letterSpacing=1.sp,color=if(visualStyle.classic) LocalContentColor.current else MaterialTheme.colorScheme.onSurface)
                 }
-                Text("coded by AcidCooKie",color=Dim,fontFamily=MeterFont,fontSize=10.sp)
+                Text("coded by AcidCooKie",color=Dim,fontFamily=MeterFont,fontSize=if(tight) 9.sp else 10.sp,maxLines=1)
             }
-            if(AppLock.enabled) IconButton(onClick={AppLock.lock()}){Icon(Icons.Outlined.Lock,"Lock now",tint=Green)}
-            if(attached&&tab==0)IconButton(onClick={update(look.copy(muted=!look.muted))}){Icon(if(look.muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,if(look.muted)"Unmute alerts" else "Mute alerts")}
+            if(AppLock.enabled) IconButton(onClick={AppLock.lock()}){Icon(themedIcon(Icons.Outlined.Lock),"Lock now",tint=Green)}
+            if(attached&&tab==0)IconButton(onClick={update(look.copy(muted=!look.muted))}){Icon(if(look.muted)themedIcon(Icons.Outlined.VolumeOff) else themedIcon(Icons.Outlined.VolumeUp),if(look.muted)"Unmute alerts" else "Mute alerts")}
             val flipperConnected=(bluetooth && (btReady || pocketActive && flipperLive)) || (!bluetooth && usbReady)
             val headerConnected=if(tab==5) flipperConnected else attached||status.running
             if(tab!=6) LinkStatus(when{status.transmitting->"TX";tab==5 && flipperConnected->"CONNECTED";status.running->"RX LIVE";offline->"IQ FILE";headerConnected->"CONNECTED";else->"IDLE"},headerConnected)
-            IconButton(onClick={quick=true}){Icon(Icons.Outlined.Tune,"Display and alerts")}
+            IconButton(onClick={quick=true}){Icon(themedIcon(Icons.Outlined.Tune),"Display and alerts",Modifier.vaultTuneIcon(),tint=if(visualStyle.classic) LocalContentColor.current else Green)}
             if(tab==5) Image(androidx.compose.ui.res.painterResource(R.drawable.remote_cookie),"KAT Pocket Remote",Modifier.size(24.dp))
 
 
@@ -701,9 +718,23 @@ class MainActivity:ComponentActivity(){
                     }else Text(status.message,color=Dim,fontSize=12.sp)
                     if(status.radioKind!=RadioKind.FLIPPER)RecordingBudget(if(status.running)status.activeSampleRate else s.sampleRate,s.recordingQuotaMb,status.recordingBytes,status.recording,s.iqRecordingFormat)
                 }}
-                item{Frame("SIGNAL / SPECTRUM"){if(status.running&&status.radioKind==RadioKind.FLIPPER){
-                    latestReception?.let{c->ResizePlot("Pulses",look.height,80,320,{update(look.copy(height=it))}){m->PulsePlot(c,m)}}?:Text("Waiting for pulses",color=Dim)
-                }else SpectrumPlot(status,if(status.running||offline)status.activeSampleRate else s.sampleRate,peakHold,{peakHold=!peakHold},canTune,::tuneTo,if(status.running)lastKnown else null)
+                item{Frame("SIGNAL / SPECTRUM"){
+                    PhoneBatteryRow()
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Display Power Saver", color = Cyan)
+                            Text(if (hideCharts) "Charts hidden" else "Charts visible", color = Dim, fontSize = 12.sp)
+                        }
+                        Switch(checked = hideCharts, onCheckedChange = {
+                            hideCharts = it
+                            displayPrefs.hidden = it
+                        }, modifier = Modifier.semantics { contentDescription = "Display Power Saver" })
+                    }
+                    if (!hideCharts) {
+                        if(status.running&&status.radioKind==RadioKind.FLIPPER){
+                            latestReception?.let{c->ResizePlot("Pulses",look.height,80,320,{update(look.copy(height=it))}){m->PulsePlot(c,m)}}?:Text("Waiting for pulses",color=Dim)
+                        }else SpectrumPlot(status,if(status.running||offline)status.activeSampleRate else s.sampleRate,peakHold,{peakHold=!peakHold},canTune,::tuneTo,if(status.running)lastKnown else null)
+                    }
 
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(if(pocketActive)status.flipperPreset.ifBlank{"AM650"} else "${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=MeterFont);Text(if(pocketActive)size(status.bytes)+" pulses received" else "${size(status.bytesPerSecond)}/s",color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}}
                 item{Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -1037,7 +1068,20 @@ internal fun captureChannel(c:Capture):String{
     fun save(){try{val next=edit.copy(frequency=RadioSettings.mhz(frequency));Hub.configure(next);Hub.notice.value="Settings saved"}catch(e:Exception){Hub.notice.value=e.message?:"Check settings"}}
     val look=LocalLook.current;val update=LocalUpdate.current
     var search by rememberSaveable{mutableStateOf("")}
-    fun matches(words:String)=words.contains(search.trim(),true)
+    val modern = !LocalStyle.current.classic
+    var category by rememberSaveable { mutableStateOf("All") }
+    fun matches(words:String):Boolean {
+        if(search.isNotBlank()) return words.contains(search.trim(),true)
+        if(!modern || category=="All") return true
+        val group = when(words.substringBefore(' ').lowercase()) {
+            "general","updates" -> "General"
+            "appearance" -> "Display"
+            "security","location" -> "Privacy"
+            "session","backup","iq" -> "Storage"
+            else -> "Other"
+        }
+        return group==category
+    }
     var reset by rememberSaveable{mutableStateOf(false)}
     LaunchedEffect(edit,frequency,look.auto,running){
         if(look.auto&&!running){delay(650);runCatching{val next=edit.copy(frequency=RadioSettings.mhz(frequency));if(next!=s)Hub.configure(next)}}
@@ -1045,8 +1089,12 @@ internal fun captureChannel(c:Capture):String{
     if(reset)AlertDialog(onDismissRequest={reset=false},title={Text("Restore default settings?")},text={Text("Are you sure? This restores radio, appearance and alert settings. Your captures and recordings are kept.")},confirmButton={TextButton(onClick={val defaults=RadioSettings();Hub.configure(defaults);edit=defaults;frequency=(defaults.frequency/1e6).toString();update(Appearance());reset=false}){Text("Restore defaults")}},dismissButton={TextButton(onClick={reset=false}){Text("Cancel")}})
     if(catalog)ProtocolCatalog{catalog=false}
     LazyColumn(Modifier.testTag("settings-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=30.dp)){
-        item{Text("Settings",fontSize=28.sp,fontWeight=FontWeight.Bold);Text("KAT controls · USB reception",color=Dim,fontSize=12.sp)}
+        item{if(modern) VaultHeading("Settings","Personalize your workspace",Icons.Outlined.Tune)
+            else {Text("Settings",fontSize=28.sp,fontWeight=FontWeight.Bold);Text("KAT controls · USB reception",color=Dim,fontSize=12.sp)}}
         item{OutlinedTextField(search,{search=it},label={Text("Search settings")},singleLine=true,modifier=Modifier.fillMaxWidth())}
+        if(modern && search.isBlank()) item {
+            StyleFilter(listOf("All","General","Display","Privacy","Storage","Other"),category){category=it}
+        }
         if(matches("general detection alerts sound vibration notifications mute new signals only new protocols only duplicates repeats hackrf flipper usb bluetooth"))item{
             Frame("GENERAL · DETECTION ALERTS"){
                 val context = LocalContext.current
@@ -1062,7 +1110,7 @@ internal fun captureChannel(c:Capture):String{
         }
         if(matches("security privacy pin lock kat vault"))item{VaultSettings()}
         if(matches("updates github stable check on startup version"))item{Frame("APP UPDATES"){UpdateSettings(checkUpdate)}}
-        if(matches("appearance theme colors vibration sound mute alerts waterfall palette shortcuts layout signals"))item{OutlinedButton(onClick=appearance,modifier=Modifier.fillMaxWidth()){Text("Appearance & alerts   ·   "+look.theme)}}
+        if(matches("appearance display style cyber amoled classic minimal reduce motion theme colors vibration sound mute alerts waterfall palette shortcuts layout signals"))item{OutlinedButton(onClick=appearance,modifier=Modifier.fillMaxWidth()){Text("Appearance & alerts   ·   "+look.theme)}}
         if(matches("PROTOCOLS / KAT RX "))item{Frame("PROTOCOLS / KAT RX"){
             Text(if(NativeDecoder.available)"${NativeDecoder.protocols.size} native KAT receive decoders"else"Native core unavailable",color=Green,fontSize=15.sp)
             Text("Choose AM or FM for SDR reception (RADIO) and a Flipper's receive presets (FLIPPER ZERO).",color=Dim,fontSize=12.sp)
@@ -1183,8 +1231,9 @@ internal fun captureChannel(c:Capture):String{
     var reporting by rememberSaveable{mutableStateOf(false)}
     if(reporting) BugReportDialog { reporting=false }
     LazyColumn(Modifier.testTag("about-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=24.dp)){
-        item{Text("About",style=MaterialTheme.typography.headlineMedium)}
-        item{Column(Modifier.fillMaxWidth().background(Panel,RoundedCornerShape(8.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        item{if(LocalStyle.current.classic) Text("About",style=MaterialTheme.typography.headlineMedium)
+            else VaultHeading("About","App information and credits",Icons.Outlined.AutoAwesome)}
+        item{Column(Modifier.fillMaxWidth().vaultSurface().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Text("KAT MOBILE",color=Color(0xff65cfff),fontFamily=MeterFont,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
                 Text("Version – "+BuildConfig.VERSION_NAME,color=Green,fontFamily=MeterFont,fontSize=13.sp)
@@ -1457,7 +1506,13 @@ internal fun captureChannel(c:Capture):String{
         Hub.analyze(context,uri);imported=uri.toString()
     }.onFailure{Hub.notice.value=it.message.orEmpty()}}
     LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=20.dp)){
-        item{Text("IQ archive",fontSize=28.sp,fontWeight=FontWeight.Bold);Text("CS8 / CU8 / C16 / CF32 · SigMF ZIP",color=Dim,fontSize=12.sp);Row{TextButton(onClick={refresh++}){Text("Refresh")};TextButton(onClick={if(offline)Hub.cancelAnalysis()else iqImport.launch(arrayOf("*/*"))},enabled=!status.running){Text(if(offline)"Cancel analysis"else"Analyze IQ file")}}}
+        item{
+            val formats = "CS8 / CU8 / C16 / CF32 · SigMF ZIP"
+            if (LocalStyle.current.classic) {
+                Text("IQ archive",fontSize=28.sp,fontWeight=FontWeight.Bold)
+                Text(formats,color=Dim,fontSize=12.sp)
+            } else VaultHeading("IQ archive",formats,Icons.Outlined.FolderOpen)
+            Row{TextButton(onClick={refresh++}){Text("Refresh")};TextButton(onClick={if(offline)Hub.cancelAnalysis()else iqImport.launch(arrayOf("*/*"))},enabled=!status.running){Text(if(offline)"Cancel analysis"else"Analyze IQ file")}}}
         if(status.radioKind!=RadioKind.FLIPPER)item{RecordingBudget(if(status.running)status.activeSampleRate else settings.sampleRate,settings.recordingQuotaMb,status.recordingBytes,status.recording,settings.iqRecordingFormat)}
         if(importedReport!=null)item{OutlinedButton(onClick={reportKey=imported}){Text("View analysis · "+importedReport.name)}}
         if(files.isEmpty())item{EmptyState("No IQ recordings","Enable recording during USB reception.")}

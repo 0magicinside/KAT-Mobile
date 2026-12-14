@@ -62,7 +62,11 @@ import java.util.Locale
             horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(if(compact)0.dp else 7.dp),modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=16.dp)){
             items(rows.take(number),key={if(group)it.protocol else it.id}){r->
                 Column(Modifier.fillMaxWidth().testTag(if(group)"protocol-group-"+r.protocol else "capture-row")
-                    .then(if(compact)Modifier else Modifier.background(Panel,androidx.compose.foundation.shape.RoundedCornerShape(8.dp)))
+                    .then(when {
+                        compact -> Modifier
+                        LocalStyle.current.classic -> Modifier.background(Panel,androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                        else -> Modifier.vaultSurface()
+                    })
                     .combinedClickable(
                         onClick = { if(group) openGroup(r.protocol) else openRecord(r.id) },
                         onLongClickLabel = if(live) (if(group) "Delete group" else "Delete signal") else null,

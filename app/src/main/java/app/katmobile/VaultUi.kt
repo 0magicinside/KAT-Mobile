@@ -56,6 +56,7 @@ private val LocalSecurityPanel = staticCompositionLocalOf<MutableState<Boolean>>
 }
 
 @Composable private fun VaultMark() {
+    if (!LocalStyle.current.classic || !LocalStyle.current.motion) { BreathingGlyph(Icons.Outlined.Lock, 96.dp); return }
     val color = Green
     val pulse by rememberInfiniteTransition(label="Shield").animateFloat(.35f,.9f,
         infiniteRepeatable(tween(1950),RepeatMode.Reverse),label="Glow")

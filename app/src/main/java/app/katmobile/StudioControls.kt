@@ -30,6 +30,13 @@ internal val StudioType=Typography(
     labelLarge=base.labelLarge.copy(fontFamily=DisplayFont,fontWeight=FontWeight.SemiBold),
     labelMedium=base.labelMedium.copy(fontFamily=DisplayFont),labelSmall=base.labelSmall.copy(fontFamily=DisplayFont)
 )
+internal val VaultType = StudioType.copy(
+    headlineSmall=StudioType.headlineSmall.copy(fontFamily=DisplayFont,fontWeight=FontWeight.SemiBold),
+    headlineMedium=StudioType.headlineMedium.copy(fontFamily=DisplayFont,fontWeight=FontWeight.SemiBold),
+    titleSmall=StudioType.titleSmall.copy(fontFamily=DisplayFont,fontWeight=FontWeight.SemiBold),
+    bodySmall=StudioType.bodySmall.copy(fontFamily=DisplayFont,lineHeight=17.sp),
+    labelLarge=StudioType.labelLarge.copy(letterSpacing=.25.sp)
+)
 internal data class Station(val hz:Long,val name:String)
 internal fun mhzLabel(hz:Long):String=BigDecimal.valueOf(hz,6).stripTrailingZeros().toPlainString()
 private val phosphor=listOf(Color(0xff08120d),Color(0xff397c55),Color(0xffddf59d))
