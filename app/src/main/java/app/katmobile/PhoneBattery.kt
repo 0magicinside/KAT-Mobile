@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -39,20 +38,25 @@ private fun readPhone(context: Context): PhoneReading {
     val temp = field(BatteryManager.EXTRA_TEMPERATURE)?.let {
         String.format(Locale.US, "%.1f °C", it / 10.0)
     } ?: "— °C"
-    val raw = context.getSystemService(BatteryManager::class.java)
+    val rawCurrent = context.getSystemService(BatteryManager::class.java)
         ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         ?.takeUnless { it == Int.MIN_VALUE }
-    // Android specifies microamps. On the tested SM-S928B the property returns mA.
-    val ma = raw?.let {
-        if (Build.MODEL == "SM-S928B" && it in -20000..20000) it.toDouble() else it / 1000.0
+    // BATTERY_PROPERTY_CURRENT_NOW is documented as microamps, but many OEMs (Samsung and
+    // others) report milliamps, and some invert the sign. A real phone current is at most
+    // ~15 A, so a magnitude far above that must be microamps: detect the unit by magnitude
+    // instead of keying off one phone model. We show the magnitude; direction comes from status.
+    val ma = rawCurrent?.let {
+        val mag = abs(it.toLong())
+        if (mag >= 50_000L) mag / 1000.0 else mag.toDouble()
     }
-    val current = ma?.let { String.format(Locale.US, "%.0f mA", abs(it)) } ?: "— mA"
+    val current = ma?.let { String.format(Locale.US, "%.0f mA", it) } ?: "— mA"
     val watts = if (ma != null && mv != null)
-        String.format(Locale.US, "%.2f W", abs(ma) * mv / 1000000.0) else "— W"
-    val direction = when {
-        ma == null || ma == 0.0 -> ""
-        ma > 0 -> "Charging · "
-        else -> "Drain · "
+        String.format(Locale.US, "%.2f W", ma * mv / 1000000.0) else "— W"
+    // Charge direction from the reliable battery status, not the current's sign.
+    val direction = when (field(BatteryManager.EXTRA_STATUS)) {
+        BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> "Charging · "
+        BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Drain · "
+        else -> ""
     }
     return PhoneReading(level, direction + current + "   " + watts + "   " + temp)
 }
