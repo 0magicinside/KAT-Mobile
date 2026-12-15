@@ -1309,7 +1309,9 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("Old Chamberlain remotes whose clock runs off now read",color=Green,fontWeight=FontWeight.Bold)
+        Text("HiTag2 key recovery on Snapdragon (Adreno) phones runs faster on OpenCL",color=Green,fontWeight=FontWeight.Bold)
+        Text("On a Qualcomm Adreno phone the HiTag2 key search on OpenCL was running slower than the phone's own CPU. KAT now asks the Adreno to hold its clocks up for the search (Qualcomm's performance hint), uses the GPU's preferred work-group size, and runs a leaner kernel that no longer keeps a table in slow memory. The search and the key it finds are unchanged. Receive core: KAT 1.55.0.")
+        Text("1.54.0 · Old Chamberlain remotes whose clock runs off now read",color=Green,fontWeight=FontWeight.Bold)
         Text("An old remote's clock can run fast or slow — a 1983 Chamberlain G-3494 runs 7% fast — and the Chamberlain decoder used to read nothing from such a remote, because it expected exactly 1 ms timing. It now measures each signal's own timing, so these remotes decode. Receive core: KAT 1.54.0.")
         Text("1.53.0 · A clear answer when a JLR car key can't be recovered",color=Green,fontWeight=FontWeight.Bold)
         Text("When a key search finds nothing for a confirmed single Jaguar / Land Rover (Ford V1 JLR) fob, the app now explains why: the car most likely uses a full-entropy key (2016 and newer, Hitag-Pro), which can't be recovered from captured presses — it lives only in the car module's memory. Before, it asked you to capture another press and try again, which can never help for such a car. Receive core: KAT 1.53.0.")
