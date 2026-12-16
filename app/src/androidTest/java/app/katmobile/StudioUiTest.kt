@@ -16,7 +16,7 @@ class StudioUiTest {
     @get:Rule val compose=createAndroidComposeRule<MainActivity>()
     @org.junit.Before fun requireQaPackage(){
         val target=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.packageName
-        check(target in setOf("io.karazajac.katmobile.qa","io.karazajac.katmobile.cookie.qa")){"Studio tests require an isolated QA package"}
+        check(target in setOf("io.karazajac.katmobile.qa","io.karazajac.katmobile.cookie.qa","io.karazajac.katmobile.review.cookie.qa")){"Studio tests require an isolated QA package"}
     }
     @Test fun repeatsKeepTheirOwnMeasurementsAndButtonIdentity(){
         val ctx=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
@@ -39,15 +39,29 @@ class StudioUiTest {
     }
     @Test fun appearanceSurvivesRecreation(){
         compose.onNodeWithContentDescription("Display and alerts").performClick()
+        compose.onNodeWithText("Look & feel").performClick()
         compose.onNodeWithTag("preview-Nightveil").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Cards").performClick()
+        compose.onNodeWithText("Signal lists").performScrollTo().performClick()
         compose.onNode(hasText("Receive limit:",substring=true)).performScrollTo().performClick()
         compose.onNodeWithText("10").performClick()
         compose.onNodeWithText("Done").performClick()
+        compose.waitForIdle()
         compose.activityRule.scenario.recreate()
+        compose.waitUntil(10000){!Hub.loading.value}
         compose.onNodeWithContentDescription("Display and alerts").performClick()
-        compose.onNodeWithText("Theme: Nightveil").assertExists()
+        compose.waitForIdle()
+        compose.onNodeWithText("Nightveil").assertExists()
+        compose.onNodeWithText("Cards").performClick()
+        compose.onNodeWithText("Signal lists").performScrollTo().performClick()
         compose.onNodeWithText("Receive limit: 10").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Look & feel").performClick()
         compose.onNodeWithTag("preview-Original").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Cards").performClick()
+        compose.onNodeWithText("Signal lists").performScrollTo().performClick()
         compose.onNodeWithText("Receive limit: 10").performScrollTo().performClick()
         compose.onNodeWithText("6").performClick()
         compose.onNodeWithText("Done").performClick()
@@ -105,13 +119,20 @@ class StudioUiTest {
     }
     @Test fun signalsLayoutIsIndependentAndPersists(){
         compose.onNodeWithContentDescription("Display and alerts").performClick()
+        compose.onNodeWithText("Cards").performClick()
+        compose.onNodeWithText("Signal lists").performScrollTo().performClick()
         for(layout in listOf("Two columns","Compact list","Stacked cards")){
             compose.onNode(hasText("Signals layout:",substring=true)).performScrollTo().performClick()
             compose.onNode(hasText(layout) and hasAnyAncestor(isPopup())).performClick()
         }
         compose.onNodeWithText("Done").performClick()
+        compose.waitForIdle()
         compose.activityRule.scenario.recreate()
+        compose.waitUntil(10000){!Hub.loading.value}
         compose.onNodeWithContentDescription("Display and alerts").performClick()
+        compose.onNodeWithText("Cards").performClick()
+        compose.onNodeWithText("Signal lists").performScrollTo().performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Signals layout: Stacked cards").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Receive layout: Auto").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Signals layout: Stacked cards").performScrollTo().performClick()
@@ -185,7 +206,9 @@ class StudioUiTest {
             compose.onNode(hasText("View analysis") and hasAnyAncestor(hasTestTag("archive-file-"+file.name))).performClick()
             compose.onNodeWithText("No signals detected in this recording.").assertExists()
             compose.onNodeWithText("Close").performClick()
-            compose.activityRule.scenario.recreate()
+            compose.waitForIdle()
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(10000){!Hub.loading.value}
             compose.onNodeWithContentDescription("Archive",useUnmergedTree=true).performClick()
             compose.waitUntil(10000){compose.onAllNodesWithText("View analysis").fetchSemanticsNodes().isNotEmpty()}
             compose.onNode(hasText("View analysis") and hasAnyAncestor(hasTestTag("archive-file-"+file.name))).assertExists()

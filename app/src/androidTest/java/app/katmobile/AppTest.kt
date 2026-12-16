@@ -63,7 +63,10 @@ class AppTest {
         val first=Capture(protocol="Monitor A",pulses=listOf(Pulse(true,400),Pulse(false,800)))
         compose.runOnIdle{Hub.add(first)}
         compose.onNodeWithTag("receiver-feed").performScrollToNode(hasTestTag("latest-reception"))
-        compose.onNodeWithTag("latest-reception").onChildren().filterToOne(hasText("Monitor A",substring=true)).assertExists()
+        val latest = compose.onNodeWithTag("latest-reception")
+        // The clickable recognition row also includes the protocol in its merged text.
+        latest.onChildren().filterToOne(hasTextExactly("Monitor A")).assertExists()
+        latest.onChildren().filterToOne(hasText("LAST RECOGNIZED")).assert(hasText("Monitor A"))
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
         val second=Capture(protocol="Monitor B",pulses=listOf(Pulse(true,600),Pulse(false,1200)))
         compose.runOnIdle{Hub.add(second)}
@@ -102,7 +105,13 @@ class AppTest {
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("No matching recordings").assertExists()
         compose.onNodeWithText("Archive",useUnmergedTree=true).performClick();compose.onNodeWithText("IQ archive").assertExists()
     }
+    private fun assumeRadiosDisconnected() {
+        val usb = compose.activity.getSystemService(android.hardware.usb.UsbManager::class.java)
+        Assume.assumeTrue("This test needs an empty USB bus and no Bluetooth session",
+            usb.deviceList.isEmpty() && !PocketBle.active.value && !PocketBle.ready.value)
+    }
     @Test fun noUsbDeviceCannotBecomeFakeLiveReception(){
+        assumeRadiosDisconnected()
         compose.onNodeWithText("Start RX").performClick()
         compose.onNodeWithText("No HackRF or RTL-SDR found.",substring=true).assertExists()
         assertFalse(Hub.status.value.running)
@@ -485,6 +494,7 @@ class AppTest {
         compose.onNodeWithText("Serial: 0001234",substring=true).assertExists()
         compose.onNodeWithText("Replay").assertExists();compose.onNodeWithText("Send next code").assertExists();compose.onNodeWithText("Send button…").assertExists()
         capture("10-transmit")
+        assumeRadiosDisconnected()
         compose.onNodeWithText("Send next code").performScrollTo().performClick()
         compose.waitUntil(5000){Hub.notice.value.isNotBlank()}
         compose.onNodeWithText("No HackRF or Flipper Zero to transmit with.",substring=true).assertExists()
