@@ -2,6 +2,29 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.56.0] - 2026-12-16
+
+A workspace you can personalize, an IQ player, a clearer USB connection panel, and a live view of
+reception health — all in the Android app. KAT Mobile and KAT stay in lockstep at 1.56.0; the receive
+core is unchanged from [KAT 1.55.0](https://github.com/KaraZajac/KAT/releases/tag/v1.55.0).
+
+### Added
+
+- **Workspace — twelve themes and a live dashboard** (#18): twelve colour themes, and a home dashboard
+  whose cards (receiver, battery and display saver, spectrum, waterfall, shortcuts, latest signal,
+  session, recent signals) you can show, hide, reorder and resize live. "Restore defaults" returns the
+  theme and the layout to their defaults.
+- **IQ Player** (#20): open an archived IQ recording, scrub its waterfall, bookmark positions, and
+  export a precise clip to a new file (the source recording is untouched). Deleting a recording now
+  also clears its bookmarks.
+- **USB connection panel and history** (#19): the header now distinguishes a USB radio that Android has
+  merely detected from one it has granted access to, and a connection panel — opened from the header —
+  lists recent connect and disconnect events, with a button to clear them.
+- **RX Health** (#21): the connection panel shows the last sixty seconds of reception as a live chart —
+  throughput, link condition and interruptions — and keeps the trace even after the USB cable drops, so
+  a momentary disconnect no longer loses the picture. Receiver throughput now reads in aligned units: a
+  continuous SDR in MB/s, and a Flipper's serial console auto-scaled (B/s to MB/s).
+
 ## [1.55.0] - 2026-12-15
 
 The HiTag2 key search on Qualcomm Adreno phones (OpenCL) holds the GPU at full clock and runs leaner.
