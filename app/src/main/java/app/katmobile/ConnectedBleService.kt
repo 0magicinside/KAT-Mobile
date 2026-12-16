@@ -29,8 +29,17 @@ internal object ConnectedRx {
         }
     }
 
-    fun interrupted(context: Context) {
-        if (!visible && appearance(context).backgroundRx) notify(context, "Flipper reception stopped. Check the connection.")
+    fun interrupted(context: Context, flipper: Boolean = true) {
+        if (Hub.status.value.transmitting) return
+        val elapsed = RxHealth.interrupted()
+        val look = appearance(context)
+        val receiver = if (flipper) "Flipper" else "USB"
+        val title = "$receiver RX interrupted" + (elapsed?.let { " after $it" } ?: "") + ". Check the connection."
+        if (!visible && look.backgroundRx && (flipper || look.backgroundNotice)) {
+            runCatching { notify(context, title, !flipper) }
+        }
+        if (elapsed != null && !AppLock.locked && (visible || look.backgroundRx))
+            runCatching { alertSignal(context, look) }
     }
 
     fun notification(context: Context, channel: String, title: String): Notification.Builder {
@@ -40,10 +49,12 @@ internal object ConnectedRx {
             .setContentTitle(if(AppLock.privateAlerts(context)) "KAT Mobile" else title).setContentIntent(open)
     }
 
-    private fun notify(context: Context, title: String) {
+    private fun notify(context: Context, title: String, usb: Boolean = false) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel("connected_rx_events", "Flipper reception updates", NotificationManager.IMPORTANCE_LOW))
-        manager.notify(6202, notification(context, "connected_rx_events", title).setAutoCancel(true).build())
+        val channel = if (usb) "usb_rx_events" else "connected_rx_events"
+        val label = if (usb) "USB reception interruptions" else "Flipper reception updates"
+        manager.createNotificationChannel(NotificationChannel(channel, label, NotificationManager.IMPORTANCE_LOW))
+        manager.notify(if (usb) 6203 else 6202, notification(context, channel, title).setAutoCancel(true).build())
     }
 }
 
