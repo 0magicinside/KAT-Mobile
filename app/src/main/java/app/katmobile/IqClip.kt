@@ -42,7 +42,7 @@ internal fun copyIqRange(input:InputStream,out:OutputStream,range:IqSampleRange,
     }
 }
 
-private suspend fun saveClip(context:Context,uri:Uri,analysis:AnalysisResult,range:IqSampleRange):File = withContext(Dispatchers.IO) {
+internal suspend fun saveClip(context:Context,uri:Uri,analysis:AnalysisResult,range:IqSampleRange):File = withContext(Dispatchers.IO) {
     val settings=Hub.settings.value
     val format=IqFormat.fromName(analysis.name) ?: IqFormat.CS8
     val spec=StateFormat.iqSpec(analysis.name,settings.copy(sampleRate=analysis.rate,frequency=analysis.frequency))
