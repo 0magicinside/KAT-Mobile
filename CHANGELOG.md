@@ -2,6 +2,23 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.57.0] - 2026-12-16
+
+JLR V2 recognises a locked Jaguar Land Rover key's encrypted button messages. The receive core moves to
+[KAT 1.57.0](https://github.com/KaraZajac/KAT/releases/tag/v1.57.0); KAT Mobile and KAT are both 1.57.0.
+
+### Added
+
+- **JLR V2 (encrypted)**: newer Jaguar Land Rover keys send their button messages in two forms. An open key (an
+  unlocked or aftermarket one) sends them in the clear (type 27), read in full and re-encoded as before. A locked
+  key, such as a 2021 Range Rover Velar's ultra-wideband key, encrypts them (type 24); the core now recognises that
+  form and lists it as "JLR V2 (encrypted)", decode-only: the key's folded ID, no button or counter, nothing to send.
+
+### Fixed
+
+- **What's new** now has the 1.56.0 entry that release went out without (the themes and dashboard, the IQ player,
+  the connection panel and RX health).
+
 ## [1.56.0] - 2026-12-16
 
 A workspace you can personalize, an IQ player, a clearer USB connection panel, and a live view of
