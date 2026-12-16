@@ -153,12 +153,24 @@ internal fun alertSignal(context:Context,look:Appearance){
         }
     }
 }
-@Composable internal fun LinkStatus(label:String,connected:Boolean){
+@Composable internal fun LinkStatus(badge: LinkBadge, open: () -> Unit) {
+    val connected = badge.active
+    val label = badge.label
+    val ink = when (badge) {
+        LinkBadge.DENIED, LinkBadge.LOST -> MaterialTheme.colorScheme.error
+        LinkBadge.DETECTED, LinkBadge.MULTIPLE, LinkBadge.CONNECTING -> Cyan
+        else -> if (connected) Green else Dim
+    }
     val pulse=if(connected && LocalStyle.current.motion){val t=rememberInfiniteTransition(label="connected")
         val p by t.animateFloat(0f,1f,infiniteRepeatable(tween(920),RepeatMode.Reverse),label="status pulse");p
     }else 0f
-    Box(Modifier.width(90.dp),contentAlignment=Alignment.CenterEnd){
-        Text(label,Modifier.graphicsLayer{scaleX=1f+.055f*pulse;scaleY=scaleX},color=if(connected)Green else Dim,
+    Box(Modifier.width(90.dp).heightIn(min = 48.dp).clickable(
+        role = Role.Button, onClickLabel = "Device connection", onClick = open
+    ), contentAlignment = Alignment.Center) {
+        Text(label,Modifier.graphicsLayer{scaleX=1f+.055f*pulse;scaleY=scaleX}
+            .background(ink.copy(alpha = .09f), CircleShape)
+            .border(1.dp, ink.copy(alpha = .28f), CircleShape)
+            .padding(horizontal = 7.dp, vertical = 4.dp),color=ink,
             fontFamily=MeterFont,fontSize=11.sp,fontWeight=FontWeight((500+300*pulse).toInt()))
     }
 }

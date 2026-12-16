@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -71,6 +72,7 @@ class MainActivity:ComponentActivity(){
         setIntent(intent)
         acceptZip(intent)
     }
+    private val links by viewModels<DeviceLinks>()
     private val permissionAction="app.katmobile.USB_PERMISSION"
     private val txPermissionAction="app.katmobile.USB_PERMISSION_TX"
     private val probePermissionAction="app.katmobile.USB_PERMISSION_PROBE"
@@ -85,7 +87,10 @@ class MainActivity:ComponentActivity(){
         if(AppLock.locked)return
         if(intent.action==permissionAction||intent.action==txPermissionAction||intent.action==probePermissionAction){
             @Suppress("DEPRECATION")val device=intent.getParcelableExtra<android.hardware.usb.UsbDevice>(UsbManager.EXTRA_DEVICE)
-            if(device==null||!getSystemService(UsbManager::class.java).hasPermission(device)){Hub.pendingTx.set(null);Hub.notice.value="USB permission was not granted"}
+            val usb = getSystemService(UsbManager::class.java)
+            val granted = device != null && usb.hasPermission(device)
+            links.update(usb, SdrDevices.devices(usb), if (granted) null else device)
+            if(device==null||!granted){Hub.pendingTx.set(null);Hub.notice.value="USB permission was not granted"}
             // Asked for a transmission: it goes out now (Hub.pendingTx); a probe runs; else reception starts.
             else RadioService.action(this@MainActivity,when(intent.action){txPermissionAction->"TX";probePermissionAction->"PROBE";else->"START"},device.deviceName)
         }
@@ -113,7 +118,7 @@ class MainActivity:ComponentActivity(){
             SecurityHost(this) {
             if (AppLock.locked) VaultUnlock() else {
                 val opening by Hub.loading.collectAsStateWithLifecycle()
-                if(opening) Opening() else App(::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe,::choosePocket,incomingZip,{incomingZip=null})
+                if(opening) Opening() else App(links,::startRadio,::startDevice,deviceChoices,{deviceChoices.value=emptyList()},::startTransmit,::startProbe,::choosePocket,incomingZip,{incomingZip=null})
             }
             }
         } }
@@ -221,6 +226,7 @@ class MainActivity:ComponentActivity(){
 }
 
 @Composable private fun App(
+    links: DeviceLinks,
     start:()->Unit,
     pickDevice:(android.hardware.usb.UsbDevice)->Unit,
     deviceChoicesFlow:kotlinx.coroutines.flow.StateFlow<List<android.hardware.usb.UsbDevice>>,
@@ -268,7 +274,13 @@ class MainActivity:ComponentActivity(){
 
     val btReady by PocketBle.ready.collectAsStateWithLifecycle()
     val attached=sdrRadios.isNotEmpty()
-    fun refreshRadios(){radios=SdrDevices.devices(manager)}
+    val book = links.book
+    var showConnection by rememberSaveable { mutableStateOf(false) }
+    fun refreshRadios() {
+        radios = SdrDevices.devices(manager)
+        links.update(manager, radios)
+    }
+    if (showConnection) ConnectionDetails(book, ::refreshRadios, links::clearHistory) { showConnection = false }
     val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(context,lifecycle){
         val watcher=object:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){if(i.action==UsbManager.ACTION_USB_DEVICE_DETACHED && i.getParcelableExtra<android.hardware.usb.UsbDevice>(UsbManager.EXTRA_DEVICE)?.deviceName==Hub.verifiedFlipperUsb.value) Hub.verifiedFlipperUsb.value=null;refreshRadios()}}
@@ -386,6 +398,9 @@ class MainActivity:ComponentActivity(){
         lastUsb=name
     }
     val flipperLive=status.running && status.radioKind==RadioKind.FLIPPER
+    LaunchedEffect(pocketActive, btReady, flipperLive) {
+        links.updateBluetooth(pocketActive, btReady || (pocketActive && flipperLive))
+    }
     val recording by LedRecording.state.collectAsStateWithLifecycle()
     LaunchedEffect(flipperLive){if(!flipperLive) LedRecording.stop()}
     var ledExportPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -557,6 +572,9 @@ class MainActivity:ComponentActivity(){
     }}
     DisposableEffect(s.keepScreen){val window=(context as ComponentActivity).window;if(s.keepScreen)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);onDispose{window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)}}
     if(notice.isNotBlank())AlertDialog(onDismissRequest={Hub.notice.value=""},title={Text("KAT Mobile")},text={Text(notice)},confirmButton={TextButton(onClick={Hub.notice.value=""}){Text("OK")}})
+    LaunchedEffect(radios, deviceChoices) {
+        if (deviceChoices.any { it !in radios }) dismissDevices()
+    }
     if(deviceChoices.isNotEmpty())AlertDialog(onDismissRequest=dismissDevices,title={Text("Select USB radio")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         deviceChoices.forEach{d->val k=SdrDevices.kindOf(d);OutlinedButton(onClick={pickDevice(d)},modifier=Modifier.fillMaxWidth()){
             Column(Modifier.weight(1f)){Text(SdrDevices.displayName(d),color=Green);Text(when(k){RadioKind.HACKRF->"RX + TX · CS8";RadioKind.FLIPPER->"RX + TX · pulses from its command line";else->"RX only · CU8"},color=Dim,fontSize=11.sp)}
@@ -669,9 +687,10 @@ class MainActivity:ComponentActivity(){
             }
             if(AppLock.enabled) IconButton(onClick={AppLock.lock()}){Icon(themedIcon(Icons.Outlined.Lock),"Lock now",tint=Green)}
             if(attached&&tab==0)IconButton(onClick={update(look.copy(muted=!look.muted))}){Icon(if(look.muted)themedIcon(Icons.Outlined.VolumeOff) else themedIcon(Icons.Outlined.VolumeUp),if(look.muted)"Unmute alerts" else "Mute alerts")}
-            val flipperConnected=(bluetooth && (btReady || pocketActive && flipperLive)) || (!bluetooth && usbReady)
-            val headerConnected=if(tab==5) flipperConnected else attached||status.running
-            if(tab!=6) LinkStatus(when{status.transmitting->"TX";tab==5 && flipperConnected->"CONNECTED";status.running->"RX LIVE";offline->"IQ FILE";headerConnected->"CONNECTED";else->"IDLE"},headerConnected)
+            if (tab != 6) {
+                val badge = book.badge(tab == 5, bluetooth, status.running, offline, status.transmitting)
+                LinkStatus(badge) { refreshRadios(); showConnection = true }
+            }
             IconButton(onClick={quick=true}){Icon(themedIcon(Icons.Outlined.Tune),"Display and alerts",Modifier.vaultTuneIcon(),tint=if(visualStyle.classic) LocalContentColor.current else Green)}
             if(tab==5) Image(androidx.compose.ui.res.painterResource(R.drawable.remote_cookie),"KAT Pocket Remote",Modifier.size(24.dp))
 
@@ -708,11 +727,9 @@ class MainActivity:ComponentActivity(){
                     }
                     if(s.hopping)Text(if(status.running)"HOP ${status.hopIndex}/${status.hopTotal} · ${s.hopDwellMs} ms · ${status.hopSwitches} switches"else"HOP ready · ${s.hopDwellMs} ms per frequency",color=Green,fontFamily=MeterFont,fontSize=12.sp)
                     if(!status.running&&!offline){
-                        val description=if(sdrRadios.isEmpty())"No USB radio detected by Android" else sdrRadios.joinToString { d->
-                            SdrDevices.displayName(d)+if(manager.hasPermission(d))" · ready for RX" else " · Start RX to allow access"
-                        }
+                        val description = book.summary(flipper = false)
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Text(description,Modifier.weight(1f),color=if(attached)Green else Dim,fontSize=12.sp)
+                            Text(description,Modifier.weight(1f),color=if(book.usb.any { !it.flipper && it.access == Access.GRANTED })Green else Dim,fontSize=12.sp)
                             TextButton(onClick={refreshRadios()}){Text("Refresh USB")}
                         }
                     }else Text(status.message,color=Dim,fontSize=12.sp)
@@ -774,11 +791,12 @@ class MainActivity:ComponentActivity(){
                         connected && ((bluetooth && pocketActive) || (!bluetooth && flipperLive && !pocketActive))
                     }.orEmpty()
                     Text(when {
+                        !bluetooth && !flipperLive -> book.summary(flipper = true)
                         connected -> (if(bluetooth) "Connected · Bluetooth" else "Connected · USB") +
                             if(radioLabel.isEmpty()) "" else " · "+radioLabel
                         pocketActive -> "Connecting…"
                         else -> "Disconnected"
-                    },color=if(connected) Green else Dim,fontFamily=MeterFont)
+                    },color=if(connected && (bluetooth || flipperLive || book.usb.any { it.flipper && it.access == Access.GRANTED })) Green else Dim,fontFamily=MeterFont)
                     if(connected && bluetooth){
                         val signal by PocketBle.linkDbm.collectAsStateWithLifecycle()
                         signal?.let { Text("Bluetooth link   $it dBm  ·  "+when{it >= -60 -> "Strong";it >= -78 -> "Moderate";else -> "Weak"},color=Cyan,fontFamily=MeterFont,fontSize=12.sp) }
@@ -799,7 +817,7 @@ class MainActivity:ComponentActivity(){
                     if(!bluetooth && usbFlipper!=null && probedDevice==usbFlipper.deviceName && moduleFound!=null){
                         Text(if(moduleFound==true) "External CC1101 detected" else "External CC1101 not detected",color=Dim,fontSize=13.sp)
                     }
-                    Text(if(connected && bluetooth) status.device.takeUnless { it=="No device" } ?: "Flipper ready" else if(bluetooth) "Open KAT Pocket Remote on your Flipper." else if(usbReady) "Flipper Zero · USB OTG" else "Connect your Flipper using a USB OTG cable.",color=Dim,fontSize=13.sp)
+                    if (bluetooth || flipperLive) Text(if(connected && bluetooth) status.device.takeUnless { it=="No device" } ?: "Flipper ready" else if(bluetooth) "Open KAT Pocket Remote on your Flipper." else if(usbReady) "Flipper Zero · USB OTG" else "Connect your Flipper using a USB OTG cable.",color=Dim,fontSize=13.sp)
                     if(bluetooth && connected && PocketBle.standalone) {
                         if(dualAvailable) {
                             Text("Receiver mode",color=Dim)
