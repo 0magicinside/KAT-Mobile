@@ -13,15 +13,19 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-@Composable internal fun ConnectionDetails(book: LinkBook, refresh: () -> Unit, clearHistory: () -> Unit, close: () -> Unit) {
+@Composable internal fun ConnectionDetails(book: LinkBook, refresh: () -> Unit, clearHistory: () -> Unit, session: RxSession? = null, close: () -> Unit) {
     val clock = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     AlertDialog(
         onDismissRequest = close,
         containerColor = Panel,
-        title = { Text("Device connection") },
+        title = { Text(if (session == null) "Device connection" else if (session.ended) "Last reception" else "Receiver health") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (session != null) {
+                    HealthPanel(session)
+                    HorizontalDivider()
+                }
                 Text("USB", color = Cyan, fontFamily = MeterFont)
                 if (book.usb.isEmpty()) {
                     Text("Waiting for a supported receiver", fontWeight = FontWeight.SemiBold)

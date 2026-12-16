@@ -21,7 +21,7 @@ internal data class LinkEvent(val time: Long, val message: String)
 internal enum class LinkBadge(val label: String, val active: Boolean = false) {
     WAITING("WAITING"), LOST("USB LOST"), DETECTED("DETECTED"), DENIED("NO ACCESS"),
     MULTIPLE("MULTIPLE"), CONNECTING("LINKING"), CONNECTED("CONNECTED", true),
-    LIVE("RX LIVE", true), FILE("IQ FILE"), TX("TX", true)
+    STALL("RX STALL"), LIVE("RX LIVE", true), FILE("IQ FILE"), TX("TX", true)
 }
 
 // Session only. Keep display names for the UI, never persist USB paths or Bluetooth addresses.

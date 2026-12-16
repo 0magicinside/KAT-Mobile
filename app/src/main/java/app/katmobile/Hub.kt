@@ -83,6 +83,7 @@ object Hub {
         runCatching{KeyRecovery.checkLastRun(context)}
         val v=Vault(context.applicationContext);vault=v
         library=SignalLibrary(context.applicationContext)
+        RxHealth.watch(scope)
         FlipperReports.init(context)
         LocationTag.init(context)
         startLoad({v.load().let { it.copy(captures=it.captures.map(Capture::identifyPrincetonPreview)) }.also{state->runCatching{library?.migrate(state.captures)}.onFailure{notice.value="Signal library could not be opened: "+it.message}}},v::keepAside)

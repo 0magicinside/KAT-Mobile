@@ -147,7 +147,7 @@ data class RadioStatus(val running:Boolean=false,val device:String="No device",v
     val bytes:Long=0,val bytesPerSecond:Long=0,val gaps:Long=0,val powerDb:Float=-100f,
     val flipperRxRadio:String="",
     /** The preset a Flipper receives with ("AM650", "F4", "AM650 + F4" in Dual RX, "AM": the firmware's own); "" when no Flipper receives. */
-    val flipperPreset:String="",val usbRxStartedMs:Long=0,val usbPulseActivity:List<PulseActivitySample> = emptyList(),
+    val flipperPreset:String="",val usbRxStartedMs:Long=0,val rxUpdateMs:Long=0,val usbPulseActivity:List<PulseActivitySample> = emptyList(),
     val rssiHistory:List<Int> = emptyList(),val spectrum:List<Float> = emptyList(),val spectrumCenter:Long=0L,val iqArmed:Boolean=false,val iqPeakDbfs:Double?=null,val recording:String="",val recordingBytes:Long=0,val transmitting:Boolean=false)
 
 object StateFormat {

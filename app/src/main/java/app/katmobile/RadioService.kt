@@ -12,6 +12,7 @@ import java.io.File
 
 class RadioService:Service() {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
+    @Volatile private var stoppingRx = false
     private var job:Job?=null
     private var txJob:Job?=null
     /** Receiving stopped for a transmission and starts again after it: the receiver's end does not stop the service. */
@@ -65,7 +66,7 @@ class RadioService:Service() {
             "TX"->transmit(intent.getStringExtra("device").orEmpty())
             "PROBE"->probeFlipper(intent.getStringExtra("device").orEmpty())
             "RECORD"->toggleRecording()
-            else->{radio?.stop();job?.cancel();txJob?.cancel();closeRecording();stopSelf()}
+            else->{stoppingRx=true;radio?.stop();job?.cancel();txJob?.cancel();closeRecording();stopSelf()}
         }
         return START_NOT_STICKY
     }
@@ -250,7 +251,7 @@ class RadioService:Service() {
                     }
                 }
             }catch(_:CancellationException){}
-            catch(e:Exception){Hub.log("RX stopped: ${e.message}");Hub.notice.value=e.message?:"Flipper Zero reception interrupted";if(isActive)ConnectedRx.interrupted(this@RadioService)}
+            catch(e:Exception){Hub.log("RX stopped: ${e.message}");Hub.notice.value=e.message?:"Flipper Zero reception interrupted";if(isActive && !stoppingRx)ConnectedRx.interrupted(this@RadioService)}
             finally{
                 LedRecording.stop()
                 flipperReceiving=null
@@ -273,6 +274,7 @@ class RadioService:Service() {
             .setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
     }
     private fun startReceiver(name:String){
+        stoppingRx=false
         val manager=getSystemService(UsbManager::class.java)
         val device=manager.deviceList.values.firstOrNull{it.deviceName==name&&SdrDevices.supported(it)}
         val kind=device?.let(SdrDevices::kindOf)
@@ -301,7 +303,7 @@ class RadioService:Service() {
                     lastFrequency=hopFrequencies.firstOrNull()?:s.frequency
                     val center=Wire.liveCenter(lastFrequency,usbRate);usb.configure(s,center)
                     engine=ReceivePipeline(s.copy(sampleRate=usbRate,frequency=lastFrequency),(lastFrequency-center).toDouble(),iqFormat,usb.kind.label,Hub::add)
-                    Hub.status.value=Hub.status.value.copy(radioKind=usb.kind,activeSampleRate=usbRate,firmware=usb.description,frequency=lastFrequency,hopIndex=if(s.hopping)1 else 0,hopTotal=hopFrequencies.size,hopSwitches=0,message="Reception is active")
+                    Hub.status.value=Hub.status.value.copy(radioKind=usb.kind,usbRxStartedMs=SystemClock.elapsedRealtime(),activeSampleRate=usbRate,firmware=usb.description,frequency=lastFrequency,hopIndex=if(s.hopping)1 else 0,hopTotal=hopFrequencies.size,hopSwitches=0,message="Reception is active")
                     Hub.log("${usb.kind.label} USB RX opened · ${usb.description} · $usbRate S/s · ${iqFormat.label} · KAT LO $center Hz")
                     bytes=0L;var intervalBytes=0L;var refresh=SystemClock.elapsedRealtime()
                     val pendingFrequency=java.util.concurrent.atomic.AtomicReference<Long?>(null)
@@ -379,7 +381,7 @@ class RadioService:Service() {
                                         // Hop owns frequency/status fields, so an in-flight block cannot overwrite them.
                                         val power=engine!!.powerDb;val spectrum=displayWindow.finish()
                                         val measuredPeak=synchronized(fileLock){(if(armed) intervalPeak else null).also { intervalPeak=-120.0 }}
-                                        Hub.status.update{it.copy(iqPeakDbfs=measuredPeak,bytes=bytes,bytesPerSecond=rateBps,
+                                        Hub.status.update{it.copy(iqPeakDbfs=measuredPeak,bytes=bytes,bytesPerSecond=rateBps,rxUpdateMs=now,
                                             powerDb=power,spectrum=spectrum,spectrumCenter=Wire.liveCenter(lastFrequency,usbRate),recording=recordFile?.name.orEmpty(),recordingBytes=recorded)}
                                         refresh=now;intervalBytes=0
                                     }
@@ -388,7 +390,10 @@ class RadioService:Service() {
                     }
                 }
             }catch(_:CancellationException){}
-            catch(e:Exception){Hub.log("RX stopped: ${e.message}");Hub.notice.value=e.message?:"USB reception interrupted"}
+            catch(e:Exception){Hub.log("RX stopped: ${e.message}");Hub.notice.value=e.message?:"USB reception interrupted"
+                if(isActive && !stoppingRx && !pausedForTx && Hub.status.value.usbRxStartedMs>0)
+                    ConnectedRx.interrupted(this@RadioService, flipper=false)
+            }
             finally{
                 Hub.manualTune.set(null);runCatching{engine?.flush()}.onFailure{Hub.log("KAT DSP finalization: ${it.message}")};engine?.close();radio=null;synchronized(fileLock){disarm();history=null};Hub.status.value=Hub.status.value.copy(running=false,message="Reception stopped",bytesPerSecond=0,recording="")
                 releaseWakeLock()
@@ -489,7 +494,7 @@ class RadioService:Service() {
         if (flipperReceiving != null) { job?.cancel(); stopSelf() }
         super.onTaskRemoved(rootIntent)
     }
-    override fun onDestroy(){radio?.stop();job?.cancel();scope.cancel();closeRecording();releaseWakeLock();super.onDestroy()}
+    override fun onDestroy(){stoppingRx=true;radio?.stop();job?.cancel();scope.cancel();closeRecording();releaseWakeLock();super.onDestroy()}
     companion object {
         /** The actions that start foreground work. STOP and RECORD only act on a running service: sent with startForegroundService, a new instance for them would have to call startForeground() or Android crashes the app (a second tap on Stop while reception winds down did). */
         private val FOREGROUND_ACTIONS=setOf("START","TX","PROBE")

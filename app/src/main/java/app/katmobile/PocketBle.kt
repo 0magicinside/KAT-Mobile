@@ -708,7 +708,7 @@ internal object PocketBle {
 
             } catch (e: CancellationException) { throw e }
 
-            catch (e: Exception) { ConnectedRx.interrupted(app); android.util.Log.w("PocketBle","Receiver session stopped",e); Hub.notice.value = e.cause?.message ?: e.message ?: "Pocket RPC timed out. Return to Pocket Home and reconnect." }
+            catch (e: Exception) { if (isActive) ConnectedRx.interrupted(app); android.util.Log.w("PocketBle","Receiver session stopped",e); Hub.notice.value = e.cause?.message ?: e.message ?: "Pocket RPC timed out. Return to Pocket Home and reconnect." }
 
             finally {
 

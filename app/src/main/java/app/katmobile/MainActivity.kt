@@ -280,7 +280,14 @@ class MainActivity:ComponentActivity(){
         radios = SdrDevices.devices(manager)
         links.update(manager, radios)
     }
-    if (showConnection) ConnectionDetails(book, ::refreshRadios, links::clearHistory) { showConnection = false }
+    if (showConnection) {
+        val session by RxHealth.state.collectAsStateWithLifecycle()
+        val recent = (book.events + session?.events.orEmpty()).sortedByDescending { it.time }.take(8)
+        ConnectionDetails(book.copy(events = recent), ::refreshRadios, {
+            links.clearHistory()
+            RxHealth.clear()
+        }, session) { showConnection = false }
+    }
     val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(context,lifecycle){
         val watcher=object:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){if(i.action==UsbManager.ACTION_USB_DEVICE_DETACHED && i.getParcelableExtra<android.hardware.usb.UsbDevice>(UsbManager.EXTRA_DEVICE)?.deviceName==Hub.verifiedFlipperUsb.value) Hub.verifiedFlipperUsb.value=null;refreshRadios()}}
@@ -689,7 +696,8 @@ class MainActivity:ComponentActivity(){
             if(attached&&tab==0)IconButton(onClick={update(look.copy(muted=!look.muted))}){Icon(if(look.muted)themedIcon(Icons.Outlined.VolumeOff) else themedIcon(Icons.Outlined.VolumeUp),if(look.muted)"Unmute alerts" else "Mute alerts")}
             if (tab != 6) {
                 val badge = book.badge(tab == 5, bluetooth, status.running, offline, status.transmitting)
-                LinkStatus(badge) { refreshRadios(); showConnection = true }
+                val stalled by RxHealth.stalled.collectAsStateWithLifecycle(false)
+                LinkStatus(if (badge == LinkBadge.LIVE && stalled) LinkBadge.STALL else badge) { refreshRadios(); showConnection = true }
             }
             IconButton(onClick={quick=true}){Icon(themedIcon(Icons.Outlined.Tune),"Display and alerts",Modifier.vaultTuneIcon(),tint=if(visualStyle.classic) LocalContentColor.current else Green)}
             if(tab==5) Image(androidx.compose.ui.res.painterResource(R.drawable.remote_cookie),"KAT Pocket Remote",Modifier.size(24.dp))

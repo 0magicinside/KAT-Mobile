@@ -157,7 +157,7 @@ internal fun alertSignal(context:Context,look:Appearance){
     val connected = badge.active
     val label = badge.label
     val ink = when (badge) {
-        LinkBadge.DENIED, LinkBadge.LOST -> MaterialTheme.colorScheme.error
+        LinkBadge.DENIED, LinkBadge.LOST, LinkBadge.STALL -> MaterialTheme.colorScheme.error
         LinkBadge.DETECTED, LinkBadge.MULTIPLE, LinkBadge.CONNECTING -> Cyan
         else -> if (connected) Green else Dim
     }
