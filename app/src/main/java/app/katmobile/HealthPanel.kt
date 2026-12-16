@@ -18,7 +18,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
-import kotlin.math.abs
 
 @Composable private fun RxCondition.ink() = when(this) {
     RxCondition.STALL, RxCondition.LOST -> MaterialTheme.colorScheme.error
@@ -41,7 +40,9 @@ private fun RxPoint.fraction(port: RxPort): Float = when {
     }
 }
 
-private fun flowRate(speed:Long) = String.format(Locale.US,"%.2f MB/s",speed/1e6)
+internal fun flowRate(speed:Long) = String.format(Locale.US,"%.3f MB/s",speed/1e6)
+private fun received(bytes:Long) = if(bytes<1000000000L) String.format(Locale.US,"%.1f MB",bytes/1e6)
+    else String.format(Locale.US,"%.3f GB",bytes/1e9)
 
 @Composable internal fun HealthPanel(session: RxSession) {
     val latest = session.last ?: return
@@ -61,7 +62,10 @@ private fun flowRate(speed:Long) = String.format(Locale.US,"%.2f MB/s",speed/1e6
             Text(rxClock(point.time-session.start),color=Dim,fontFamily=MeterFont,fontSize=13.sp)
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            if(port.continuous) {
+            if(port.continuous && session.ended && chosen==null) {
+                InfoField("MEAN FLOW",flowRate(session.meanSpeed),Cyan)
+                InfoField("RECEIVED",received(point.bytes),Cyan)
+            } else if(port.continuous) {
                 InfoField("USB FLOW", flowRate(point.speed),ink)
                 val ratio=point.ratio
                 InfoField("OF TARGET",if(ratio!=null && point.condition!=RxCondition.STARTING)
@@ -73,12 +77,12 @@ private fun flowRate(speed:Long) = String.format(Locale.US,"%.2f MB/s",speed/1e6
                 InfoField("USB TRAFFIC","${point.speed} B/s",ink)
             }
         }
+        if (port.continuous && (!session.ended || chosen!=null)) {
+            Text("Received  ·  ${received(point.bytes)}",color=Dim,fontSize=12.sp,fontFamily=MeterFont)
+        }
         Canvas(Modifier.fillMaxWidth().height(62.dp).pointerInput(session.start) {
             detectTapGestures { pos ->
-                val data=latestSession
-                val end=data.last?.time ?: return@detectTapGestures
-                val target=end-((59-(pos.x*60/size.width).toInt().coerceIn(0,59))*1000L)
-                cursor=data.points.minByOrNull { abs(it.time-target) }?.time?.takeUnless { it==cursor || it==end }
+                cursor = latestSession.inspect(cursor, pos.x/size.width)
             }
         }) {
             val step=size.width/60f
@@ -94,7 +98,7 @@ private fun flowRate(speed:Long) = String.format(Locale.US,"%.2f MB/s",speed/1e6
         Text(if(chosen==null) "Last 60 s  ·  Tap a bar to inspect" else
             "${(latest.time-point.time)/1000}s ago  ·  Tap again to return",fontSize=11.sp,color=Dim)
         if(port.continuous) {
-            Text("Target ${flowRate(session.points.lastOrNull { it.expected>0 }?.expected ?: 0)}  ·  ${session.stalls} stalls",
+            Text("Target ${flowRate(point.expected)}  ·  ${session.stalls} stalls",
                 fontSize=12.sp,color=Dim)
             if(point.condition==RxCondition.STALL) Text("No USB update for ${(point.age ?: 0)/1000} s. Check the cable and power.", color=ink,fontSize=13.sp)
             if(point.condition==RxCondition.LOW) Text("Throughput is below 85% of the target. This does not measure lost samples.",fontSize=12.sp,color=Dim)

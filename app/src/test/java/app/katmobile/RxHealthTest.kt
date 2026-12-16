@@ -65,6 +65,22 @@ class RxHealthTest {
         assertEquals(stopped,stopped.sample(s,160000,160000))
     }
 
+    @Test fun secondTapResumesEvenAfterTheChartMoves() {
+        val a=start.sample(active,2000,2000)
+        val pos=58.5f/60
+        val cursor=a.inspect(null,pos)
+        assertEquals(1000L,cursor)
+        val later=a.sample(active,3000,3000)
+        assertNull(later.inspect(cursor,pos))
+        assertNull(later.inspect(null,0f))
+    }
+
+    @Test fun stoppedSummaryUsesMeasuredIntervalAndDecimalUnits() {
+        val a=start.sample(active,2000,2000).finish(2200,2200,false)
+        assertEquals(4000000L,a.last!!.bytes)
+        assertEquals("4.000 MB/s",flowRate(a.meanSpeed))
+    }
+
     @Test fun intentionalPauseDoesNotWarn() {
         assertEquals(RxCondition.PAUSE,start.sample(s.copy(transmitting=true),6000,6000).last!!.condition)
     }

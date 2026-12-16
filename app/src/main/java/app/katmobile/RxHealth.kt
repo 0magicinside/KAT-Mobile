@@ -14,7 +14,7 @@ internal enum class RxCondition(val title: String) {
     LINK("Connected"), DROP("Packet gap"), PAUSE("Paused"), STOP("Stopped"), LOST("Interrupted")
 }
 internal data class RxPoint(val time: Long, val condition: RxCondition, val speed: Long,
-    val expected: Long, val age: Long?, val dbm: Int?, val dropped: Long) {
+    val expected: Long, val age: Long?, val dbm: Int?, val dropped: Long, val bytes: Long) {
     val ratio get() = if (expected > 0) speed.toDouble()/expected else null
 }
 internal fun rxClock(ms: Long): String {
@@ -29,6 +29,15 @@ internal data class RxSession(
     val last get() = points.lastOrNull()
     val ended get() = last?.condition == RxCondition.STOP || last?.condition == RxCondition.LOST
     val duration get() = (last?.time ?: start)-start
+
+    val meanSpeed get() = if (previousTime>start) previousBytes*1000/(previousTime-start) else 0L
+
+    fun inspect(current: Long?, fraction: Float): Long? {
+        if (current != null && points.any { it.time == current }) return null
+        val end = last?.time ?: return null
+        val secondsAgo = 59 - (fraction*60).toInt().coerceIn(0,59)
+        return points.lastOrNull { (end-it.time)/1000 == secondsAgo.toLong() }?.time?.takeUnless { it == end }
+    }
 
     private fun append(p: RxPoint, wall: Long, event: String?): RxSession {
         val recent = (points.filter { p.time-it.time < 60000 } + p).takeLast(60)
@@ -64,7 +73,7 @@ internal data class RxSession(
             state == RxCondition.DROP && before != state -> "Bluetooth packet gap"
             else -> null
         }
-        val point = RxPoint(now,state,speed,expected,age,if(port==RxPort.BLE) dbm else null,s.gaps)
+        val point = RxPoint(now,state,speed,expected,age,if(port==RxPort.BLE) dbm else null,s.gaps,s.bytes)
         return append(point,wall,msg).copy(stalls=stalls+if(newStall) 1 else 0,
             previousBytes=s.bytes,previousTime=stamp.coerceAtLeast(start))
     }
@@ -72,7 +81,7 @@ internal data class RxSession(
     fun finish(now: Long, wall: Long, interrupted: Boolean): RxSession {
         if (ended) return this
         val state = if (interrupted) RxCondition.LOST else RxCondition.STOP
-        val point = RxPoint(now,state,0,0,null,null,last?.dropped ?: 0)
+        val point = RxPoint(now,state,0,last?.expected ?: 0,null,null,last?.dropped ?: 0,previousBytes)
         return append(point,wall,"RX ${state.title.lowercase()} · ${rxClock(now-start)}")
     }
 }
@@ -81,7 +90,6 @@ internal data class RxSession(
 internal object RxHealth {
     private val current = MutableStateFlow<RxSession?>(null)
     val state = current.asStateFlow()
-    val stalled = state.map { it?.last?.condition == RxCondition.STALL }.distinctUntilChanged()
     private var job: Job? = null
 
     private fun source(s: RadioStatus): Pair<RxPort,Long>? {

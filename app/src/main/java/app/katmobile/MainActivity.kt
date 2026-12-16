@@ -280,8 +280,10 @@ class MainActivity:ComponentActivity(){
         radios = SdrDevices.devices(manager)
         links.update(manager, radios)
     }
+    val session by RxHealth.state.collectAsStateWithLifecycle()
+    val usbRate = session?.takeIf { it.port.continuous && !it.ended && it.start == status.usbRxStartedMs }
+        ?.last?.takeUnless { it.condition == RxCondition.STARTING }?.speed ?: status.bytesPerSecond
     if (showConnection) {
-        val session by RxHealth.state.collectAsStateWithLifecycle()
         val recent = (book.events + session?.events.orEmpty()).sortedByDescending { it.time }.take(8)
         ConnectionDetails(book.copy(events = recent), ::refreshRadios, {
             links.clearHistory()
@@ -696,7 +698,7 @@ class MainActivity:ComponentActivity(){
             if(attached&&tab==0)IconButton(onClick={update(look.copy(muted=!look.muted))}){Icon(if(look.muted)themedIcon(Icons.Outlined.VolumeOff) else themedIcon(Icons.Outlined.VolumeUp),if(look.muted)"Unmute alerts" else "Mute alerts")}
             if (tab != 6) {
                 val badge = book.badge(tab == 5, bluetooth, status.running, offline, status.transmitting)
-                val stalled by RxHealth.stalled.collectAsStateWithLifecycle(false)
+                val stalled = session?.last?.condition == RxCondition.STALL
                 LinkStatus(if (badge == LinkBadge.LIVE && stalled) LinkBadge.STALL else badge) { refreshRadios(); showConnection = true }
             }
             IconButton(onClick={quick=true}){Icon(themedIcon(Icons.Outlined.Tune),"Display and alerts",Modifier.vaultTuneIcon(),tint=if(visualStyle.classic) LocalContentColor.current else Green)}
@@ -721,7 +723,7 @@ class MainActivity:ComponentActivity(){
                         "${s.sampleRate/1_000_000} MS/s   LNA ${s.lna}   VGA ${s.vga}   AMP ${if(s.amp)"ON"else"OFF"}"
                     }
                     Frame(radioTitle){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
-                    Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+size(status.bytesPerSecond)+"/s" else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
+                    Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+flowRate(usbRate) else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                         Button(onClick={if(status.running)stopReceiver() else start()},enabled=!offline&&!status.transmitting){Icon(if(status.running)Icons.Outlined.Stop else Icons.Outlined.PlayArrow,null);Text(if(pocketActive||status.running)"Stop RX"else"Start RX")}
                         OutlinedButton(onClick={RadioService.action(context,"RECORD")},enabled=status.running&&status.radioKind!=RadioKind.FLIPPER){Icon(if(status.recording.isNotBlank())Icons.Outlined.StopCircle else Icons.Outlined.FiberManualRecord,null);Text(if(status.iqArmed)"Disarm Auto IQ" else if(status.recording.isNotBlank())"Stop IQ" else if(s.iqAuto)"Arm Auto IQ" else "Record IQ")}
@@ -761,7 +763,7 @@ class MainActivity:ComponentActivity(){
                         }else SpectrumPlot(status,if(status.running||offline)status.activeSampleRate else s.sampleRate,peakHold,{peakHold=!peakHold},canTune,::tuneTo,if(status.running)lastKnown else null)
                     }
 
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(if(pocketActive)status.flipperPreset.ifBlank{"AM650"} else "${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=MeterFont);Text(if(pocketActive)size(status.bytes)+" pulses received" else "${size(status.bytesPerSecond)}/s",color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}}
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(if(pocketActive)status.flipperPreset.ifBlank{"AM650"} else "${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=MeterFont);Text(if(pocketActive)size(status.bytes)+" pulses received" else flowRate(usbRate),color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}}
                 item{Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     look.shortcuts.forEach{cmd->OutlinedButton(onClick={when(cmd){
                         "Mute"->update(look.copy(muted=!look.muted));"Peak hold"->peakHold=!peakHold;"Signals"->tab=1;"Archive"->tab=2;"Favorites"->showFavorites=true;else->pickFrequency=true
