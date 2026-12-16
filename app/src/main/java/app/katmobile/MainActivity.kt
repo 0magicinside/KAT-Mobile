@@ -1,5 +1,7 @@
 package app.katmobile
 
+import androidx.core.content.edit
+
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 
@@ -639,6 +641,12 @@ class MainActivity:ComponentActivity(){
     }},dismissButton={TextButton(onClick={Hub.delete(setOf(c.id));selected=null}){Text("Delete signal",color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
     val visualStyle = LocalStyle.current
     val screen = androidx.compose.ui.platform.LocalConfiguration.current
+    var playerPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val playerFile = playerPath
+    if (playerFile != null) {
+        IqPlayer(File(playerFile)) { playerPath = null }
+        return
+    }
     Scaffold(containerColor=Bg,bottomBar={VaultNavigation {
         val tabs=listOf(0 to ("HackRF" to Icons.Outlined.GraphicEq),5 to ("Flipper" to Icons.Outlined.Sensors),6 to ("Long RX" to Icons.Outlined.CloudQueue),1 to ("Signals" to Icons.Outlined.ListAlt),2 to ("Archive" to Icons.Outlined.FolderOpen),3 to ("Settings" to Icons.Outlined.Tune),4 to ("About" to Icons.Outlined.AutoAwesome))
         tabs.forEach { (id,item) -> VaultTab(item.first,item.second,selected=tab==id,onClick={
@@ -909,7 +917,7 @@ class MainActivity:ComponentActivity(){
                 },kind)
 
             }
-            2->Archive(status) { file, share -> shareRecording = share; recordingSheet = file.path }
+            2->Archive(status, { playerPath = it }) { file, share -> shareRecording = share; recordingSheet = file.path }
             4->AboutPage{updateCheck++}
             3->Settings(s,status.running||offline,{import.launch(arrayOf("*/*"))},probeFlipper,{updateCheck++},autoFap,{autoFap=it; fapPrefs.edit().putBoolean("auto",it).apply()}){quick=true}
         } } }
@@ -1486,7 +1494,7 @@ internal fun captureChannel(c:Capture):String{
 @Composable internal fun Toggle(label:String,value:Boolean,enabled:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,modifier=Modifier.weight(1f),fontSize=13.sp);Switch(checked=value,onCheckedChange=change,enabled=enabled,modifier=Modifier.testTag("toggle-$label"))}}
 @Composable private fun NumberField(label:String,value:Int,enabled:Boolean,change:(Int)->Unit){var text by remember(value){mutableStateOf(value.toString())};OutlinedTextField(text,{text=it;it.toIntOrNull()?.let(change)},label={Text(label)},singleLine=true,enabled=enabled,modifier=Modifier.fillMaxWidth())}
 
-@Composable private fun Archive(status:RadioStatus, openRecording:(File,Boolean)->Unit){
+@Composable private fun Archive(status:RadioStatus, openPlayer:(String)->Unit, openRecording:(File,Boolean)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current;val scope=rememberCoroutineScope()
     var refresh by remember{mutableIntStateOf(0)}
     var reportKey by rememberSaveable{mutableStateOf<String?>(null)}
@@ -1503,13 +1511,14 @@ internal fun captureChannel(c:Capture):String{
     pendingDelete?.let{path->
         val target=File(path)
         AlertDialog(onDismissRequest={pendingDelete=null},containerColor=Panel,
-            title={Text("Delete this recording?")},text={Text(target.name+"\n\nThis also removes its saved analysis.")},
+            title={Text("Delete this recording?")},text={Text(target.name+"\n\nThis also removes its bookmarks and saved analysis.")},
             dismissButton={TextButton(onClick={pendingDelete=null}){Text("No")}},
             confirmButton={TextButton(enabled=!offline&&status.recording!=target.name,onClick={
                 pendingDelete=null
                 if(target.delete()){
                     File(path+".json").delete()
                     File(target.parentFile,target.nameWithoutExtension+".sigmf-meta").delete()
+                    iqMarks(context).edit { remove(target.name) }
                     AnalysisHistory.remove(context,android.net.Uri.fromFile(target))
                     refresh++
                 }else Hub.notice.value="Could not delete recording"
@@ -1533,6 +1542,7 @@ internal fun captureChannel(c:Capture):String{
         items(files,key={it.path}){file->val fileUri=android.net.Uri.fromFile(file)
             val saved=remember(file.path,historyRevision,refresh){AnalysisHistory.read(context,fileUri)}
             Frame(file.name,Modifier.testTag("archive-file-"+file.name)){Text(size(file.length()),color=Dim)
+            OutlinedButton(onClick={openPlayer(file.path)}, enabled=file.name!=status.recording && !offline && !status.running){ Text("Player") }
             if(saved!=null)OutlinedButton(onClick={reportKey=fileUri.toString()}){Text("View analysis")}
             Row{TextButton(onClick={runCatching{Hub.analyze(context,android.net.Uri.fromFile(file))}.onFailure{Hub.notice.value=it.message.orEmpty()}},enabled=!status.running&&!offline&&file.name!=status.recording){Text("Analyze")};TextButton(onClick={openRecording(file,false)},enabled=file.name!=status.recording){Text("Export")};TextButton(onClick={openRecording(file,true)},enabled=file.name!=status.recording){Text("Share")};TextButton(onClick={pendingDelete=file.path},enabled=!offline&&file.name!=status.recording){Text("Delete",color=MaterialTheme.colorScheme.error)}}}}
         item{ActivityLog()}

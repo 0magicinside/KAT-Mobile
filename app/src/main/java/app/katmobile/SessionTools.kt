@@ -37,6 +37,16 @@ import kotlin.math.abs
     if(speed>0)available?.let{bytes->
         val seconds=bytes/speed;val elapsed=written/speed
         Text(String.format(Locale.US,"IQ  %.1f MB/s   ·   ~%d:%02d available",speed/1e6,seconds/60,seconds%60),fontFamily=MeterFont,fontSize=11.sp,color=Dim)
+        if(active) {
+            val width=IqFormat.fromName(recording)?.bytesPerPair
+            var last by remember(recording) { mutableStateOf<Long?>(null) }
+            if(width!=null && rate>0) TextButton(onClick={
+                val pos=written/width
+                val marks=readMarks(context,recording)
+                if(pos !in marks && marks.size<64) writeMarks(context,recording,marks+pos)
+                if(pos in marks || marks.size<64) last=pos else Hub.notice.value="64 bookmarks per recording"
+            }) { Text(last?.let { "+ Bookmark  ·  Saved " + iqTime(it,rate) } ?: "+ Bookmark") }
+        }
         if(active)Text(String.format(Locale.US,"REC .%s  %02d:%02d   ·   %.1f MB",recording.substringAfterLast('.'),elapsed/60,elapsed%60,written/1e6),fontFamily=MeterFont,color=Cyan)
     }
 }

@@ -17,7 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun RecordingActions(file: File, receiving: Boolean, analyzing: Boolean, share: Boolean, close: () -> Unit, analyze: () -> Unit) {
+internal fun RecordingActions(file: File, receiving: Boolean, analyzing: Boolean, share: Boolean, close: () -> Unit, analyze: (() -> Unit)?) {
     val source = requireNotNull(IqFormat.fromName(file.name))
     val context = LocalContext.current
     var format by rememberSaveable(file.path,share) { mutableStateOf(if(Hub.settings.value.iqZipForTransfer) "SigMF" else source.name) }
@@ -65,6 +65,6 @@ internal fun RecordingActions(file: File, receiving: Boolean, analyzing: Boolean
                 }) { Text(when { preparing -> "Preparing…"; exporting -> "Exporting…"; share -> "Choose app"; else -> "Export" }) }
             }
         },
-        confirmButton = { if(!share) TextButton(enabled = !exporting && !analyzing, onClick = analyze) { Text(if (receiving) "Stop RX & analyze" else "Analyze") } },
+        confirmButton = { if(!share && analyze!=null) TextButton(enabled = !exporting && !analyzing, onClick = analyze) { Text(if (receiving) "Stop RX & analyze" else "Analyze") } },
         dismissButton = { TextButton(enabled = !exporting && !preparing, onClick = close) { Text("Done") } })
 }
