@@ -758,7 +758,7 @@ class MainActivity:ComponentActivity(){
                                 "${s.sampleRate/1_000_000} MS/s   LNA ${s.lna}   VGA ${s.vga}   AMP ${if(s.amp)"ON"else"OFF"}"
                             }
                             Frame(radioTitle){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
-                            Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+flowRate(usbRate) else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
+                            Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+(if(status.radioKind==RadioKind.FLIPPER) size(usbRate)+"/s" else flowRate(usbRate)) else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                                 Button(onClick={if(status.running)stopReceiver() else start()},enabled=!offline&&!status.transmitting){Icon(if(status.running)Icons.Outlined.Stop else Icons.Outlined.PlayArrow,null);Text(if(pocketActive||status.running)"Stop RX"else"Start RX")}
                                 OutlinedButton(onClick={RadioService.action(context,"RECORD")},enabled=status.running&&status.radioKind!=RadioKind.FLIPPER){Icon(if(status.recording.isNotBlank())Icons.Outlined.StopCircle else Icons.Outlined.FiberManualRecord,null);Text(if(status.iqArmed)"Disarm Auto IQ" else if(status.recording.isNotBlank())"Stop IQ" else if(s.iqAuto)"Arm Auto IQ" else "Record IQ")}
@@ -794,7 +794,7 @@ class MainActivity:ComponentActivity(){
                                     displayPrefs.hidden = it
                                 }, modifier = Modifier.semantics { contentDescription = "Display Power Saver" })
                             }
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(if(pocketActive)status.flipperPreset.ifBlank{"AM650"} else "${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=MeterFont);Text(if(pocketActive)size(status.bytes)+" pulses received" else flowRate(usbRate),color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}}
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(if(pocketActive)status.flipperPreset.ifBlank{"AM650"} else "${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=MeterFont);Text(if(pocketActive)size(status.bytes)+" pulses received" else (if(status.radioKind==RadioKind.FLIPPER) size(usbRate)+"/s" else flowRate(usbRate)),color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}}
                     }
                     Tile.Spectrum -> {
                         if (!hideCharts) workspaceItem(deck, tile) { Frame("SPECTRUM") {
