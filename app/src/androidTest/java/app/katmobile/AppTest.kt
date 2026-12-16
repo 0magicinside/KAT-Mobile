@@ -63,7 +63,10 @@ class AppTest {
         val first=Capture(protocol="Monitor A",pulses=listOf(Pulse(true,400),Pulse(false,800)))
         compose.runOnIdle{Hub.add(first)}
         compose.onNodeWithTag("receiver-feed").performScrollToNode(hasTestTag("latest-reception"))
-        compose.onNodeWithTag("latest-reception").onChildren().filterToOne(hasText("Monitor A",substring=true)).assertExists()
+        val latest = compose.onNodeWithTag("latest-reception")
+        // The clickable recognition row also includes the protocol in its merged text.
+        latest.onChildren().filterToOne(hasTextExactly("Monitor A")).assertExists()
+        latest.onChildren().filterToOne(hasText("LAST RECOGNIZED")).assert(hasText("Monitor A"))
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
         val second=Capture(protocol="Monitor B",pulses=listOf(Pulse(true,600),Pulse(false,1200)))
         compose.runOnIdle{Hub.add(second)}
