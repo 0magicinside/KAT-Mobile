@@ -639,14 +639,14 @@ class MainActivity:ComponentActivity(){
         }
         if(c.edgePreview==null) Row{TextButton(onClick={exportCapture(c,"fob")},enabled=c.pulses.isNotEmpty()){Text("KAT FOB")};TextButton(onClick={exportCapture(c,"sub")},enabled=c.pulses.isNotEmpty()){Text("RAW SUB")};TextButton(onClick={exportCapture(c,"json")}){Text("JSON")}}
     }},dismissButton={TextButton(onClick={Hub.delete(setOf(c.id));selected=null}){Text("Delete signal",color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
-    val visualStyle = LocalStyle.current
-    val screen = androidx.compose.ui.platform.LocalConfiguration.current
     var playerPath by rememberSaveable { mutableStateOf<String?>(null) }
     val playerFile = playerPath
     if (playerFile != null) {
         IqPlayer(File(playerFile)) { playerPath = null }
         return
     }
+    val visualStyle = LocalStyle.current
+    val screen = androidx.compose.ui.platform.LocalConfiguration.current
     Scaffold(containerColor=Bg,bottomBar={VaultNavigation {
         val tabs=listOf(0 to ("HackRF" to Icons.Outlined.GraphicEq),5 to ("Flipper" to Icons.Outlined.Sensors),6 to ("Long RX" to Icons.Outlined.CloudQueue),1 to ("Signals" to Icons.Outlined.ListAlt),2 to ("Archive" to Icons.Outlined.FolderOpen),3 to ("Settings" to Icons.Outlined.Tune),4 to ("About" to Icons.Outlined.AutoAwesome))
         tabs.forEach { (id,item) -> VaultTab(item.first,item.second,selected=tab==id,onClick={
