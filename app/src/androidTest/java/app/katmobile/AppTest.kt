@@ -479,9 +479,18 @@ class AppTest {
         }finally{KeyRecovery.cancel();prefs.edit().clear().commit();compose.runOnIdle{Hub.notice.value=""}}
     }
     @Test fun transmitControlsFollowTheRemoteAndNeedAHackRf(){
+        // Library groups and their individual rows load asynchronously on Dispatchers.IO.
+        fun openFirstRecording(protocol: String) {
+            val group = "protocol-group-$protocol"
+            compose.waitUntil(5000) { compose.onAllNodesWithTag(group).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(group).assert(hasText(protocol)).performClick()
+            compose.waitUntil(5000) { compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        }
         val gate=Capture(protocol="KeeLoq",frequency=433_920_000,modulation="AM",source="Test",pulses=listOf(Pulse(true,400),Pulse(false,800))).withDecode(doorhan)
         compose.runOnIdle{Hub.importCapture(gate)}
-        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("KeeLoq").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        openFirstRecording("KeeLoq")
         compose.onNodeWithText("Serial: 0001234",substring=true).assertExists()
         compose.onNodeWithText("Replay").assertExists();compose.onNodeWithText("Send next code").assertExists();compose.onNodeWithText("Send button…").assertExists()
         capture("10-transmit")
@@ -494,7 +503,8 @@ class AppTest {
         // A car remote gets the car commands (desktop KAT's TX Lock … Panic).
         val car=Capture(protocol="Ford V0",frequency=315_000_000,modulation="FM",source="Test").withDecode("""{"protocol":"Ford V0","serial":1193046,"button":1,"counter":5,"crc_valid":true,"data":"0","bits":80,"encoder_capable":true}""")
         compose.runOnIdle{Hub.importCapture(car)}
-        compose.onNodeWithText("All protocols").performClick();compose.onNodeWithText("Ford V0").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.onNodeWithText("All protocols").performClick()
+        openFirstRecording("Ford V0")
         for(command in listOf("TX Lock","TX Unlock","TX Trunk","TX Panic"))compose.onNodeWithText(command).assertExists()
         compose.onNodeWithText("Send next code").assertDoesNotExist()
         compose.onNodeWithText("Close").performClick()
