@@ -50,22 +50,6 @@ internal fun waterColor(palette:String,t:Float):Color {
     }
     return if(t<.5f)lerp(stops[0],stops[1],t*2) else lerp(stops[1],stops[2],t*2-1)
 }
-@Composable internal fun ThemePreviews(){
-    val look=LocalLook.current;val update=LocalUpdate.current
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-        listOf("Original","Nightveil","Custom").forEach{name->
-            CompositionLocalProvider(LocalLook provides look.copy(theme=name)){
-                val accent=Green;val background=Bg
-                Column(Modifier.weight(1f).testTag("preview-"+name).background(background,RoundedCornerShape(5.dp)).border(1.dp,if(look.theme==name)accent else Dim.copy(alpha=.3f),RoundedCornerShape(5.dp)).clickable{update(look.copy(theme=name))}.padding(6.dp)){
-                    Text(name,color=accent,fontFamily=DisplayFont,fontSize=15.sp,fontWeight=FontWeight.SemiBold)
-                    Text("433.920",color=Dim,fontFamily=MeterFont,fontSize=10.sp)
-                    Canvas(Modifier.fillMaxWidth().height(23.dp)){val pts=listOf(.8f,.75f,.82f,.65f,.13f,.72f,.84f,.77f);for(i in 1 until pts.size)drawLine(accent,Offset((i-1)*size.width/7,pts[i-1]*size.height),Offset(i*size.width/7,pts[i]*size.height),2f)}
-                    Text("◆ Princeton",color=signalColor("Princeton"),fontSize=10.sp);Text("◇ Unknown",color=signalColor("Unknown"),fontSize=10.sp)
-                }
-            }
-        }
-    }
-}
 @Composable internal fun ShortcutEditor(){
     val p=LocalLook.current;val change=LocalUpdate.current
     val all=listOf("Mute","Tune","Favorites","Peak hold","Signals","Archive")

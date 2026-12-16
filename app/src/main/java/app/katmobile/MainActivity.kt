@@ -208,14 +208,16 @@ class MainActivity:ComponentActivity(){
         Hub.persist()}
 }
 
-@Composable private fun Frame(title:String,modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
+@Composable private fun Frame(title:String,modifier:Modifier=Modifier,action:(@Composable ()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
+    val panel = if (LocalLiveTile.current) modifier.testTag("live-frame") else modifier
     if (!LocalStyle.current.classic) {
-        VaultSection(title,modifier,content)
+        VaultSection(title,panel,action,content)
         return
     }
-    Column(modifier.fillMaxWidth().background(Panel,RoundedCornerShape(6.dp)).padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    Column(panel.fillMaxWidth().background(Panel,RoundedCornerShape(6.dp)).padding(horizontal=14.dp,vertical=10.dp + LocalFrameInset.current),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Row(Modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Spacer(Modifier.size(3.dp,12.dp).background(Cyan));Text(title,color=Cyan,fontSize=11.sp,letterSpacing=1.2.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold)
+            if (action != null) { Spacer(Modifier.weight(1f)); action() }
         };content()
     }
 }
@@ -283,7 +285,6 @@ class MainActivity:ComponentActivity(){
     }
     val alerts=rememberUpdatedState(look)
     LaunchedEffect(Unit){Hub.detections.collect{event->val a=alerts.value;if((ConnectedRx.visible || !event.flipper) && a.allowsDetection(event))alertSignal(context,a)}}
-    if(quick)AlertDialog(onDismissRequest={quick=false},title={Text("Display & alerts")},text={Column(Modifier.verticalScroll(rememberScrollState())){AppearanceControls()}},confirmButton={TextButton(onClick={quick=false}){Text("Done")}})
     var tab by rememberSaveable{mutableIntStateOf(if(PocketBle.active.value || (status.running && status.radioKind==RadioKind.FLIPPER)) 5 else 0)}
     val iqReport by Hub.openedIqReport.collectAsStateWithLifecycle()
     iqReport?.let { key ->
@@ -639,7 +640,31 @@ class MainActivity:ComponentActivity(){
     }},dismissButton={TextButton(onClick={Hub.delete(setOf(c.id));selected=null}){Text("Delete signal",color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
     val visualStyle = LocalStyle.current
     val screen = androidx.compose.ui.platform.LocalConfiguration.current
-    Scaffold(containerColor=Bg,bottomBar={VaultNavigation {
+    val receiverTab = tab == 0 || tab == 5
+    var focus by rememberSaveable(tab) { mutableStateOf(false) }
+    var touchLocked by remember(tab) { mutableStateOf(false) }
+    val landscape = screen.screenWidthDp > screen.screenHeightDp
+    val device = when {
+        tab == 5 -> "Flipper"
+        status.running && status.radioKind == RadioKind.RTLSDR -> "RTL-SDR"
+        !status.running && sdrRadios.firstOrNull()?.let { SdrDevices.kindOf(it) } == RadioKind.RTLSDR -> "RTL-SDR"
+        else -> "HackRF"
+    }
+    val work = remember(device, landscape, focus) { Workspace(context, device, landscape, focus) }
+    val deck = work.deck
+    if (quick) DisplayPanel(
+        work = work, receiver = receiverTab, saver = hideCharts,
+        setSaver = { hideCharts = it; displayPrefs.hidden = it },
+        onFocus = { quick = false; focus = !focus },
+        onLock = { quick = false; touchLocked = true },
+        close = { quick = false }
+    )
+    if (focus) {
+        FocusSystemBars()
+        BackHandler { focus = false }
+    }
+    Box(Modifier.fillMaxSize()) {
+    Scaffold(containerColor=Bg,bottomBar={if (!focus) VaultNavigation {
         val tabs=listOf(0 to ("HackRF" to Icons.Outlined.GraphicEq),5 to ("Flipper" to Icons.Outlined.Sensors),6 to ("Long RX" to Icons.Outlined.CloudQueue),1 to ("Signals" to Icons.Outlined.ListAlt),2 to ("Archive" to Icons.Outlined.FolderOpen),3 to ("Settings" to Icons.Outlined.Tune),4 to ("About" to Icons.Outlined.AutoAwesome))
         tabs.forEach { (id,item) -> VaultTab(item.first,item.second,selected=tab==id,onClick={
             if(id==6 && (pocketActive || btReady || flipperLive || usbReady)) {
@@ -659,14 +684,14 @@ class MainActivity:ComponentActivity(){
         screen.screenWidthDp >= 700 -> 28.dp
         else -> 14.dp
     })){
-        Row(Modifier.fillMaxWidth().vaultHeader(),verticalAlignment=Alignment.CenterVertically){
-            Column(Modifier.weight(1f)){
-                val tight = !visualStyle.classic && (screen.screenWidthDp < 400 || screen.fontScale > 1.1f)
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Text("KAT",fontSize=if(tight) 18.sp else 23.sp,fontWeight=FontWeight.Black,color=if(visualStyle.classic) LocalContentColor.current else Green);ActivityDot(attached||status.running);Text("MOBILE",maxLines=1,fontSize=if(tight) 15.sp else 19.sp,letterSpacing=1.sp,color=if(visualStyle.classic) LocalContentColor.current else MaterialTheme.colorScheme.onSurface)
-                }
-                Text("coded by AcidCooKie",color=Dim,fontFamily=MeterFont,fontSize=if(tight) 9.sp else 10.sp,maxLines=1)
-            }
+        if (focus) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ focus = false }) { Text("Exit focus") }
+            Text("$device · " + if (status.running) "LIVE" else "IDLE", color = Green, fontSize = 12.sp)
+            IconButton({ quick = true }) { Icon(Icons.Outlined.Tune, "Display and alerts") }
+            TextButton({ touchLocked = true }) { Text("Touch lock") }
+            if (status.running) TextButton({ stopReceiver() }) { Text("Stop RX") }
+        } else Row(Modifier.fillMaxWidth().vaultHeader(),verticalAlignment=Alignment.CenterVertically){
+            BrandHeader(attached || status.running, Modifier.weight(1f))
             if(AppLock.enabled) IconButton(onClick={AppLock.lock()}){Icon(themedIcon(Icons.Outlined.Lock),"Lock now",tint=Green)}
             if(attached&&tab==0)IconButton(onClick={update(look.copy(muted=!look.muted))}){Icon(if(look.muted)themedIcon(Icons.Outlined.VolumeOff) else themedIcon(Icons.Outlined.VolumeUp),if(look.muted)"Unmute alerts" else "Mute alerts")}
             val flipperConnected=(bluetooth && (btReady || pocketActive && flipperLive)) || (!bluetooth && usbReady)
@@ -677,218 +702,257 @@ class MainActivity:ComponentActivity(){
 
 
         }
-        val wide=androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp>=700
+        val wide=screen.screenWidthDp>=700 && !focus && Tile.History in deck.visible
         Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(16.dp)){
         Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=Alignment.TopCenter) { Box(Modifier.widthIn(max=if(tab==0)960.dp else 840.dp).fillMaxSize()){when(tab){
             6->RemoteRxScreen(longRxListening,{longRxListening=it},{longRxSetup=it})
-            0->LazyColumn(modifier=Modifier.testTag("receiver-feed"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=20.dp)){
-                item{
-                    val radioTitle=when(status.radioKind){RadioKind.HACKRF->"RADIO / HACKRF";RadioKind.RTLSDR->"RADIO / RTL-SDR";RadioKind.FLIPPER->"RADIO / FLIPPER ZERO";null->"HACKRF / RTL-SDR"}
-                    val radioSummary=if(status.radioKind==RadioKind.FLIPPER){
-                        // The preset in use (while receiving), else the one it starts with.
-                        "SUB-GHZ COMMAND LINE · "+status.flipperPreset.ifBlank{FlipperPresets.single(s)}+" · NO IQ, NO HOPPING"
-                    }else if(status.radioKind==RadioKind.RTLSDR){
-                        val rtlRate=if(status.running)status.activeSampleRate else s.rtlSampleRate
-                        "${"%.2f".format(Locale.US,rtlRate/1e6)} MS/s   GAIN ${RtlSdrUsb.gainLabel(s.rtlAutoGain,s.rtlGainTenthsDb)}   PPM ${s.rtlPpm}${if(s.rtlBiasTee)"   BIAS-T"else""}"
-                    }else{
-                        "${s.sampleRate/1_000_000} MS/s   LNA ${s.lna}   VGA ${s.vga}   AMP ${if(s.amp)"ON"else"OFF"}"
-                    }
-                    Frame(radioTitle){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
-                    Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+size(status.bytesPerSecond)+"/s" else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                        Button(onClick={if(status.running)stopReceiver() else start()},enabled=!offline&&!status.transmitting){Icon(if(status.running)Icons.Outlined.Stop else Icons.Outlined.PlayArrow,null);Text(if(pocketActive||status.running)"Stop RX"else"Start RX")}
-                        OutlinedButton(onClick={RadioService.action(context,"RECORD")},enabled=status.running&&status.radioKind!=RadioKind.FLIPPER){Icon(if(status.recording.isNotBlank())Icons.Outlined.StopCircle else Icons.Outlined.FiberManualRecord,null);Text(if(status.iqArmed)"Disarm Auto IQ" else if(status.recording.isNotBlank())"Stop IQ" else if(s.iqAuto)"Arm Auto IQ" else "Record IQ")}
-                    }
-                    finishedIq?.takeIf { it.exists() && status.recording.isBlank() }?.let { file ->
-                        TextButton(onClick = { shareRecording = false; recordingSheet = file.path }) { Text("Last IQ recording") }
-                    }
-                    if(status.iqArmed) Text(if(status.recording.isBlank()) "Armed · waiting for peak ≥ ${s.iqTriggerDb} dBFS" else "Auto IQ · recording above threshold",color=Cyan)
-                    if(status.iqArmed) status.iqPeakDbfs?.let { peak ->
-                        Text("Peak %.1f dBFS · threshold %d dBFS".format(Locale.US,peak,s.iqTriggerDb),color=Dim,fontFamily=MeterFont,fontSize=12.sp)
-                    }
-                    if(s.hopping)Text(if(status.running)"HOP ${status.hopIndex}/${status.hopTotal} · ${s.hopDwellMs} ms · ${status.hopSwitches} switches"else"HOP ready · ${s.hopDwellMs} ms per frequency",color=Green,fontFamily=MeterFont,fontSize=12.sp)
-                    if(!status.running&&!offline){
-                        val description=if(sdrRadios.isEmpty())"No USB radio detected by Android" else sdrRadios.joinToString { d->
-                            SdrDevices.displayName(d)+if(manager.hasPermission(d))" · ready for RX" else " · Start RX to allow access"
-                        }
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Text(description,Modifier.weight(1f),color=if(attached)Green else Dim,fontSize=12.sp)
-                            TextButton(onClick={refreshRadios()}){Text("Refresh USB")}
-                        }
-                    }else Text(status.message,color=Dim,fontSize=12.sp)
-                    if(status.radioKind!=RadioKind.FLIPPER)RecordingBudget(if(status.running)status.activeSampleRate else s.sampleRate,s.recordingQuotaMb,status.recordingBytes,status.recording,s.iqRecordingFormat)
-                }}
-                item{Frame("SIGNAL / SPECTRUM"){
-                    PhoneBatteryRow()
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Display Power Saver", color = Cyan)
-                            Text(if (hideCharts) "Charts hidden" else "Charts visible", color = Dim, fontSize = 12.sp)
-                        }
-                        Switch(checked = hideCharts, onCheckedChange = {
-                            hideCharts = it
-                            displayPrefs.hidden = it
-                        }, modifier = Modifier.semantics { contentDescription = "Display Power Saver" })
-                    }
-                    if (!hideCharts) {
-                        if(status.running&&status.radioKind==RadioKind.FLIPPER){
-                            latestReception?.let{c->ResizePlot("Pulses",look.height,80,320,{update(look.copy(height=it))}){m->PulsePlot(c,m)}}?:Text("Waiting for pulses",color=Dim)
-                        }else SpectrumPlot(status,if(status.running||offline)status.activeSampleRate else s.sampleRate,peakHold,{peakHold=!peakHold},canTune,::tuneTo,if(status.running)lastKnown else null)
-                    }
-
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(if(pocketActive)status.flipperPreset.ifBlank{"AM650"} else "${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=MeterFont);Text(if(pocketActive)size(status.bytes)+" pulses received" else "${size(status.bytesPerSecond)}/s",color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}}
-                item{Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    look.shortcuts.forEach{cmd->OutlinedButton(onClick={when(cmd){
-                        "Mute"->update(look.copy(muted=!look.muted));"Peak hold"->peakHold=!peakHold;"Signals"->tab=1;"Archive"->tab=2;"Favorites"->showFavorites=true;else->pickFrequency=true
-                    }},enabled=cmd !in listOf("Tune","Favorites")||canTune){Text(if(cmd=="Mute"&&look.muted)"Unmute" else cmd)}}
-                }}
-                if(look.favorites.isNotEmpty())item{Row(Modifier.horizontalScroll(rememberScrollState())){look.favorites.forEach{f->TextButton(onClick={tuneTo(f.hz)},enabled=canTune){Text("☆ "+f.name)}}}}
-                item{LatestReception(latestReception?.let{c->seen[c.id]?.let{c.copy(time=it)}?:c},status.running,offline){reading->selected=captures.firstOrNull{it.id==reading.id}?:reading}}
-                lastKnown?.let{r->item{Row(Modifier.fillMaxWidth().clickable{selected=captures.firstOrNull{it.id==r.id}?:r}.padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text("LAST RECOGNIZED",color=Dim,fontFamily=MeterFont,fontSize=10.sp);Spacer(Modifier.width(10.dp));Text(r.protocol,color=signalColor(r.protocol),modifier=Modifier.weight(1f));Text(time(r.time),fontFamily=MeterFont,fontSize=11.sp)
-                }}}
-                item{Frame(if(pocketActive)"BLUETOOTH / SESSION" else "USB / SESSION"){Text("${status.device}${if(status.firmware.isNotBlank())" · ${status.firmware}"else""}",color=Cyan,fontSize=12.sp);Text("${size(status.bytes)} received  ·  ${captures.size} signals",color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}
-                item{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text(if(look.groups)"RECENT PROTOCOLS" else "RECENT SIGNALS",color=Cyan,fontFamily=MeterFont,fontSize=12.sp);TextButton(onClick={protocolFilter=null;tab=1}){Text("View all")}}}
-                if(captures.isEmpty())item{EmptyState("Waiting for a signal","Start RX or import a RAW/FOB file. Live reception requires real USB samples.")}
-                if(!wide&&look.groups&&homeGroups.isNotEmpty())item{ProtocolShelf(homeGroups,::openProtocol)}
-                if(!wide&&!look.groups)item{RecentRows(homeRows.take(look.home),s.fontSize){selected=it}}
-
-            }
-            5->LazyColumn(modifier=Modifier.testTag("flipper-feed"),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=20.dp)){
-                item { Frame("FLIPPER ZERO") {
-                    val busy=pocketActive || status.running || status.transmitting || offline
-                    val connected=if(bluetooth) btReady || (pocketActive && flipperLive) else usbReady
-                    Row(horizontalArrangement=Arrangement.spacedBy(4.dp), verticalAlignment=Alignment.CenterVertically) {
-                        FilterChip(selected=!bluetooth,onClick={bluetooth=false},enabled=!busy,label={Text("USB cable")})
-                        FilterChip(selected=bluetooth,onClick={bluetooth=true},enabled=!busy,label={Text("Bluetooth")})
-                        OutlinedButton(enabled=!busy, onClick={
-                            automaticCheck=false
-                            updateDevice=null
-                            if(bluetooth){ pickingUpdate=true; choosePocket() } else companionCheck=true
-                        }, contentPadding=PaddingValues(horizontal=8.dp)) {
-                            Icon(Icons.Outlined.Refresh,null,Modifier.size(16.dp),tint=Cyan)
-                            Text("Check Update",Modifier.padding(start=4.dp),fontSize=12.sp)
-                        }
-                    }
-                    val radioLabel=status.flipperRxRadio.takeIf{
-                        connected && ((bluetooth && pocketActive) || (!bluetooth && flipperLive && !pocketActive))
-                    }.orEmpty()
-                    Text(when {
-                        connected -> (if(bluetooth) "Connected · Bluetooth" else "Connected · USB") +
-                            if(radioLabel.isEmpty()) "" else " · "+radioLabel
-                        pocketActive -> "Connecting…"
-                        else -> "Disconnected"
-                    },color=if(connected) Green else Dim,fontFamily=MeterFont)
-                    if(connected && bluetooth){
-                        val signal by PocketBle.linkDbm.collectAsStateWithLifecycle()
-                        signal?.let { Text("Bluetooth link   $it dBm  ·  "+when{it >= -60 -> "Strong";it >= -78 -> "Moderate";else -> "Weak"},color=Cyan,fontFamily=MeterFont,fontSize=12.sp) }
-                        val streams by PocketBle.streamCapable.collectAsStateWithLifecycle()
-                        val sends by PocketBle.txCapable.collectAsStateWithLifecycle()
-                        val takesPresets by PocketBle.presetCapable.collectAsStateWithLifecycle()
-                        when(streams){
-                            true -> {
-                                Text("Every protocol KAT reads, AM and FM"+(if(sends) ", and transmits" else "")+" · squelch ${s.flipperPeakDbm} dBm (Settings)",color=Dim,fontSize=12.sp)
-                                if(!takesPresets) Text("KAT Pocket Remote 0.13 receives with AM650 on one radio, and AM650 + FM238 in Dual RX. Install Remote 0.14 on the Flipper for F4 (Ford, Jaguar Land Rover) and the other presets.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+            0 -> DashboardFeed(work, "receiver-feed", 14.dp) {
+                for (tile in deck.visible) when (tile) {
+                    Tile.Radio -> {
+                        workspaceItem(deck, tile) {
+                            val radioTitle=when(status.radioKind){RadioKind.HACKRF->"RADIO / HACKRF";RadioKind.RTLSDR->"RADIO / RTL-SDR";RadioKind.FLIPPER->"RADIO / FLIPPER ZERO";null->"HACKRF / RTL-SDR"}
+                            val radioSummary=if(status.radioKind==RadioKind.FLIPPER){
+                                // The preset in use (while receiving), else the one it starts with.
+                                "SUB-GHZ COMMAND LINE · "+status.flipperPreset.ifBlank{FlipperPresets.single(s)}+" · NO IQ, NO HOPPING"
+                            }else if(status.radioKind==RadioKind.RTLSDR){
+                                val rtlRate=if(status.running)status.activeSampleRate else s.rtlSampleRate
+                                "${"%.2f".format(Locale.US,rtlRate/1e6)} MS/s   GAIN ${RtlSdrUsb.gainLabel(s.rtlAutoGain,s.rtlGainTenthsDb)}   PPM ${s.rtlPpm}${if(s.rtlBiasTee)"   BIAS-T"else""}"
+                            }else{
+                                "${s.sampleRate/1_000_000} MS/s   LNA ${s.lna}   VGA ${s.vga}   AMP ${if(s.amp)"ON"else"OFF"}"
                             }
-                            false -> Text("This KAT Pocket Remote reads only 24-bit LED remotes. Install Remote 0.13 on the Flipper to read car keys and every other remote.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
-                            null -> {}
+                            Frame(radioTitle){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
+                            Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+size(status.bytesPerSecond)+"/s" else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                                Button(onClick={if(status.running)stopReceiver() else start()},enabled=!offline&&!status.transmitting){Icon(if(status.running)Icons.Outlined.Stop else Icons.Outlined.PlayArrow,null);Text(if(pocketActive||status.running)"Stop RX"else"Start RX")}
+                                OutlinedButton(onClick={RadioService.action(context,"RECORD")},enabled=status.running&&status.radioKind!=RadioKind.FLIPPER){Icon(if(status.recording.isNotBlank())Icons.Outlined.StopCircle else Icons.Outlined.FiberManualRecord,null);Text(if(status.iqArmed)"Disarm Auto IQ" else if(status.recording.isNotBlank())"Stop IQ" else if(s.iqAuto)"Arm Auto IQ" else "Record IQ")}
+                            }
+                            finishedIq?.takeIf { it.exists() && status.recording.isBlank() }?.let { file ->
+                                TextButton(onClick = { shareRecording = false; recordingSheet = file.path }) { Text("Last IQ recording") }
+                            }
+                            if(status.iqArmed) Text(if(status.recording.isBlank()) "Armed · waiting for peak ≥ ${s.iqTriggerDb} dBFS" else "Auto IQ · recording above threshold",color=Cyan)
+                            if(status.iqArmed) status.iqPeakDbfs?.let { peak ->
+                                Text("Peak %.1f dBFS · threshold %d dBFS".format(Locale.US,peak,s.iqTriggerDb),color=Dim,fontFamily=MeterFont,fontSize=12.sp)
+                            }
+                            if(s.hopping)Text(if(status.running)"HOP ${status.hopIndex}/${status.hopTotal} · ${s.hopDwellMs} ms · ${status.hopSwitches} switches"else"HOP ready · ${s.hopDwellMs} ms per frequency",color=Green,fontFamily=MeterFont,fontSize=12.sp)
+                            if(!status.running&&!offline){
+                                val description=if(sdrRadios.isEmpty())"No USB radio detected by Android" else sdrRadios.joinToString { d->
+                                    SdrDevices.displayName(d)+if(manager.hasPermission(d))" · ready for RX" else " · Start RX to allow access"
+                                }
+                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    Text(description,Modifier.weight(1f),color=if(attached)Green else Dim,fontSize=12.sp)
+                                    TextButton(onClick={refreshRadios()}){Text("Refresh USB")}
+                                }
+                            }else Text(status.message,color=Dim,fontSize=12.sp)
+                            if(status.radioKind!=RadioKind.FLIPPER)RecordingBudget(if(status.running)status.activeSampleRate else s.sampleRate,s.recordingQuotaMb,status.recordingBytes,status.recording,s.iqRecordingFormat)
+                        }}
+                    }
+                    Tile.Power -> {
+                        workspaceItem(deck, tile) {Frame("BATTERY / DISPLAY"){
+                            PhoneBatteryRow()
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Display Power Saver", color = Cyan)
+                                    Text(if (hideCharts) "Charts hidden" else "Charts visible", color = Dim, fontSize = 12.sp)
+                                }
+                                Switch(checked = hideCharts, onCheckedChange = {
+                                    hideCharts = it
+                                    displayPrefs.hidden = it
+                                }, modifier = Modifier.semantics { contentDescription = "Display Power Saver" })
+                            }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(if(pocketActive)status.flipperPreset.ifBlank{"AM650"} else "${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=MeterFont);Text(if(pocketActive)size(status.bytes)+" pulses received" else "${size(status.bytesPerSecond)}/s",color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}}
+                    }
+                    Tile.Spectrum -> {
+                        if (!hideCharts) workspaceItem(deck, tile) { Frame("SPECTRUM") {
+                            if(status.running&&status.radioKind==RadioKind.FLIPPER){
+                                latestReception?.let{c->ResizePlot("Pulses",look.height,80,320,{update(look.copy(height=it))}){m->PulsePlot(c,m)}}?:Text("Waiting for pulses",color=Dim)
+                            }else SpectrumPlot(status,if(status.running||offline)status.activeSampleRate else s.sampleRate,peakHold,{peakHold=!peakHold},canTune,::tuneTo,if(status.running)lastKnown else null, showWaterfall = false)
+                        } }
+                    }
+                    Tile.Waterfall -> {
+                        if (!hideCharts && !(status.running && status.radioKind == RadioKind.FLIPPER)) workspaceItem(deck, tile) {
+                            Frame("WATERFALL") { WaterfallPlot(status, if(status.running || offline) status.activeSampleRate else s.sampleRate) }
                         }
                     }
-                    val probedDevice by Hub.verifiedFlipperUsb.collectAsStateWithLifecycle()
-                    val moduleFound by Hub.usbModuleFound.collectAsStateWithLifecycle()
-                    if(!bluetooth && usbFlipper!=null && probedDevice==usbFlipper.deviceName && moduleFound!=null){
-                        Text(if(moduleFound==true) "External CC1101 detected" else "External CC1101 not detected",color=Dim,fontSize=13.sp)
+                    Tile.Shortcuts -> workspaceItem(deck, tile) {
+                        Column {Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            val buttonPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            look.shortcuts.forEach{cmd->OutlinedButton(contentPadding = buttonPadding, onClick={when(cmd){
+                                "Mute"->update(look.copy(muted=!look.muted));"Peak hold"->peakHold=!peakHold;"Signals"->tab=1;"Archive"->tab=2;"Favorites"->showFavorites=true;else->pickFrequency=true
+                            }},enabled=cmd !in listOf("Tune","Favorites")||canTune){Text(if(cmd=="Mute"&&look.muted)"Unmute" else cmd)}}
+                        }}
+                        if(look.favorites.isNotEmpty())Column {Row(Modifier.horizontalScroll(rememberScrollState())){look.favorites.forEach{f->TextButton(onClick={tuneTo(f.hz)},enabled=canTune){Text("☆ "+f.name)}}}}
                     }
-                    Text(if(connected && bluetooth) status.device.takeUnless { it=="No device" } ?: "Flipper ready" else if(bluetooth) "Open KAT Pocket Remote on your Flipper." else if(usbReady) "Flipper Zero · USB OTG" else "Connect your Flipper using a USB OTG cable.",color=Dim,fontSize=13.sp)
-                    if(bluetooth && connected && PocketBle.standalone) {
-                        if(dualAvailable) {
-                            Text("Receiver mode",color=Dim)
-                            val modes=listOf("Single RX","AM EXT · FM INT","AM INT · FM EXT")
-                            OutlinedButton(enabled=btReady,onClick={dualModeMenu=true}) { Text(modes[dualMode]) }
-                            DropdownMenu(expanded=dualModeMenu,onDismissRequest={dualModeMenu=false}) {
-                                modes.forEachIndexed { index,label ->
-                                    DropdownMenuItem(text={Text(label)},onClick={PocketBle.dualMode.value=index;dualModeMenu=false})
+                    Tile.Latest -> workspaceItem(deck, tile) {
+                        val reading = latestReception?.let { c -> seen[c.id]?.let { c.copy(time = it) } ?: c }
+                        LatestReception(reading, status.running, offline, lastKnown = lastKnown) { signal ->
+                            selected = captures.firstOrNull { it.id == signal.id } ?: signal
+                        }
+                    }
+                    Tile.Session -> {
+                        workspaceItem(deck, tile) {Frame(if(pocketActive)"BLUETOOTH / SESSION" else "USB / SESSION"){Text("${status.device}${if(status.firmware.isNotBlank())" · ${status.firmware}"else""}",color=Cyan,fontSize=12.sp);Text("${size(status.bytes)} received  ·  ${captures.size} signals",color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}
+                    }
+                    Tile.History -> workspaceItem(deck, tile) {
+                        Frame(if (look.groups) "RECENT PROTOCOLS" else "RECENT SIGNALS", action = {
+                            TextButton(onClick = { protocolFilter = null; tab = 1 }) { Text("View all") }
+                        }) {
+                            if (captures.isEmpty()) EmptyState("Waiting for a signal","Start RX or import a RAW/FOB file. Live reception requires real USB samples.")
+                            if (!wide && look.groups && homeGroups.isNotEmpty()) ProtocolShelf(homeGroups, ::openProtocol)
+                            if (!wide && !look.groups) RecentRows(homeRows.take(look.home), s.fontSize) { selected = it }
+                            if (!deck.locked && !wide) Spacer(Modifier.height(16.dp))
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            5 -> DashboardFeed(work, "flipper-feed", 12.dp) {
+                val source=if(bluetooth) "Pocket BLE live" else RadioKind.FLIPPER.label
+                for (tile in deck.visible) when (tile) {
+                    Tile.Radio -> {
+                        workspaceItem(deck, tile) { Frame("FLIPPER ZERO") {
+                            val busy=pocketActive || status.running || status.transmitting || offline
+                            val connected=if(bluetooth) btReady || (pocketActive && flipperLive) else usbReady
+                            Row(horizontalArrangement=Arrangement.spacedBy(4.dp), verticalAlignment=Alignment.CenterVertically) {
+                                FilterChip(selected=!bluetooth,onClick={bluetooth=false},enabled=!busy,label={Text("USB cable")})
+                                FilterChip(selected=bluetooth,onClick={bluetooth=true},enabled=!busy,label={Text("Bluetooth")})
+                                OutlinedButton(enabled=!busy, onClick={
+                                    automaticCheck=false
+                                    updateDevice=null
+                                    if(bluetooth){ pickingUpdate=true; choosePocket() } else companionCheck=true
+                                }, contentPadding=PaddingValues(horizontal=8.dp)) {
+                                    Icon(Icons.Outlined.Refresh,null,Modifier.size(16.dp),tint=Cyan)
+                                    Text("Check Update",Modifier.padding(start=4.dp),fontSize=12.sp)
                                 }
                             }
-                        } else Text("Dual RX requires an external CC1101 and a Dual-capable Remote.",color=Dim,fontSize=12.sp)
+                            val radioLabel=status.flipperRxRadio.takeIf{
+                                connected && ((bluetooth && pocketActive) || (!bluetooth && flipperLive && !pocketActive))
+                            }.orEmpty()
+                            Text(when {
+                                connected -> (if(bluetooth) "Connected · Bluetooth" else "Connected · USB") +
+                                    if(radioLabel.isEmpty()) "" else " · "+radioLabel
+                                pocketActive -> "Connecting…"
+                                else -> "Disconnected"
+                            },color=if(connected) Green else Dim,fontFamily=MeterFont)
+                            if(connected && bluetooth){
+                                val signal by PocketBle.linkDbm.collectAsStateWithLifecycle()
+                                signal?.let { Text("Bluetooth link   $it dBm  ·  "+when{it >= -60 -> "Strong";it >= -78 -> "Moderate";else -> "Weak"},color=Cyan,fontFamily=MeterFont,fontSize=12.sp) }
+                                val streams by PocketBle.streamCapable.collectAsStateWithLifecycle()
+                                val sends by PocketBle.txCapable.collectAsStateWithLifecycle()
+                                val takesPresets by PocketBle.presetCapable.collectAsStateWithLifecycle()
+                                when(streams){
+                                    true -> {
+                                        Text("Every protocol KAT reads, AM and FM"+(if(sends) ", and transmits" else "")+" · squelch ${s.flipperPeakDbm} dBm (Settings)",color=Dim,fontSize=12.sp)
+                                        if(!takesPresets) Text("KAT Pocket Remote 0.13 receives with AM650 on one radio, and AM650 + FM238 in Dual RX. Install Remote 0.14 on the Flipper for F4 (Ford, Jaguar Land Rover) and the other presets.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+                                    }
+                                    false -> Text("This KAT Pocket Remote reads only 24-bit LED remotes. Install Remote 0.13 on the Flipper to read car keys and every other remote.",color=MaterialTheme.colorScheme.error,fontSize=12.sp)
+                                    null -> {}
+                                }
+                            }
+                            val probedDevice by Hub.verifiedFlipperUsb.collectAsStateWithLifecycle()
+                            val moduleFound by Hub.usbModuleFound.collectAsStateWithLifecycle()
+                            if(!bluetooth && usbFlipper!=null && probedDevice==usbFlipper.deviceName && moduleFound!=null){
+                                Text(if(moduleFound==true) "External CC1101 detected" else "External CC1101 not detected",color=Dim,fontSize=13.sp)
+                            }
+                            Text(if(connected && bluetooth) status.device.takeUnless { it=="No device" } ?: "Flipper ready" else if(bluetooth) "Open KAT Pocket Remote on your Flipper." else if(usbReady) "Flipper Zero · USB OTG" else "Connect your Flipper using a USB OTG cable.",color=Dim,fontSize=13.sp)
+                            if(bluetooth && connected && PocketBle.standalone) {
+                                if(dualAvailable) {
+                                    Text("Receiver mode",color=Dim)
+                                    val modes=listOf("Single RX","AM EXT · FM INT","AM INT · FM EXT")
+                                    OutlinedButton(enabled=btReady,onClick={dualModeMenu=true}) { Text(modes[dualMode]) }
+                                    DropdownMenu(expanded=dualModeMenu,onDismissRequest={dualModeMenu=false}) {
+                                        modes.forEachIndexed { index,label ->
+                                            DropdownMenuItem(text={Text(label)},onClick={PocketBle.dualMode.value=index;dualModeMenu=false})
+                                        }
+                                    }
+                                } else Text("Dual RX requires an external CC1101 and a Dual-capable Remote.",color=Dim,fontSize=12.sp)
+                            }
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                if(bluetooth) OutlinedButton(onClick={if(pocketActive) PocketBle.stop() else if(pocketChoice!=null && PocketBle.standalone) PocketBle.startSelected(context as androidx.activity.ComponentActivity) else choosePocket()},
+                                    enabled=(pocketActive || !status.running) && !recording.active && !status.transmitting && !offline){
+                                    Text(if(pocketActive)"Disconnect" else "Connect")
+                                }
+                                Button(onClick={if(flipperLive) stopReceiver() else if(bluetooth) PocketBle.beginReception(context) else usbFlipper?.let(pickDevice)},
+                                    enabled=flipperLive || (connected && !status.running && !status.transmitting && !offline)){
+                                    Text(if(flipperLive)"Stop RX" else "Start RX")
+                                }
+                                OutlinedButton(enabled=(flipperLive && dualMode==0) || recording.active,onClick={
+                                    if(recording.active) LedRecording.stop() else LedRecording.start(context)
+                                }){Text(if(recording.active)"Stop recording" else "Record")}
+                            }
+                            if(bluetooth) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                FlipperTool("Devices",Icons.Outlined.Bluetooth,!pocketActive,Modifier.weight(1f)){pickingUpdate=false;choosePocket()}
+                                FlipperTool("RAW files",Icons.Outlined.FolderOpen,true,Modifier.weight(1f)){files=true}
+                                FlipperTool("Alerts",Icons.Outlined.VolumeUp,true,Modifier.weight(1f)){showBleAlerts=true}
+                                FlipperTool("Reset",Icons.Outlined.RestartAlt,true,Modifier.weight(1f)){resetFlipper=true}
+                            }
+                            if(bluetooth) TextButton(onClick={savedDual=true}){Text("Saved Dual events")}
+                            if(recording.active || recording.file!=null){
+                                var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+                                LaunchedEffect(recording.active){while(recording.active){now=android.os.SystemClock.elapsedRealtime();delay(250)}}
+                                val sec=(if(recording.active) (now-recording.start).coerceAtLeast(0) else recording.elapsed)/1000
+                                Text("Recording  %02d:%02d   ·   %d captures".format(sec/60,sec%60,recording.frames),color=Dim)
+                                if(recording.active) recording.last?.let{PulsePlot(it,Modifier.fillMaxWidth().height(76.dp))}
+                                else TextButton(onClick={showRecordingResult=true}){Text("View recording")}
+                            }
+                            val tuneEnabled=canTune && !(bluetooth && pocketChoice!=null && !PocketBle.standalone)
+                            OutlinedButton(onClick={pickFrequency=true},enabled=tuneEnabled,modifier=Modifier.fillMaxWidth()){
+                                Column(Modifier.weight(1f)){Text("TUNED FREQUENCY",fontFamily=MeterFont,fontSize=10.sp);Text(frequency(if(flipperLive) status.frequency else s.frequency),fontFamily=MeterFont,fontSize=23.sp,fontWeight=FontWeight.Bold)}
+                                val presets=if(bluetooth && dualMode!=0) "${s.flipperAmPreset} + ${s.flipperFmPreset}" else FlipperPresets.single(s)
+                                Text(if(flipperLive) status.flipperPreset.ifBlank{presets} else presets,fontFamily=MeterFont,fontSize=12.sp);Icon(Icons.Outlined.ExpandMore,"Choose frequency")
+                            }
+                            // The receiver's preset: a remote is read only with one near its own modulation (a
+                            // Ford or Jaguar Land Rover key: F4). Settings, FLIPPER ZERO has the same choices.
+                            fun choose(next:RadioSettings)=runCatching{Hub.configure(next)}.onFailure{Hub.notice.value=it.message?:"Check settings"}
+                            fun named(list:List<String>,label:String)=list.first{FlipperPresets.label(it)==label}
+                            if(bluetooth && dualMode!=0) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Box(Modifier.weight(1f)){Choice("AM",s.flipperAmPreset,FlipperPresets.AM.map(FlipperPresets::label),!status.running&&!offline){choose(s.copy(flipperAmPreset=named(FlipperPresets.AM,it)))}}
+                                Box(Modifier.weight(1f)){Choice("FM",s.flipperFmPreset,FlipperPresets.FM.map(FlipperPresets::label),!status.running&&!offline){choose(s.copy(flipperFmPreset=named(FlipperPresets.FM,it)))}}
+                            } else Choice("Receive preset",FlipperPresets.single(s),(FlipperPresets.AM+FlipperPresets.FM).map(FlipperPresets::label),!status.running&&!offline){label->
+                                val name=named(FlipperPresets.AM+FlipperPresets.FM,label)
+                                choose(if(name in FlipperPresets.FM) s.copy(flipperFm=true,flipperFmPreset=name) else s.copy(flipperFm=false,flipperAmPreset=name))
+                            }
+                            if(flipperLive) Text(status.message,color=Dim,fontSize=12.sp)
+                        } }
                     }
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        if(bluetooth) OutlinedButton(onClick={if(pocketActive) PocketBle.stop() else if(pocketChoice!=null && PocketBle.standalone) PocketBle.startSelected(context as androidx.activity.ComponentActivity) else choosePocket()},
-                            enabled=(pocketActive || !status.running) && !recording.active && !status.transmitting && !offline){
-                            Text(if(pocketActive)"Disconnect" else "Connect")
+                    Tile.Level -> {
+                        if(bluetooth && dualMode!=0) workspaceItem(deck, tile) {
+                            val trace by PocketBle.dualHistory.trace.collectAsStateWithLifecycle()
+                            Frame("DUAL CHANNEL MONITOR") { DualReview(trace,dualMode==1,status.frequency) }
+                        } else workspaceItem(deck, tile) { Frame(if(bluetooth) "LIVE RF LEVEL" else "USB PULSE ACTIVITY") {
+                            var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+                            LaunchedEffect(flipperLive){while(flipperLive){now=android.os.SystemClock.elapsedRealtime();delay(if(bluetooth) 500 else 80)}}
+                            val start=if(bluetooth) rxSince else status.usbRxStartedMs
+                            val seconds=if(flipperLive && start>0) ((now-start)/1000).coerceAtLeast(0) else 0
+                            Text(if(flipperLive) "RX time  %02d:%02d".format(seconds/60,seconds%60) else "Receiver idle",fontFamily=MeterFont,color=Dim)
+                            if(!bluetooth){
+                                UsbPulseActivity(if(flipperLive) status.usbPulseActivity else emptyList(),now,if(flipperLive) start else 0L)
+                                Text("RSSI unavailable over USB RAW",fontFamily=MeterFont,color=Dim,fontSize=12.sp)
+                            }else if(flipperLive && status.rssiHistory.isNotEmpty()) LiveRadioLevel(status.rssiHistory)
+                            else Text("Waiting for RF level",color=Dim)
+                        } }
+                    }
+                    Tile.Review -> {
+                        if(bluetooth && dualMode==0) workspaceItem(deck, tile) { Frame("SESSION REVIEW"){SessionReview(tuneTo=if(canTune && PocketBle.standalone) ::tuneTo else null){selected=it}} }
+                    }
+                    Tile.Pulses -> {
+                        if(!bluetooth) workspaceItem(deck, tile) { Frame("LIVE PULSE SPECTRUM") {
+                            val burst by Hub.lastFlipperBurst.collectAsStateWithLifecycle()
+                            val last=burst?.capture?.takeIf{flipperLive && it.source==source}
+                            FlipperSpectrum(last)
+                            Text(if(last==null) "Waiting for pulses" else "Last capture · "+time(last.time),color=Dim,fontSize=11.sp)
+                        } }
+                    }
+                    Tile.Latest -> {
+                        workspaceItem(deck, tile) {
+                            val burst by Hub.lastFlipperBurst.collectAsStateWithLifecycle()
+                            val last=burst?.capture?.takeIf { it.source==source }
+                            LatestReception(last,flipperLive,false,onDelete={Hub.delete(setOf(it.id))}){selected=it}
                         }
-                        Button(onClick={if(flipperLive) stopReceiver() else if(bluetooth) PocketBle.beginReception(context) else usbFlipper?.let(pickDevice)},
-                            enabled=flipperLive || (connected && !status.running && !status.transmitting && !offline)){
-                            Text(if(flipperLive)"Stop RX" else "Start RX")
-                        }
-                        OutlinedButton(enabled=(flipperLive && dualMode==0) || recording.active,onClick={
-                            if(recording.active) LedRecording.stop() else LedRecording.start(context)
-                        }){Text(if(recording.active)"Stop recording" else "Record")}
                     }
-                    if(bluetooth) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                        FlipperTool("Devices",Icons.Outlined.Bluetooth,!pocketActive,Modifier.weight(1f)){pickingUpdate=false;choosePocket()}
-                        FlipperTool("RAW files",Icons.Outlined.FolderOpen,true,Modifier.weight(1f)){files=true}
-                        FlipperTool("Alerts",Icons.Outlined.VolumeUp,true,Modifier.weight(1f)){showBleAlerts=true}
-                        FlipperTool("Reset",Icons.Outlined.RestartAlt,true,Modifier.weight(1f)){resetFlipper=true}
+                    Tile.Log -> {
+                        workspaceItem(deck, tile) {ActivityLog()}
                     }
-                    if(bluetooth) TextButton(onClick={savedDual=true}){Text("Saved Dual events")}
-                    if(recording.active || recording.file!=null){
-                        var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
-                        LaunchedEffect(recording.active){while(recording.active){now=android.os.SystemClock.elapsedRealtime();delay(250)}}
-                        val sec=(if(recording.active) (now-recording.start).coerceAtLeast(0) else recording.elapsed)/1000
-                        Text("Recording  %02d:%02d   ·   %d captures".format(sec/60,sec%60,recording.frames),color=Dim)
-                        if(recording.active) recording.last?.let{PulsePlot(it,Modifier.fillMaxWidth().height(76.dp))}
-                        else TextButton(onClick={showRecordingResult=true}){Text("View recording")}
-                    }
-                    val tuneEnabled=canTune && !(bluetooth && pocketChoice!=null && !PocketBle.standalone)
-                    OutlinedButton(onClick={pickFrequency=true},enabled=tuneEnabled,modifier=Modifier.fillMaxWidth()){
-                        Column(Modifier.weight(1f)){Text("TUNED FREQUENCY",fontFamily=MeterFont,fontSize=10.sp);Text(frequency(if(flipperLive) status.frequency else s.frequency),fontFamily=MeterFont,fontSize=23.sp,fontWeight=FontWeight.Bold)}
-                        val presets=if(bluetooth && dualMode!=0) "${s.flipperAmPreset} + ${s.flipperFmPreset}" else FlipperPresets.single(s)
-                        Text(if(flipperLive) status.flipperPreset.ifBlank{presets} else presets,fontFamily=MeterFont,fontSize=12.sp);Icon(Icons.Outlined.ExpandMore,"Choose frequency")
-                    }
-                    // The receiver's preset: a remote is read only with one near its own modulation (a
-                    // Ford or Jaguar Land Rover key: F4). Settings, FLIPPER ZERO has the same choices.
-                    fun choose(next:RadioSettings)=runCatching{Hub.configure(next)}.onFailure{Hub.notice.value=it.message?:"Check settings"}
-                    fun named(list:List<String>,label:String)=list.first{FlipperPresets.label(it)==label}
-                    if(bluetooth && dualMode!=0) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        Box(Modifier.weight(1f)){Choice("AM",s.flipperAmPreset,FlipperPresets.AM.map(FlipperPresets::label),!status.running&&!offline){choose(s.copy(flipperAmPreset=named(FlipperPresets.AM,it)))}}
-                        Box(Modifier.weight(1f)){Choice("FM",s.flipperFmPreset,FlipperPresets.FM.map(FlipperPresets::label),!status.running&&!offline){choose(s.copy(flipperFmPreset=named(FlipperPresets.FM,it)))}}
-                    } else Choice("Receive preset",FlipperPresets.single(s),(FlipperPresets.AM+FlipperPresets.FM).map(FlipperPresets::label),!status.running&&!offline){label->
-                        val name=named(FlipperPresets.AM+FlipperPresets.FM,label)
-                        choose(if(name in FlipperPresets.FM) s.copy(flipperFm=true,flipperFmPreset=name) else s.copy(flipperFm=false,flipperAmPreset=name))
-                    }
-                    if(flipperLive) Text(status.message,color=Dim,fontSize=12.sp)
-                } }
-                val source=if(bluetooth) "Pocket BLE live" else RadioKind.FLIPPER.label
-
-                if(bluetooth && dualMode!=0) item {
-                    val trace by PocketBle.dualHistory.trace.collectAsStateWithLifecycle()
-                    Frame("DUAL CHANNEL MONITOR") { DualReview(trace,dualMode==1,status.frequency) }
-                } else item { Frame(if(bluetooth) "LIVE RF LEVEL" else "USB PULSE ACTIVITY") {
-                    var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
-                    LaunchedEffect(flipperLive){while(flipperLive){now=android.os.SystemClock.elapsedRealtime();delay(if(bluetooth) 500 else 80)}}
-                    val start=if(bluetooth) rxSince else status.usbRxStartedMs
-                    val seconds=if(flipperLive && start>0) ((now-start)/1000).coerceAtLeast(0) else 0
-                    Text(if(flipperLive) "RX time  %02d:%02d".format(seconds/60,seconds%60) else "Receiver idle",fontFamily=MeterFont,color=Dim)
-                    if(!bluetooth){
-                        UsbPulseActivity(if(flipperLive) status.usbPulseActivity else emptyList(),now,if(flipperLive) start else 0L)
-                        Text("RSSI unavailable over USB RAW",fontFamily=MeterFont,color=Dim,fontSize=12.sp)
-                    }else if(flipperLive && status.rssiHistory.isNotEmpty()) LiveRadioLevel(status.rssiHistory)
-                    else Text("Waiting for RF level",color=Dim)
-                } }
-                if(bluetooth && dualMode==0) item { Frame("SESSION REVIEW"){SessionReview(tuneTo=if(canTune && PocketBle.standalone) ::tuneTo else null){selected=it}} }
-                if(!bluetooth) item { Frame("LIVE PULSE SPECTRUM") {
-                    val burst by Hub.lastFlipperBurst.collectAsStateWithLifecycle()
-                    val last=burst?.capture?.takeIf{flipperLive && it.source==source}
-                    FlipperSpectrum(last)
-                    Text(if(last==null) "Waiting for pulses" else "Last capture · "+time(last.time),color=Dim,fontSize=11.sp)
-                } }
-                item {
-                    val burst by Hub.lastFlipperBurst.collectAsStateWithLifecycle()
-                    val last=burst?.capture?.takeIf { it.source==source }
-                    LatestReception(last,flipperLive,false,onDelete={Hub.delete(setOf(it.id))}){selected=it}
+                    else -> Unit
                 }
-                item {ActivityLog()}
             }
             1->Column(Modifier.fillMaxSize()){
                 if(status.running||offline)Text(if(status.running)"● RX active · history updates automatically"else"● IQ analysis · history updates automatically",color=Green,fontSize=12.sp,modifier=Modifier.padding(bottom=8.dp))
@@ -920,6 +984,8 @@ class MainActivity:ComponentActivity(){
         }
         }
     }}
+    if (touchLocked) TouchGuard(status.running, ::stopReceiver) { touchLocked = false }
+    }
 }
 
 /** Desktop KAT's transmit actions: Replay for any capture; a car remote's Lock, Unlock, Trunk and Panic; a gate remote's
@@ -960,7 +1026,7 @@ internal fun captureChannel(c:Capture):String{
     val label=if(!measured)"Tuned" else if(c.modulation=="FM")"Burst center" else "Carrier"
     return label+"  "+frequency(if(measured)c.heardFrequency else c.frequency)
 }
-@Composable private fun LatestReception(c:Capture?,running:Boolean,offline:Boolean,onDelete:((Capture)->Unit)?=null,open:(Capture)->Unit){
+@Composable private fun LatestReception(c:Capture?,running:Boolean,offline:Boolean,onDelete:((Capture)->Unit)?=null,lastKnown:Capture?=null,open:(Capture)->Unit){
     Frame("LATEST RECEIVED SIGNAL",Modifier.fillMaxWidth().testTag("latest-reception")){
         if(c==null){
             Text(if(running||offline)"Waiting for a new signal…"else"Start reception for live monitoring",color=Dim,fontSize=12.sp)
@@ -970,10 +1036,19 @@ internal fun captureChannel(c:Capture):String{
             c.recentPeakDbm?.let { Text("Recent RF peak  $it dBm",color=Cyan,fontFamily=MeterFont,fontSize=12.sp) }
             Text("${captureChannel(c)} · ${c.modulation} · ${time(c.time)}",color=Cyan,fontFamily=MeterFont,fontSize=12.sp)
             Text(if(c.edgePreview?.ledUs.orEmpty().isNotEmpty()) "Measured LED frame · 50 pulses" else if(c.edgePreview!=null) "Transition preview · ${captureSource(c)}" else if(c.rfPeak!=null) "RSSI recording · ${captureSource(c)}" else "${c.pulses.size} pulses · ${captureSource(c)}",color=Dim,fontSize=12.sp)
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.fillMaxWidth().padding(end = 26.dp),verticalAlignment=Alignment.CenterVertically){
                 Text("Receptions  ×${c.repeats}",color=Dim,fontSize=10.sp,modifier=Modifier.weight(1f))
                 if(onDelete!=null) TextButton(onClick={onDelete(c)}){Text("Delete",color=MaterialTheme.colorScheme.error)}
                 TextButton(onClick={open(c)}){Text("Details")}
+            }
+        }
+        lastKnown?.let { signal ->
+            Row(Modifier.fillMaxWidth().padding(end = 28.dp).clickable { open(signal) }
+                .padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("LAST RECOGNIZED", color = Dim, fontFamily = MeterFont, fontSize = 10.sp)
+                Spacer(Modifier.width(10.dp))
+                Text(signal.protocol, color = signalColor(signal.protocol), modifier = Modifier.weight(1f))
+                Text(time(signal.time), fontFamily = MeterFont, fontSize = 11.sp)
             }
         }
     }
@@ -1019,7 +1094,18 @@ internal fun captureChannel(c:Capture):String{
     pulses.forEachIndexed{index,p->val y=if(p.level)size.height*.2f else size.height*.8f;if(index==0)path.moveTo(x,y)else path.lineTo(x,y);x+=p.duration_us.toFloat()/total*size.width;path.lineTo(x,y)}
     drawPath(path,trace,style=androidx.compose.ui.graphics.drawscope.Stroke(2f))
 }}
-@Composable private fun SpectrumPlot(status:RadioStatus,rate:Int,hold:Boolean,toggle:()->Unit,canTune:Boolean,tune:(Long)->Unit,lastKnown:Capture?){
+// Keep the next card anchored when the first recognition arrives or changes.
+@Composable internal fun SpectrumRecognition(protocol: String?, channel: String?) {
+    val ink = if (protocol == null) Dim else Green
+    Column(Modifier.fillMaxWidth()) {
+        Text("Last recognized  ·  " + (protocol ?: "—"), color = ink, fontFamily = MeterFont,
+            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(channel ?: "Waiting for a signal…", color = ink, fontFamily = MeterFont,
+            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable private fun SpectrumPlot(status:RadioStatus,rate:Int,hold:Boolean,toggle:()->Unit,canTune:Boolean,tune:(Long)->Unit,lastKnown:Capture?,showWaterfall:Boolean=true){
     val bins=status.spectrum
     val centerHz=status.spectrumCenter
     var marker by remember(centerHz,rate){mutableIntStateOf(-1)}
@@ -1043,12 +1129,19 @@ internal fun captureChannel(c:Capture):String{
         drawLine(center.copy(alpha=.5f),Offset(size.width/2,0f),Offset(size.width/2,size.height),1f)
     }}
     if(centerHz>0)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){listOf(centerHz-rate/2,centerHz,centerHz+rate/2).forEach{Text(frequency(it),fontFamily=MeterFont,color=Dim,fontSize=10.sp)}}
-    hit?.let{Text("Last recognized  ·  "+it.protocol+"  ·  "+captureChannel(it),color=Green,fontFamily=MeterFont,fontSize=11.sp)}
+    if (status.running) SpectrumRecognition(hit?.protocol, hit?.let(::captureChannel))
     if(marker in shown.indices){
         val noise=remember(bins){bins.sorted()[bins.size/2]}
         Text(String.format(Locale.US,"M  %.4f MHz   %.1f dBFS   Δ %.1f dB",markedHz/1e6,shown[marker],shown[marker]-noise),color=Cyan,fontFamily=MeterFont,fontSize=11.sp)
         TextButton(onClick={tune(markedHz);marker=-1},enabled=canTune&&markedHz in 1_000_000L..6_000_000_000L){Text("Tune to marker")}
     }
+    if (showWaterfall) WaterfallPlot(status,rate)
+}
+
+@Composable private fun WaterfallPlot(status: RadioStatus, rate: Int) {
+    val appearance = LocalLook.current
+    val update = LocalUpdate.current
+    val centerHz = status.spectrumCenter
     var history by remember(centerHz,rate,status.running){mutableStateOf<List<List<Float>>>(emptyList())}
     LaunchedEffect(status.spectrum,status.frequency){if(status.running&&status.spectrum.isNotEmpty())history=(listOf(status.spectrum)+history).take(32)}
     ResizePlot("Waterfall",appearance.waterfall,32,200,{update(appearance.copy(waterfall=it))}){m->Canvas(m.background(Bg)){
@@ -1082,11 +1175,12 @@ internal fun captureChannel(c:Capture):String{
         }
         return group==category
     }
+    val appearanceStyle = LocalStyle.current
     var reset by rememberSaveable{mutableStateOf(false)}
     LaunchedEffect(edit,frequency,look.auto,running){
         if(look.auto&&!running){delay(650);runCatching{val next=edit.copy(frequency=RadioSettings.mhz(frequency));if(next!=s)Hub.configure(next)}}
     }
-    if(reset)AlertDialog(onDismissRequest={reset=false},title={Text("Restore default settings?")},text={Text("Are you sure? This restores radio, appearance and alert settings. Your captures and recordings are kept.")},confirmButton={TextButton(onClick={val defaults=RadioSettings();Hub.configure(defaults);edit=defaults;frequency=(defaults.frequency/1e6).toString();update(Appearance());reset=false}){Text("Restore defaults")}},dismissButton={TextButton(onClick={reset=false}){Text("Cancel")}})
+    if(reset)AlertDialog(onDismissRequest={reset=false},title={Text("Restore default settings?")},text={Text("Are you sure? This restores radio, appearance and alert settings. Your captures and recordings are kept.")},confirmButton={TextButton(onClick={val defaults=RadioSettings();Hub.configure(defaults);edit=defaults;frequency=(defaults.frequency/1e6).toString();appearanceStyle.select(Finish.Cyber);appearanceStyle.reduce(false);update(Appearance());reset=false}){Text("Restore defaults")}},dismissButton={TextButton(onClick={reset=false}){Text("Cancel")}})
     if(catalog)ProtocolCatalog{catalog=false}
     LazyColumn(Modifier.testTag("settings-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=30.dp)){
         item{if(modern) VaultHeading("Settings","Personalize your workspace",Icons.Outlined.Tune)
@@ -1110,7 +1204,7 @@ internal fun captureChannel(c:Capture):String{
         }
         if(matches("security privacy pin lock kat vault"))item{VaultSettings()}
         if(matches("updates github stable check on startup version"))item{Frame("APP UPDATES"){UpdateSettings(checkUpdate)}}
-        if(matches("appearance display style cyber amoled classic minimal reduce motion theme colors vibration sound mute alerts waterfall palette shortcuts layout signals"))item{OutlinedButton(onClick=appearance,modifier=Modifier.fillMaxWidth()){Text("Appearance & alerts   ·   "+look.theme)}}
+        if(matches("appearance display look feel cards reduce motion theme colors vibration sound mute alerts waterfall palette shortcuts layout signals"))item{OutlinedButton(onClick=appearance,modifier=Modifier.fillMaxWidth()){Text("Display & alerts   ·   "+look.theme)}}
         if(matches("PROTOCOLS / KAT RX "))item{Frame("PROTOCOLS / KAT RX"){
             Text(if(NativeDecoder.available)"${NativeDecoder.protocols.size} native KAT receive decoders"else"Native core unavailable",color=Green,fontSize=15.sp)
             Text("Choose AM or FM for SDR reception (RADIO) and a Flipper's receive presets (FLIPPER ZERO).",color=Dim,fontSize=12.sp)
@@ -1318,7 +1412,7 @@ internal fun captureChannel(c:Capture):String{
         Text("1.52.0 · Key recovery on Snapdragon phones runs on OpenCL",color=Green,fontWeight=FontWeight.Bold)
         Text("On a phone with a Qualcomm Adreno GPU, the HiTag2 key search now runs on Qualcomm's OpenCL, a separate driver from Vulkan, which could stop answering partway through a search (#15). Other phones keep Vulkan; Settings → KEY RECOVERY → GPU backend chooses Auto, OpenCL or Vulkan. When a search's GPU stalls or fails and the CPU takes over, the progress view now says what the GPU was doing, for a bug report. Receive core: KAT 1.52.0.")
         Text("1.51.0 · A new look, four interface styles, and a phone-battery meter",color=Green,fontWeight=FontWeight.Bold)
-        Text("KAT Mobile has a new design. Pick from four interface styles — Cyber (the new default), AMOLED (true black for OLED screens), Minimal, and Classic (the previous look) — plus Reduce motion, in Settings → Appearance → Interface style; Classic is the old look exactly. The Receive screen also shows a live phone-battery meter — level, charge or drain, power and temperature — with a Display Power Saver toggle that hides the spectrum to save power on long captures. By AcidCooKie. Receive core: KAT 1.50.0 (unchanged).")
+        Text("Choose a theme in Display & alerts → Look & feel. Hold the top of a card to move it. Drag the lower right corner to resize it. Lock the layout in Cards. The Receive screen also shows a live phone-battery meter — level, charge or drain, power and temperature — with a Display Power Saver toggle that hides the spectrum to save power on long captures. By AcidCooKie. Receive core: KAT 1.50.0 (unchanged).")
         Text("1.50.1 · Key recovery no longer crashes when cancelled quickly",color=Green,fontWeight=FontWeight.Bold)
         Text("Cancelling a key search right after starting it — or starting one with a large saved session — could close the app. Recovery now enters the foreground immediately, so it can't miss Android's deadline. Receive core: KAT 1.50.0 (unchanged).")
         Text("1.50.0 · Save where a signal was heard, plus KAT Vault and signal management",color=Green,fontWeight=FontWeight.Bold)

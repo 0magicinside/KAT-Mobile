@@ -84,46 +84,12 @@ internal class DisplayStyle(context: Context) {
 
 internal val LocalStyle = staticCompositionLocalOf<DisplayStyle> { error("Missing visual style") }
 
-@Composable internal fun StylePicker() {
-    val style = LocalStyle.current
-    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Interface style", style = MaterialTheme.typography.titleMedium)
-        val columns = if (LocalConfiguration.current.fontScale > 1.35f || LocalConfiguration.current.screenWidthDp < 340) 1 else 2
-        Finish.entries.chunked(columns).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { option ->
-                    val selected = option == style.finish
-                    val shape = RoundedCornerShape(if (option == Finish.Classic) 6.dp else 14.dp)
-                    val tint = if (selected) Green else Dim
-                    Column(Modifier.weight(1f).background(if (option == Finish.Oled) Color.Black else Bg, shape)
-                        .border(1.dp, tint.copy(alpha = if (selected) .85f else .26f), shape)
-                        .selectable(selected, role = Role.RadioButton) { style.select(option) }.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(when (option) {
-                                Finish.Cyber -> Icons.Outlined.AutoAwesome
-                                Finish.Oled -> Icons.Outlined.DarkMode
-                                Finish.Minimal -> Icons.Outlined.Remove
-                                Finish.Classic -> Icons.Outlined.GridView
-                            }, null, Modifier.size(20.dp), tint = tint)
-                            Spacer(Modifier.weight(1f))
-                            if (selected) Icon(Icons.Outlined.Check, null, Modifier.size(18.dp), tint = Green)
-                        }
-                        Text(option.title, color = if (option == Finish.Oled) Color.White else MaterialTheme.colorScheme.onBackground,
-                            fontSize = 15.sp, fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-        Toggle("Reduce motion", style.reduced, true, style::reduce)
-        HorizontalDivider(color = Dim.copy(alpha = .2f))
-    }
-}
-
 // Cache the grid, brushes and paths until the size or palette changes.
 @Composable internal fun Modifier.vaultBackdrop(): Modifier {
     if (LocalStyle.current.finish != Finish.Cyber) return this
     val tone = Green
+    val second = Cyan
+    val theme = LocalLook.current.theme
     return drawWithCache {
         val step = 32.dp.toPx()
         val grid = Path().apply {
@@ -136,7 +102,11 @@ internal val LocalStyle = staticCompositionLocalOf<DisplayStyle> { error("Missin
             center = Offset(size.width*.12f, 0f), radius = 340.dp.toPx())
         onDrawBehind {
             drawRect(wash)
-            drawPath(grid, tone.copy(alpha=.037f), style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
+            when (theme) {
+                "Orbit","Arctic" -> drawCircle(second.copy(alpha=.08f),size.width*.72f,Offset(size.width,.3f*size.height))
+                "Ember","Crimson","Amber" -> drawRect(Brush.linearGradient(listOf(Color.Transparent, second.copy(alpha=.055f))))
+                else -> drawPath(grid, tone.copy(alpha=.037f), style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
+            }
         }
     }
 }
@@ -144,7 +114,7 @@ internal val LocalStyle = staticCompositionLocalOf<DisplayStyle> { error("Missin
 @Composable internal fun Modifier.vaultSurface(): Modifier {
     val finish = LocalStyle.current.finish
     if (finish == Finish.Classic) return background(Panel, RoundedCornerShape(6.dp))
-    val shape = RoundedCornerShape(if (finish == Finish.Minimal) 12.dp else 19.dp)
+    val shape = RoundedCornerShape(LocalLook.current.skin?.radius?.dp ?: (if (finish == Finish.Minimal) 12.dp else 19.dp))
     val fill = if (finish == Finish.Cyber) lerp(Panel, Green, .026f) else Panel
     return background(Brush.verticalGradient(listOf(fill,Panel)), shape)
         .border(1.dp, Dim.copy(alpha=if (finish == Finish.Oled) .26f else .15f), shape)
@@ -187,19 +157,20 @@ internal val LocalStyle = staticCompositionLocalOf<DisplayStyle> { error("Missin
     }
 }
 
-@Composable internal fun VaultSection(title:String, modifier: Modifier, content:@Composable ColumnScope.()->Unit) {
+@Composable internal fun VaultSection(title:String, modifier: Modifier, action: (@Composable () -> Unit)?, content:@Composable ColumnScope.()->Unit) {
     val minimal = LocalStyle.current.finish == Finish.Minimal
-    Column(modifier.fillMaxWidth().vaultSurface().padding(horizontal=15.dp,vertical=13.dp),
+    Column(modifier.fillMaxWidth().vaultSurface().padding(horizontal=15.dp,vertical=13.dp + LocalFrameInset.current),
         verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+        Row(Modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
             val accent = Green
             if(!minimal) Canvas(Modifier.size(14.dp)) {
                 drawCircle(accent.copy(alpha=.27f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
                 drawCircle(accent, radius = 2.5.dp.toPx())
             }
             Text(title,color=Cyan,fontSize=12.sp,lineHeight=17.sp,letterSpacing=.9.sp,
-                fontFamily=MeterFont,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-            if (!minimal) Spacer(Modifier.width(24.dp).height(2.dp).background(Green.copy(alpha=.55f)))
+                fontFamily=if (LocalLook.current.skin?.mono == false) DisplayFont else MeterFont,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+            if (action != null) action()
+            else if (!LocalLiveTile.current && !minimal) Spacer(Modifier.width(24.dp).height(2.dp).background(Green.copy(alpha=.55f)))
         }
         HorizontalDivider(color=Dim.copy(alpha=.14f))
         content()
@@ -221,7 +192,7 @@ internal val LocalStyle = staticCompositionLocalOf<DisplayStyle> { error("Missin
 @Composable internal fun Modifier.vaultHeader(): Modifier {
     val finish = LocalStyle.current.finish
     if (finish == Finish.Classic) return padding(vertical=16.dp)
-    val shape = RoundedCornerShape(if (finish == Finish.Minimal) 10.dp else 18.dp)
+    val shape = RoundedCornerShape(LocalLook.current.skin?.radius?.dp ?: (if (finish == Finish.Minimal) 10.dp else 18.dp))
     val surface = if (finish == Finish.Oled) Color.Black else Panel
     val start = if (finish == Finish.Cyber) lerp(surface, Green, .11f) else surface
     return padding(vertical=7.dp)
@@ -265,7 +236,7 @@ internal val LocalStyle = staticCompositionLocalOf<DisplayStyle> { error("Missin
     val screen = LocalConfiguration.current
     val cell = maxOf(48f,44f * screen.fontScale)
     val narrow = screen.screenWidthDp < 7 * cell + 12
-    val shape = RoundedCornerShape(if(style.finish==Finish.Minimal) 7.dp else 14.dp)
+    val shape = RoundedCornerShape(LocalLook.current.skin?.radius?.dp ?: (if(style.finish==Finish.Minimal) 7.dp else 14.dp))
     val accent = Green
     val tint = when { !enabled -> Dim.copy(alpha=.45f); selected -> accent; else -> Dim }
     val alpha by animateFloatAsState(if(selected) 1f else 0f,
@@ -277,7 +248,8 @@ internal val LocalStyle = staticCompositionLocalOf<DisplayStyle> { error("Missin
         .selectable(selected=selected,enabled=enabled,role=Role.Tab,onClick=onClick)
         .padding(vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally,
         verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        Icon(themedIcon(glyph),name,Modifier.size(22.dp),tint=tint)
+        if (LocalLook.current.skin != null) Emblem(themedIcon(glyph),name,32.dp,tint)
+        else Icon(themedIcon(glyph),name,Modifier.size(22.dp),tint=tint)
         Text(name,color=tint,fontFamily=DisplayFont,fontWeight=FontWeight.SemiBold,
             fontSize=if(screen.screenWidthDp>=600) 12.sp else 10.sp,
             lineHeight=14.sp,letterSpacing=0.sp,maxLines=1,softWrap=false)
@@ -285,7 +257,12 @@ internal val LocalStyle = staticCompositionLocalOf<DisplayStyle> { error("Missin
 }
 
 @Composable internal fun themedIcon(original: ImageVector): ImageVector {
-    val finish = LocalStyle.current.finish
+    val finish = when (LocalLook.current.skin?.name) {
+        "Orbit", "Arctic", "Ghost" -> Finish.Minimal
+        "Stealth", "Amber" -> Finish.Oled
+        "Vector", "Ember", "Crimson" -> Finish.Cyber
+        else -> LocalStyle.current.finish
+    }
     if (finish == Finish.Classic) return original
     return remember(original, finish) {
         fun choose(angular: ImageVector, solid: ImageVector, soft: ImageVector) = when(finish) {

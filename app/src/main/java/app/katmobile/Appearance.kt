@@ -40,10 +40,30 @@ internal data class Appearance(
 internal val LocalLook=compositionLocalOf { Appearance() }
 internal val LocalUpdate=staticCompositionLocalOf<(Appearance)->Unit> { error("Missing appearance store") }
 internal fun hex(s:String)=Color(android.graphics.Color.parseColor("#"+s))
-internal val Bg:Color @Composable get()=if(LocalStyle.current.finish==Finish.Oled) Color.Black else when(LocalLook.current.theme){"Custom"->hex(LocalLook.current.background);"Nightveil"->Color(0xff080c0a);else->Color(0xff070d10)}
-internal val Panel:Color @Composable get()=if(LocalStyle.current.finish==Finish.Oled) Color(0xff080b0d) else when(LocalLook.current.theme){"Custom"->hex(LocalLook.current.surface);"Nightveil"->Color(0xff151c18);else->Color(0xff101c23)}
-internal val Green:Color @Composable get()=when(LocalLook.current.theme){"Custom"->hex(LocalLook.current.accent);"Nightveil"->Color(0xffb6d998);else->Color(0xff60eba9)}
-internal val Cyan:Color @Composable get()=if(LocalLook.current.theme=="Original") Color(0xff65cfff) else Green
+private fun Appearance.baseColor(oled: Boolean) = when {
+    oled -> Color.Black
+    theme == "Custom" -> hex(background)
+    theme == "Nightveil" -> Color(0xff080c0a)
+    else -> skin?.let { hex(it.base) } ?: Color(0xff070d10)
+}
+private fun Appearance.panelColor(oled: Boolean) = when {
+    oled -> Color(0xff080b0d)
+    theme == "Custom" -> hex(surface)
+    theme == "Nightveil" -> Color(0xff151c18)
+    else -> skin?.let { hex(it.panel) } ?: Color(0xff101c23)
+}
+private fun Appearance.accentColor() = when (theme) {
+    "Custom" -> hex(accent)
+    "Nightveil" -> Color(0xffb6d998)
+    else -> skin?.let { hex(it.accent) } ?: Color(0xff60eba9)
+}
+private fun Appearance.secondaryColor() = if (theme == "Original") Color(0xff65cfff)
+    else skin?.let { hex(it.secondary) } ?: accentColor()
+
+internal val Bg: Color @Composable get() = LocalLook.current.baseColor(LocalStyle.current.finish == Finish.Oled)
+internal val Panel: Color @Composable get() = LocalLook.current.panelColor(LocalStyle.current.finish == Finish.Oled)
+internal val Green: Color @Composable get() = LocalLook.current.accentColor()
+internal val Cyan: Color @Composable get() = LocalLook.current.secondaryColor()
 internal val Dim:Color @Composable get()=if(Panel.luminance()>.45f) Color(0xff374247) else Color(0xffa2b1b5)
 @Composable internal fun signalColor(name:String)=hex(if(name.equals("unknown",true)||name.isBlank())LocalLook.current.unknown else LocalLook.current.known)
 
@@ -71,8 +91,9 @@ internal val Dim:Color @Composable get()=if(Panel.luminance()>.45f) Color(0xff37
             medium=androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
             large=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
             extraLarge=androidx.compose.foundation.shape.RoundedCornerShape(26.dp))
-        MaterialTheme(typography=if(style.classic) StudioType else VaultType,
-            colorScheme=palette,shapes=corners,content=content)
+        val typography = workspaceType(look.skin, if(style.classic) StudioType else VaultType)
+        val shapes = workspaceShapes(look.skin, corners)
+        MaterialTheme(typography=typography, colorScheme=palette, shapes=shapes, content=content)
     }
 }
 data class Detection(val source:String, val newProtocol:Boolean) {
@@ -96,35 +117,7 @@ internal fun alertSignal(context:Context,look:Appearance){
     if(look.vibration) context.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(55,VibrationEffect.DEFAULT_AMPLITUDE), android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT).build())
 }
 
-@Composable internal fun AppearanceControls(){
-    val p=LocalLook.current;val change=LocalUpdate.current;val context=LocalContext.current
-    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-        StylePicker()
-        Choice("Theme",p.theme,listOf("Original","Nightveil","Custom"),true){change(p.copy(theme=it))}
-        ThemePreviews()
-        Choice("Waterfall palette",p.palette,listOf("Ocean","Ember","Phosphor"),true){change(p.copy(palette=it))}
-        ShortcutEditor()
-        if(p.theme=="Custom"){
-            ColorField("Background",p.background){change(p.copy(background=it))}
-            ColorField("Surface",p.surface){change(p.copy(surface=it))}
-            ColorField("Accent",p.accent){change(p.copy(accent=it))}
-        }
-        ColorField("Recognized",p.known){change(p.copy(known=it))}
-        ColorField("Unknown",p.unknown){change(p.copy(unknown=it))}
-        Text("◆  Recognized     433.920 MHz",color=signalColor("Known"),fontFamily=MeterFont)
-        Text("◇  Unknown",color=signalColor("Unknown"),fontFamily=MeterFont)
-        Toggle("Group by protocol",p.groups,true){change(p.copy(groups=it))}
-        Choice("Receive layout",p.layout,listOf("Auto","One column","Two columns"),true){change(p.copy(layout=it))}
-        Choice("Receive limit",p.home.toString(),listOf("3","6","10","20","50"),true){change(p.copy(home=it.toInt()))}
-        Choice("Signals layout",p.signalsLayout,listOf("Follow Receive","Stacked cards","Two columns","Compact list"),true){change(p.copy(signalsLayout=it))}
-        Choice("Signals limit",p.signals.toString(),listOf("10","25","50","100","250","500"),true){change(p.copy(signals=it.toInt()))}
-        Toggle("Detection sound",p.sound,true){change(p.copy(sound=it))}
-        Toggle("Detection vibration",p.vibration,true){change(p.copy(vibration=it))}
-        Toggle("Alert on new protocols only",p.unique,true){change(p.copy(unique=it))}
-        TextButton(onClick={alertSignal(context,p)},enabled=p.sound||p.vibration){Text("Test alert")}
-    }
-}
-@Composable private fun ColorField(label:String,value:String,save:(String)->Unit){
+@Composable internal fun ColorField(label:String,value:String,save:(String)->Unit){
     var draft by remember(value){mutableStateOf(value)}
     OutlinedTextField(draft,{s->draft=s.removePrefix("#").uppercase().take(6);if(draft.matches(Regex("[0-9A-F]{6}")))save(draft)},
         label={Text(label)},prefix={Text("#")},singleLine=true,leadingIcon={Box(Modifier.size(18.dp).background(hex(value),CircleShape))},modifier=Modifier.fillMaxWidth())
@@ -139,6 +132,10 @@ internal fun alertSignal(context:Context,look:Appearance){
 }
 @Composable internal fun ResizePlot(label:String,height:Int,min:Int,max:Int,save:(Int)->Unit,content:@Composable (Modifier)->Unit){
     val density=LocalDensity.current
+    if (LocalLiveTile.current) {
+        content(Modifier.fillMaxWidth().height(height.dp))
+        return
+    }
     val onSave by rememberUpdatedState(save)
     var current by remember(height){mutableFloatStateOf(height.toFloat())}
     val ink=Dim
