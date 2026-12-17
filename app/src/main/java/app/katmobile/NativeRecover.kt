@@ -28,6 +28,10 @@ object NativeRecover {
      * app should re-decode the remote's captures (a key was saved). */
     data class Result(val status: String = "error", val message: String = "", val redecode: Boolean = false)
 
+    /** What [fiatV1Refit] made of a capture: "refit" (a saved key re-fit at a new epoch and was
+     * saved), "none" (nothing to do), "error". */
+    data class Refit(val status: String = "none", val message: String? = null)
+
     /**
      * Start a recovery. [kind] is "hitag2", "keeloq", "jlr" or "faac"; [learning] is the KeeLoq
      * learning type ("auto", "6", "7", "8"), ignored otherwise; [serial] (hex) is used for FAAC's
@@ -58,6 +62,17 @@ object NativeRecover {
     fun take(id: Long): Result? =
         runCatching { nativeTake(id)?.let { gson.fromJson(it, Result::class.java) } }.getOrNull()
 
+    /** Sweep a saved Fiat V1 key's epochs for one capture's [frame] and save it at the epoch that
+     * fits (desktop's `refit_fiat_v1_epochs`): a capture whose counter wrapped past the decoder's
+     * one-wrap retry resolves without "Recover key", with no search and no second press. A no-op
+     * for any other frame or a remote with no saved key. Runs on the caller's thread (~0.2 s worst
+     * case) — call it off the UI thread. */
+    fun fiatV1Refit(frame: Frame): Refit {
+        if (!NativeDecoder.available) return Refit()
+        val json = runCatching { nativeFiatV1Refit(gson.toJson(frame)) }.getOrNull() ?: return Refit()
+        return runCatching { gson.fromJson(json, Refit::class.java) }.getOrNull() ?: Refit()
+    }
+
     /** Keep key searches off the GPU until the app restarts (a GPU driver that closed the app). */
     fun avoidGpu(why: String) { if (NativeDecoder.available) runCatching { nativeAvoidGpu(why) } }
 
@@ -69,6 +84,7 @@ object NativeRecover {
     }
 
     @JvmStatic private external fun nativeStart(request: String): String?
+    @JvmStatic private external fun nativeFiatV1Refit(request: String): String?
     @JvmStatic private external fun nativeProgress(id: Long): String?
     @JvmStatic private external fun nativeCancel(id: Long)
     @JvmStatic private external fun nativeTake(id: Long): String?

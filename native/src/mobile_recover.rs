@@ -306,6 +306,57 @@ pub fn start(request: &str) -> StartReply {
     StartReply { id: Some(id), error: None }
 }
 
+/// What [`fiat_v1_refit`] made of a capture.
+#[derive(Serialize, Default)]
+pub struct RefitReply {
+    /// "refit" (a saved key re-fit at a new epoch and was saved), "none" (nothing to do), "error".
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Desktop's per-tick Fiat V1 epoch re-fit (`app/hitag2_bf.rs::refit_fiat_v1_epochs`), run on
+/// ingest: a key saved for a Fiat V1 remote can stop verifying because its counter has wrapped two
+/// or more times since the key was saved — past the decoder's one-wrap retry. A full sweep of the
+/// saved key's 2^18 epochs (~0.2 s, no search and no second press) fits it again and saves it at
+/// the new epoch, so the remote's captures resolve and can send fresh codes with no "Recover key".
+/// `none` for any other capture, and for a remote with no saved key the sweep returns at once (its
+/// key list is empty), so an unknown remote costs nothing. The app calls this off its UI thread,
+/// once per remote, and re-decodes the remote's captures on a `refit` (`KeyRecovery.autoRefit`).
+pub fn fiat_v1_refit(frame_json: &str) -> RefitReply {
+    let Ok(frame) = serde_json::from_str::<Frame>(frame_json) else {
+        return RefitReply { status: "error", message: None };
+    };
+    let Ok(signal) = frame.signal() else {
+        return RefitReply { status: "none", message: None };
+    };
+    let Ok(f1) = hell::frame_of(signal.protocol_display_name.as_deref().unwrap_or(""), &signal) else {
+        return RefitReply { status: "none", message: None };
+    };
+    if f1.remote != hell::Hitag2Remote::FiatV1 {
+        return RefitReply { status: "none", message: None };
+    }
+    let Some(config_dir) = crate::storage::resolve_config_dir() else {
+        return RefitReply { status: "none", message: None };
+    };
+    match crate::protocols::fiat_v1_saved_key_any_epoch(f1.uid, f1.btn, f1.cnt as u16, f1.hop) {
+        Some((key, epoch)) => {
+            let saved = match crate::protocols::hitag2_keys::save_key(&config_dir, f1.uid, key, epoch) {
+                Ok(path) => format!("saved in {}", path.display()),
+                Err(e) => format!("not saved ({e}), usable until the app closes"),
+            };
+            RefitReply {
+                status: "refit",
+                message: Some(format!(
+                    "Remote {:08X}: its saved HiTag2 key re-fit at Epoch {epoch} after a counter wrap, no search needed ({saved}); its captures can now send fresh codes.",
+                    f1.uid
+                )),
+            }
+        }
+        None => RefitReply { status: "none", message: None },
+    }
+}
+
 /// A panic's message, for the error a failed search reports.
 fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
     panic
@@ -706,6 +757,18 @@ pub extern "system" fn Java_app_katmobile_NativeRecover_nativeStart(mut env: JNI
     let reply = std::panic::catch_unwind(|| start(&request))
         .unwrap_or_else(|_| StartReply { id: None, error: Some("the recovery could not start".into()) });
     let json = serde_json::to_string(&reply).unwrap_or_else(|_| "{\"error\":\"internal error\"}".into());
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_katmobile_NativeRecover_nativeFiatV1Refit(mut env: JNIEnv, _class: JClass, request: JString) -> jstring {
+    let request: String = match env.get_string(&request) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let reply = std::panic::catch_unwind(|| fiat_v1_refit(&request))
+        .unwrap_or_else(|_| RefitReply { status: "error", message: None });
+    let json = serde_json::to_string(&reply).unwrap_or_else(|_| "{\"status\":\"error\"}".into());
     env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 

@@ -2,6 +2,21 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.60.0] - 2026-12-17
+
+A Fiat V1 remote whose counter has rolled over well past the key you recovered now re-fits that key to the new
+count by itself, the moment the remote is heard again — no "Recover key" needed — so it keeps sending fresh codes.
+The receive core moves to [KAT 1.60.0](https://github.com/KaraZajac/KAT/releases/tag/v1.60.0); KAT Mobile and KAT
+are both 1.60.0.
+
+### Changed
+
+- **A recovered Fiat V1 key re-fits to the counter's epoch on its own.** When a capture arrives whose counter has
+  wrapped two or more times past the epoch its saved key was stored at — too far for the passive one-wrap retry —
+  KAT Mobile now sweeps the saved key's epochs in the background (~0.2 s, no search and no second press), saves it
+  at the new epoch, and re-decodes the remote's captures so they send fresh codes, with nothing to tap. A remote
+  with no saved key costs nothing. "Recover key" still runs the same sweep as its first step if you reach for it.
+
 ## [1.59.0] - 2026-12-17
 
 Key recovery now makes clear that a Fiat V1 / Renault V1 remote's key is fixed — only the rolling code

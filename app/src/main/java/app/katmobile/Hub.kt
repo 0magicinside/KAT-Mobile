@@ -140,7 +140,9 @@ object Hub {
         // An undecrypted PSA (TEA) frame waits for PSA's key search ([KeySearch]) and joins the list
         // when it ends. Without the search (Settings): a listed PSA frame joins undecrypted and an
         // unchecked one is dropped, as desktop KAT does without `autobf`.
-        val need=KeySearch.need(c.decode)?:return addListed(c)
+        // A non-PSA capture joins the list now; a Fiat V1 one also has its saved key re-fit to the
+        // counter's epoch if it has drifted past a wrap, so it resolves without "Recover key" ([KeyRecovery.autoRefit]).
+        val need=KeySearch.need(c.decode)?:return run{ addListed(c); KeyRecovery.autoRefit(c, captures.value) }
         fun undecrypted(why:String)=c.copy(recognition=c.recognition.replace("Key search pending",why))
         if(!settings.value.psaKeySearch)return if(need.unchecked)Unit else addListed(undecrypted("key search off"))
         when(val known=KeySearch.known(need)){

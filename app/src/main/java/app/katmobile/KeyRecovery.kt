@@ -75,6 +75,10 @@ object KeyRecovery {
      * re-decoded. Read from the UI thread ([offer]) and written from the service's coroutine ([drive]). */
     private val recovered = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /** Remotes whose Fiat V1 epoch re-fit has been tried this session ([autoRefit]), so a burst of
+     * presses of one remote starts a single sweep rather than one per press. */
+    private val refitAttempted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     private fun field(c: Capture, key: String): String? =
         c.decode.takeIf { it.isNotBlank() }?.let {
             runCatching { JsonParser.parseString(it).asJsonObject[key]?.takeIf { v -> v.isJsonPrimitive }?.asString }.getOrNull()
@@ -145,6 +149,27 @@ object KeyRecovery {
         } else {
             Offer.NeedMore(label, frames.size, min)
         }
+    }
+
+    /** Desktop's per-tick Fiat V1 epoch re-fit (`refit_fiat_v1_epochs`), run on ingest ([Hub.add]):
+     * when a Fiat V1 capture whose saved key has drifted past a counter wrap is added, sweep the
+     * saved key's epochs on a background thread (~0.2 s, no search, no second press) and, on a fit,
+     * save it and re-decode the remote's captures so they send fresh codes — with no "Recover key"
+     * tap. A no-op for any other capture, a remote with no saved key, or one tried already. */
+    fun autoRefit(capture: Capture, captures: List<Capture>) {
+        if (capture.protocol != "Fiat V1" || !keyUnknown(capture)) return
+        val key = (remoteKey(capture, "hitag2") ?: return).lowercase()
+        if ("hitag2/$key" in recovered || !refitAttempted.add("hitag2/$key")) return
+        val frame = frame(capture) ?: return
+        Thread {
+            val reply = NativeRecover.fiatV1Refit(frame)
+            if (reply.status == "refit") {
+                recovered += "hitag2/$key"
+                val ids = captures.filter { remoteKey(it, "hitag2")?.lowercase() == key }.map { it.id }.toSet() + capture.id
+                Hub.redecodeCaptures(ids)
+                reply.message?.let { Hub.log(it) }
+            }
+        }.apply { isDaemon = true; name = "kat-fiat-refit" }.start()
     }
 
     /** What a recovery does and roughly how long, for the button's hint. */
