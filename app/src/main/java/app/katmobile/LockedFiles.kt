@@ -54,7 +54,7 @@ internal class LockedFiles(private val context: Context, private val key: ByteAr
                            private val storage: VaultStorage = VaultStorage.Disk) {
     private val dir = context.noBackupFilesDir
     private val suffix = ".kat-vault-v1"
-    private val prefsNames = listOf("command_names","settings_profiles_v1","remote-wifi-profiles","flipper_connections","iq-results","flipper_reports")
+    private val prefsNames = listOf("command_names","settings_profiles_v1","remote-wifi-profiles","flipper_connections","iq-results","flipper_reports","rf_lab")
     private val pending = File(dir,"recordings-pending")
     private val rollback = mutableListOf<()->Unit>()
     private val retired = mutableListOf<File>()
