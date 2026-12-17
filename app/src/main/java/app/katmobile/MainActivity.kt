@@ -1439,7 +1439,9 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("A Fiat remote re-fits its key by itself after the counter rolls over",color=Green,fontWeight=FontWeight.Bold)
+        Text("Newer Jaguar Land Rover fobs read and send correctly",color=Green,fontWeight=FontWeight.Bold)
+        Text("A 2016-and-newer Jaguar Land Rover keyless fob marks every press with a 'generation' flag on its button byte. KAT Mobile now reads that flag, so these fobs' buttons show as Lock, Unlock and so on instead of 'Other', and — once you've loaded the car's key — keeps the flag when you send a different button, so the code goes out in the form the car accepts. Older fobs are unchanged. Receive core: KAT 1.60.1.")
+        Text("1.60.0 · A Fiat remote re-fits its key by itself after the counter rolls over",color=Green,fontWeight=FontWeight.Bold)
         Text("When a Fiat V1 remote has been pressed so often that its counter has rolled over well past the point where you recovered its key, KAT Mobile now re-fits that key to the new count on its own the moment the remote is heard again — no 'Recover key' tap and no second press — so it keeps sending fresh codes. A remote KAT has no key for is left untouched. Receive core: KAT 1.60.0.")
         Text("1.59.0 · A recovered Fiat or Renault key is fixed — it doesn't change when you start the car",color=Green,fontWeight=FontWeight.Bold)
         Text("When KAT recovers a Fiat V1 or Renault V1 remote's key, it now says plainly that the key itself never changes — only the rolling code does, once per button press, and starting the car doesn't touch it. These remotes carry a hidden high counter (an 'epoch'); KAT re-fits the saved key as that counter advances, so one remote captured at two different times is recognised as one even if its saved key bytes look different. Receive core: KAT 1.59.0.")
