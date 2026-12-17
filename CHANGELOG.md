@@ -2,6 +2,21 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.58.0] - 2026-12-16
+
+Hardened HiTag2 key recovery: KAT Mobile recovers the key of Stellantis/FCA keyless remotes (Chrysler,
+Dodge, Ram, and the Maserati keys) whose rolling code is scrambled by a random mask the vehicle
+re-randomises. The receive core moves to [KAT 1.58.0](https://github.com/KaraZajac/KAT/releases/tag/v1.58.0);
+KAT Mobile and KAT are both 1.58.0.
+
+### Added
+
+- **Hardened HiTag2 key recovery (Chrysler / Dodge / Ram / Maserati).** "Recover key" now reads the longer,
+  XOR-checked HiTag2 frame and recovers a **per-session equivalent key** from two presses of the same button
+  that share the vehicle's random mask — captured in one burst, before the vehicle is next used. The key is
+  valid until the vehicle re-randomises the mask. Runs on the phone's GPU where available. KAT's new report
+  explains the scheme.
+
 ## [1.57.0] - 2026-12-16
 
 JLR V2 recognises a locked Jaguar Land Rover key's encrypted button messages. The receive core moves to

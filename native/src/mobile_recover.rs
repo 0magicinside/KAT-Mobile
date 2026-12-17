@@ -241,7 +241,7 @@ fn engine_label(engine: u8) -> String {
 fn hitag2_saved_bytes(remote: hell::Hitag2Remote, key: u64) -> [u8; 6] {
     match remote {
         hell::Hitag2Remote::RenaultV1 | hell::Hitag2Remote::Hitag2Rke => hell::key_bytes(key),
-        hell::Hitag2Remote::FiatV1 | hell::Hitag2Remote::FiatV2 => hell::fiat_bcm_key(key),
+        hell::Hitag2Remote::FiatV1 | hell::Hitag2Remote::FiatV2 | hell::Hitag2Remote::FiatV2Hardened => hell::fiat_bcm_key(key),
     }
 }
 
@@ -395,6 +395,8 @@ fn hitag2_outcome(
             };
             let effect = if remote == hell::Hitag2Remote::Hitag2Rke {
                 "now carry the recovered key (decode only)"
+            } else if remote == hell::Hitag2Remote::FiatV2Hardened {
+                "carry a per-session equivalent key, valid until the vehicle re-randomises its mask"
             } else {
                 "can now send fresh codes"
             };
@@ -422,6 +424,9 @@ fn hitag2_outcome(
             // Desktop's caveats: the two frame layouts no real key has confirmed yet.
             let caveat = match remote {
                 hell::Hitag2Remote::FiatV2 => " Fiat V2's counter and button layout is not confirmed against a real key.",
+                hell::Hitag2Remote::FiatV2Hardened => {
+                    " The hardened frame needs two presses of the same button from one mask session — capture them in one burst, before using the vehicle."
+                }
                 hell::Hitag2Remote::Hitag2Rke => {
                     " The Hitag2 RKE IV (counter and button, as Renault V1's) is not confirmed against a real remote."
                 }
