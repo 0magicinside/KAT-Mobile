@@ -103,6 +103,8 @@ internal fun importSigmf(input: InputStream, dir: File, quota: Long, checkActive
         if (file.exists()) return file
         val sidecar = File(file.path + ".json")
         val props = JsonObject().apply {
+            val notes = parseNotes(json["annotations"], total / format.bytesPerPair)
+            if (notes.isNotEmpty()) add("annotations", notes.toAnnotations())
             capture.get("core:datetime")?.asString?.let { timestamp ->
                 runCatching { Instant.parse(timestamp).toEpochMilli() }.getOrNull()?.let { addProperty("start_ms",it) }
             }

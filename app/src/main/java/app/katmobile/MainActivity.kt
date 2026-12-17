@@ -667,7 +667,16 @@ class MainActivity:ComponentActivity(){
         }
         if(c.edgePreview==null) Row{TextButton(onClick={exportCapture(c,"fob")},enabled=c.pulses.isNotEmpty()){Text("KAT FOB")};TextButton(onClick={exportCapture(c,"sub")},enabled=c.pulses.isNotEmpty()){Text("RAW SUB")};TextButton(onClick={exportCapture(c,"json")}){Text("JSON")}}
     }},dismissButton={TextButton(onClick={Hub.delete(setOf(c.id));selected=null}){Text("Delete signal",color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
+    var gallery by rememberSaveable { mutableStateOf(false) }
     var playerPath by rememberSaveable { mutableStateOf<String?>(null) }
+    if(gallery) {
+        ShotGallery({gallery=false}) { file,sample ->
+            iqMarks(context).edit { putLong("position:"+file.name,sample) }
+            gallery=false
+            playerPath=file.path
+        }
+        return
+    }
     val playerFile = playerPath
     if (playerFile != null) {
         IqPlayer(File(playerFile)) { playerPath = null }
@@ -1009,7 +1018,7 @@ class MainActivity:ComponentActivity(){
                 },kind)
 
             }
-            2->Archive(status, { playerPath = it }) { file, share -> shareRecording = share; recordingSheet = file.path }
+            2->Archive(status, { playerPath = it }, {gallery=true}) { file, share -> shareRecording = share; recordingSheet = file.path }
             4->AboutPage{updateCheck++}
             3->Settings(s,status.running||offline,{import.launch(arrayOf("*/*"))},probeFlipper,{updateCheck++},autoFap,{autoFap=it; fapPrefs.edit().putBoolean("auto",it).apply()}){quick=true}
         } } }
@@ -1620,7 +1629,7 @@ internal fun captureChannel(c:Capture):String{
 @Composable internal fun Toggle(label:String,value:Boolean,enabled:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,modifier=Modifier.weight(1f),fontSize=13.sp);Switch(checked=value,onCheckedChange=change,enabled=enabled,modifier=Modifier.testTag("toggle-$label"))}}
 @Composable private fun NumberField(label:String,value:Int,enabled:Boolean,change:(Int)->Unit){var text by remember(value){mutableStateOf(value.toString())};OutlinedTextField(text,{text=it;it.toIntOrNull()?.let(change)},label={Text(label)},singleLine=true,enabled=enabled,modifier=Modifier.fillMaxWidth())}
 
-@Composable private fun Archive(status:RadioStatus, openPlayer:(String)->Unit, openRecording:(File,Boolean)->Unit){
+@Composable private fun Archive(status:RadioStatus, openPlayer:(String)->Unit, openGallery:()->Unit, openRecording:(File,Boolean)->Unit){
     val context=androidx.compose.ui.platform.LocalContext.current;val scope=rememberCoroutineScope()
     var refresh by remember{mutableIntStateOf(0)}
     var reportKey by rememberSaveable{mutableStateOf<String?>(null)}
@@ -1644,7 +1653,7 @@ internal fun captureChannel(c:Capture):String{
                 if(target.delete()){
                     File(path+".json").delete()
                     File(target.parentFile,target.nameWithoutExtension+".sigmf-meta").delete()
-                    iqMarks(context).edit { remove(target.name) }
+                    iqMarks(context).edit { remove(target.name);remove("position:"+target.name) }
                     AnalysisHistory.remove(context,android.net.Uri.fromFile(target))
                     refresh++
                 }else Hub.notice.value="Could not delete recording"
@@ -1661,6 +1670,7 @@ internal fun captureChannel(c:Capture):String{
                 Text("IQ archive",fontSize=28.sp,fontWeight=FontWeight.Bold)
                 Text(formats,color=Dim,fontSize=12.sp)
             } else VaultHeading("IQ archive",formats,Icons.Outlined.FolderOpen)
+            TextButton(onClick=openGallery) { Text("Snapshot gallery") }
             Row{TextButton(onClick={refresh++}){Text("Refresh")};TextButton(onClick={if(offline)Hub.cancelAnalysis()else iqImport.launch(arrayOf("*/*"))},enabled=!status.running){Text(if(offline)"Cancel analysis"else"Analyze IQ file")}}}
         if(status.radioKind!=RadioKind.FLIPPER)item{RecordingBudget(if(status.running)status.activeSampleRate else settings.sampleRate,settings.recordingQuotaMb,status.recordingBytes,status.recording,settings.iqRecordingFormat)}
         if(importedReport!=null)item{OutlinedButton(onClick={reportKey=imported}){Text("View analysis · "+importedReport.name)}}

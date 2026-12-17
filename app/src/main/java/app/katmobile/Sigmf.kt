@@ -2,14 +2,13 @@ package app.katmobile
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import java.io.File
 import java.io.OutputStream
 import java.time.Instant
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-internal fun sigmfMetadata(file: File, format: IqFormat, spec: IqSpec, start: Long?, local: Boolean): String {
+internal fun sigmfMetadata(file: File, format: IqFormat, spec: IqSpec, start: Long?, local: Boolean, notes: List<IqNote> = emptyList()): String {
     val datatype = when (format) {
         IqFormat.CS8 -> "ci8"
         IqFormat.CU8 -> "cu8"
@@ -30,20 +29,21 @@ internal fun sigmfMetadata(file: File, format: IqFormat, spec: IqSpec, start: Lo
     return JsonObject().apply {
         add("global", global)
         add("captures", JsonArray().apply { add(capture) })
-        add("annotations", JsonArray())
+        add("annotations", notes.toAnnotations())
     }.toString()
 }
 
-internal fun exportSigmf(file: File, output: OutputStream, settings: RadioSettings) {
+internal fun exportSigmf(file: File, output: OutputStream, settings: RadioSettings, includeNotes: Boolean = false) {
     val source = requireNotNull(IqFormat.fromName(file.name))
     val spec = StateFormat.iqSpec(file.name, settings)
-    val sidecar = File(file.path + ".json")
-    val start = if (sidecar.isFile) JsonParser.parseString(sidecar.readText()).asJsonObject.get("start_ms")?.asLong else null
+    val meta = file.iqMetadata()
+    val notes = if (includeNotes) parseNotes(meta["annotations"], file.length()/source.bytesPerPair) else emptyList()
+    val start = meta.get("start_ms")?.asLong
     val time = start ?: file.nameWithoutExtension.substringAfterLast('_').toLongOrNull()
     ZipOutputStream(output.buffered()).use { zip ->
         zip.setLevel(0)
         zip.putNextEntry(ZipEntry(file.nameWithoutExtension + ".sigmf-meta"))
-        zip.write(sigmfMetadata(file, source, spec, time, false).toByteArray(Charsets.UTF_8))
+        zip.write(sigmfMetadata(file, source, spec, time, false, notes).toByteArray(Charsets.UTF_8))
         zip.closeEntry()
         zip.putNextEntry(ZipEntry(file.nameWithoutExtension + ".sigmf-data"))
         file.inputStream().use { it.copyTo(zip, 65536) }

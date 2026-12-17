@@ -107,6 +107,40 @@ arising from use of this software.
   a storage quota), and analyze CS8/C8, CU8, signed little-endian C16/CS16, or little-endian CF32 files in Archive.
   For raw files without frequency or sample rate in the filename, set the receiver frequency and sample
   rate to the recording settings before analysis.
+- **IQ annotations** — in the Archive player, tap **+ Annotation** at the playhead, or set A and B
+  first to mark an interval. Choose Note, Review or Event. Tap a title to jump there, or Edit to
+  change or delete it. Saved clips inherit just the overlapping parts, with times relative to the clip.
+  For SigMF ZIP export or sharing, select **Include annotations and comments** to send them.
+  KAT reads up to 128 time annotations (80 characters per title, 512 per comment). Frequency bounds
+  and third-party extension fields are not retained. Plain bookmarks stay local.
+- **Spectrum persistence** — in the IQ player, choose Persistence and play or scrub forward.
+  Brighter colors show levels seen more often in the last 1, 4 or 10 seconds. Peak hold draws the
+  highest sampled level in each bin in white. Freeze keeps the plot while the playhead moves.
+  Reset starts a new window. Save PNG exports the chart with frequency labels and the sampled time range.
+  The display samples up to 64 FFTs per window and can miss short events.
+- **[IQ Studio](docs/iq-studio/README.md)** — open **Archive → Player → Studio**. Use these tools on saved recordings.
+  - **Quick help** explains the plots, controls and export choices in the player.
+  - **Player settings** remembers playback speed, timeline zoom, the persistence window and
+    Peak hold across recordings and restarts. Turn remembering off for session-only changes.
+    Reset asks for confirmation and keeps recordings, bookmarks, annotations, snapshots and
+    playhead positions. Playback, Freeze and loops do not restart automatically.
+  - **A/B range** accepts start and end times in seconds. Loop a range or an interval annotation,
+    count repeats, slow playback to 0.1× or speed it up to 4×. The FFT buttons step by 1,024
+    sample pairs. Reopening a recording restores the playhead.
+  - **Fullscreen** opens automatically in landscape. Pinch to zoom the frequency axis, drag to
+    scrub through time and double tap to reset zoom. Tap to reveal controls. Lock disables gestures.
+  - **Snapshot** saves a spectrum, waterfall or persistence image in the app's local gallery.
+    Use **Gallery** from Studio or **Snapshot gallery** from Archive to search, favorite, rename,
+    zoom, share, export or delete images. Select **Open original recording** to return to the
+    saved sample if the source is available. Deleting gallery entries leaves recordings and external
+    exports alone. Imported PNG copies are scaled to at most 2,048 px per side and have no IQ link.
+  - **Compare** accepts two spectrum snapshots with identical sample rates and center frequencies.
+    Overlay the traces, change opacity, split the view or plot A minus B in dB. Swap A/B to reverse
+    the subtraction. Compare recordings made with the same receiver and gain. Levels are relative,
+    not calibrated power measurements. Export or share the result as PNG.
+  - **Create report** builds a PDF with recording details and all three plots at the playhead.
+    Optionally include annotations, report notes and up to 12 gallery images. Review every page
+    before exporting or sharing. The PDF includes filenames and timestamps but no raw IQ samples.
 - **Import and export** — KAT `.fob` files (every saved pulse, readable by desktop KAT), Flipper RAW
   `.sub` files, JSON, whole sessions, and KAT's `config.ini` (its radio, hopping and history
   settings).

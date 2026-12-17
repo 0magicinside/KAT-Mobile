@@ -59,9 +59,12 @@ internal suspend fun saveClip(context:Context,uri:Uri,analysis:AnalysisResult,ra
             tmp.outputStream().buffered().use { out -> copyIqRange(input,out,range,format.bytesPerPair){ensureActive()} }
         }
         val sourceMeta=if(uri.scheme=="file") uri.path?.let { File(it+".json") } else null
-        val time=sourceMeta?.takeIf{it.isFile}?.let { JsonParser.parseString(it.readText()).asJsonObject.get("start_ms")?.asLong }
+        val props=sourceMeta?.takeIf{it.isFile}?.let { JsonParser.parseString(it.readText()).asJsonObject }
+        val time=props?.get("start_ms")?.asLong
             ?: analysis.name.substringBeforeLast('.').substringAfterLast('_').toLongOrNull()
         val meta=JsonObject().apply {
+            val notes = parseNotes(props?.get("annotations"), range.end).mapNotNull { it.clipped(range) }
+            if (notes.isNotEmpty()) add("annotations", notes.toAnnotations())
             addProperty("source_recording",analysis.name)
             addProperty("source_start_sample",range.start)
             addProperty("source_end_sample_exclusive",range.end)

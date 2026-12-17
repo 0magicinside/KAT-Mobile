@@ -167,13 +167,19 @@ class StudioUiTest {
         val side=File(file.path+".json").apply{writeText("{}")}
         try{
             compose.onNodeWithContentDescription("Archive",useUnmergedTree=true).performClick()
-            compose.onNode(hasText("Delete") and hasAnyAncestor(hasTestTag("archive-file-"+file.name))).performScrollTo().performClick()
+            val archive = compose.onNode(hasScrollToIndexAction())
+            val item = hasTestTag("archive-file-"+file.name)
+            val delete = hasText("Delete") and hasAnyAncestor(item)
+            archive.performScrollToNode(item)
+            compose.onNode(delete).performScrollTo().performClick()
             compose.onNodeWithText("No").performClick()
             assertTrue(file.exists()&&side.exists())
             Hub.log("USB test entry")
+            archive.performScrollToNode(hasText("Clear log"))
             compose.onNodeWithText("Clear log").performScrollTo().performClick()
             assertTrue(Hub.logs.value.isEmpty()&&file.exists())
-            compose.onNode(hasText("Delete") and hasAnyAncestor(hasTestTag("archive-file-"+file.name))).performScrollTo().performClick()
+            archive.performScrollToNode(item)
+            compose.onNode(delete).performScrollTo().performClick()
             compose.onNodeWithText("Yes, delete").performClick()
             assertFalse(file.exists()||side.exists())
         }finally{file.delete();side.delete()}

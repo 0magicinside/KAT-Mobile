@@ -10,18 +10,18 @@ import kotlinx.coroutines.withContext
 
 class IqShareProvider : FileProvider()
 
-internal suspend fun shareIq(context: Context, file: File, zip: Boolean) {
+internal suspend fun shareIq(context: Context, file: File, zip: Boolean, includeNotes: Boolean = false) {
     val attachment = withContext(Dispatchers.IO) {
         check(file.isFile) { "Recording is unavailable" }
         if (!zip) return@withContext file
         val root = File(context.cacheDir, "iq-share").apply { mkdirs() }
         val expires = System.currentTimeMillis() - 24L * 60 * 60 * 1000
         root.listFiles()?.filter { it.lastModified() < expires }?.forEach { it.delete() }
-        val result = File(root, file.name + "-sigmf.zip")
+        val result = File(root, file.name + (if (includeNotes) "-annotated" else "") + "-sigmf.zip")
         val temp = File.createTempFile("iq-", ".tmp", root)
         try {
             check(root.usableSpace > file.length() + 4L * 1024 * 1024) { "Not enough space to prepare the ZIP" }
-            temp.outputStream().use { exportSigmf(file, it, Hub.settings.value) }
+            temp.outputStream().use { exportSigmf(file, it, Hub.settings.value, includeNotes) }
             check(temp.renameTo(result)) { "Could not prepare the ZIP" }
             result
         } finally {
