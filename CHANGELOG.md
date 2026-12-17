@@ -2,6 +2,20 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.59.0] - 2026-12-17
+
+Key recovery now makes clear that a Fiat V1 / Renault V1 remote's key is fixed — only the rolling code
+changes, and starting the car does not touch it — matching the desktop. The receive core moves to
+[KAT 1.59.0](https://github.com/KaraZajac/KAT/releases/tag/v1.59.0); KAT Mobile and KAT are both 1.59.0.
+
+### Changed
+
+- **A recovered Fiat V1 / Renault V1 key is fixed.** When "Recover key" finds one of these keys, the result
+  now explains that the key itself never changes — only the rolling code does, once per button press, and
+  starting the car does not touch it. These remotes carry a hidden high counter (the "epoch"); KAT re-fits
+  the saved key as that counter advances, so one remote captured at two different times is recognised as one
+  even though its saved key bytes can look different.
+
 ## [1.58.0] - 2026-12-16
 
 Hardened HiTag2 key recovery: KAT Mobile recovers the key of Stellantis/FCA keyless remotes (Chrysler,

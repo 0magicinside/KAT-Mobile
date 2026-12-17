@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "kat-mobile-rx-core"
-version = "1.58.0"
+version = "1.59.0"
 dependencies = [
  "anyhow",
  "bytemuck",

@@ -393,17 +393,25 @@ fn hitag2_outcome(
                 Ok(path) => format!("saved in {}", path.display()),
                 Err(e) => format!("not saved ({e}), usable until the app closes"),
             };
-            let effect = if remote == hell::Hitag2Remote::Hitag2Rke {
-                "now carry the recovered key (decode only)"
-            } else if remote == hell::Hitag2Remote::FiatV2Hardened {
-                "carry a per-session equivalent key, valid until the vehicle re-randomises its mask"
-            } else {
-                "can now send fresh codes"
+            let effect = match remote {
+                hell::Hitag2Remote::Hitag2Rke => "now carry the recovered key (decode only)",
+                hell::Hitag2Remote::FiatV2Hardened => {
+                    "carry a per-session equivalent key, valid until the vehicle re-randomises its mask"
+                }
+                _ => "can now send fresh codes",
+            };
+            // Fiat V1 / Renault V1 carry a hidden high counter (the epoch); the real key is fixed, so
+            // say so: only the rolling code changes, and KAT re-fits the key as the epoch advances.
+            let note = match remote {
+                hell::Hitag2Remote::FiatV1 | hell::Hitag2Remote::RenaultV1 => {
+                    " The key is fixed — only the rolling code changes each press — and it re-fits as the counter's hidden high bits (the epoch) advance."
+                }
+                _ => "",
             };
             Finished {
                 status: "found",
                 message: format!(
-                    "HiTag2 key of remote {uid:08X} recovered in {} ({saved}); its captures {effect}.",
+                    "HiTag2 key of remote {uid:08X} recovered in {} ({saved}); its captures {effect}.{note}",
                     took_label(started)
                 ),
                 redecode: true,
