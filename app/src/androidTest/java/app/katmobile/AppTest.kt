@@ -181,6 +181,8 @@ class AppTest {
         val tag="protocol-group-Nexus"
         compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithTag(tag).performTouchInput{longClick()}
+        compose.waitUntil(10000){compose.onAllNodesWithTag("group-delete").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("group-delete").performScrollTo().performClick()
         compose.onNodeWithText("Delete group").performClick()
         compose.waitForIdle()
         assertEquals("other",Hub.captures.value.single().id)
@@ -220,6 +222,8 @@ class AppTest {
         compose.onNodeWithText("All protocols").performClick()
         waitTag(tag)
         compose.onNodeWithTag(tag).performTouchInput{longClick()}
+        compose.waitUntil(10000){compose.onAllNodesWithTag("group-delete").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("group-delete").performScrollTo().performClick()
         compose.onNodeWithText("Delete group").performClick()
         compose.waitForIdle()
         assertFalse(db.hasProtocol("NEXUS"))

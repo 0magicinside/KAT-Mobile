@@ -35,6 +35,10 @@ import java.util.Locale
     Column{
         val live = collection == "live"
         var pending by remember { mutableStateOf<LibraryRow?>(null) }
+        var exportRow by remember { mutableStateOf<LibraryRow?>(null) }
+        exportRow?.let { r ->
+            GroupExportDialog(r.protocol,{exportRow=null}){exportRow=null;pending=r}
+        }
         pending?.let { row ->
             AlertDialog(
                 onDismissRequest = { pending = null },
@@ -52,7 +56,7 @@ import java.util.Locale
                 dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } }
             )
         }
-        if(collection=="live")Text(if(group) "Newest first · Hold to delete a group" else "Newest first · Hold a signal to delete",color=Dim,fontSize=11.sp)
+        if(collection=="live")Text(if(group) "Newest first · Hold a group to export or delete" else "Newest first · Hold a signal to delete",color=Dim,fontSize=11.sp)
         if(rows.isEmpty())Text("No matching recordings",color=Dim,modifier=Modifier.padding(12.dp))
         val look=LocalLook.current
         val presentation=if(collection=="live")look.signalsLayout else "Follow Receive"
@@ -69,8 +73,8 @@ import java.util.Locale
                     })
                     .combinedClickable(
                         onClick = { if(group) openGroup(r.protocol) else openRecord(r.id) },
-                        onLongClickLabel = if(live) (if(group) "Delete group" else "Delete signal") else null,
-                        onLongClick = if(live) ({ pending = r }) else null
+                        onLongClickLabel = if(live) (if(group) "Export or delete group" else "Delete signal") else null,
+                        onLongClick = if(live) ({ if(group)exportRow=r else pending=r }) else null
                     ).padding(horizontal=12.dp,vertical=if(compact)4.dp else 10.dp)){
                     val commandKey by produceState<String?>(null,collection,r.id,r.protocol){
                         if(!group && collection=="live" && !r.protocol.equals("Unknown",true))
