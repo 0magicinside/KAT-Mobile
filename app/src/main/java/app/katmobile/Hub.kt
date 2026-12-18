@@ -162,6 +162,8 @@ object Hub {
         if(!queued&&!need.unchecked)addListed(undecrypted("key search skipped: too many waiting"))
     }
     /** [c] into the list ([add] once PSA's key search, if any, has ended). */
+    @Synchronized internal fun addParallel(c:Capture) = addListed(c)
+
     @Synchronized private fun addListed(c:Capture){
         val name=c.protocol.trim()
         val newProtocol = !offlineBusy.value && captures.value.none { it.protocol.trim().equals(name,true) } &&
