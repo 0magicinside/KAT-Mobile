@@ -34,6 +34,39 @@ class GroupExportTest {
             writeSignalGroup("Known",listOf(row),ByteArrayOutputStream(),{null})
         }
     }
+    @Test fun gainIsBoundToTheWaveformAndMissingIsDistinctFromOff(){
+        val radio=RadioSettings(lna=24,vga=32,amp=true)
+        assertNull(radio.captureGain("IQ file"))
+        assertNull(radio.captureGain("RTL-SDR"))
+        val gson=StateFormat.gson
+        val old=gson.fromJson("{}",Capture::class.java)
+        assertNull(old.rxGain)
+        val entries=listOf(old,Capture(rxGain=radio.captureGain("HackRF")),
+            Capture(rxGain=radio.copy(lna=0,vga=0,amp=false).captureGain("HackRF")))
+        val rows=entries.indices.map{LibraryRow(it.toString(),"Unknown",0,433920000,1,1)}
+        val output=ByteArrayOutputStream()
+        val stats=writeSignalGroup("Unknown",rows,output,{id->
+            gson.fromJson(gson.toJson(entries[id.toInt()]),Capture::class.java)
+        })
+        assertEquals(2,stats.withGain)
+        ZipInputStream(output.toByteArray().inputStream()).use{zip->
+            zip.nextEntry
+            val data=JsonParser.parseString(zip.readBytes().decodeToString()).asJsonObject["captures"].asJsonArray
+            assertFalse(data[0].asJsonObject.has("rxGain"))
+            val gain=data[1].asJsonObject["rxGain"].asJsonObject
+            assertEquals(24,gain["lnaDb"].asInt)
+            assertEquals(32,gain["vgaDb"].asInt)
+            assertTrue(gain["amp"].asBoolean)
+            val zero=data[2].asJsonObject["rxGain"].asJsonObject
+            assertEquals(0,zero["lnaDb"].asInt)
+            assertEquals(0,zero["vgaDb"].asInt)
+            assertFalse(zero["amp"].asBoolean)
+            zip.nextEntry
+            val manifest=JsonParser.parseString(zip.readBytes().decodeToString()).asJsonObject
+            assertEquals(1,manifest["withoutRxGain"].asInt)
+            assertEquals(2,manifest["withRxGain"].asInt)
+        }
+    }
     @Test fun usesLocalDay(){
         val t=Instant.parse("2025-12-31T23:30:00Z").toEpochMilli()
         assertEquals(LocalDate.of(2026,1,1),groupDay(t,ZoneOffset.ofHours(1)))

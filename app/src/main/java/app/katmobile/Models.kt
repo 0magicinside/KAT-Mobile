@@ -58,6 +58,12 @@ data class IqSampleRange(val start:Long,val end:Long)
 /** A GPS fix recorded with a capture (mirrors desktop KAT's `GpsFix` / the `.fob` `location`). */
 data class CaptureLocation(val latitude:Double,val longitude:Double,val altitudeM:Double?=null,val accuracyM:Float?=null,val fixTime:Long?=null,val source:String="android")
 
+/** The configured HackRF gains for the stored waveform, independent of later repeats. */
+data class HackRfGainSnapshot(val lnaDb:Int,val vgaDb:Int,val amp:Boolean)
+
+internal fun RadioSettings.captureGain(source:String):HackRfGainSnapshot? =
+    if(source==RadioKind.HACKRF.label) HackRfGainSnapshot(lna,vga,amp) else null
+
 data class Capture(
     val id:String=UUID.randomUUID().toString(),val time:Long=System.currentTimeMillis(),
     val frequency:Long=433_920_000,val modulation:String="AM",val protocol:String="Unknown",
@@ -71,7 +77,8 @@ data class Capture(
     val subPreset:String="",
     val recentPeakDbm:Int?=null, val rfPeak:RfPeak?=null, val edgePreview:EdgePreview?=null, val iqSampleRange:IqSampleRange?=null,
     /** Where the signal was heard: the phone's GPS when location tagging is on (Settings), or an imported file's location. Local to the save only — never sent anywhere. */
-    val location:CaptureLocation?=null
+    val location:CaptureLocation?=null,
+    val rxGain:HackRfGainSnapshot?=null
 ){
     val durationUs get()=pulses.sumOf{it.duration_us.toLong()}
     /** The whole pulse train (from the first pulse, without the trailing gap) in 20 µs steps. */

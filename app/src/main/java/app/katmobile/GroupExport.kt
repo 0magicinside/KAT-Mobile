@@ -24,7 +24,7 @@ import java.time.format.DateTimeFormatter
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-internal data class ExportStats(val entries:Int, val hits:Long, val empty:Int)
+internal data class ExportStats(val entries:Int, val hits:Long, val empty:Int, val withGain:Int=0)
 internal fun groupDay(time:Long,zone:ZoneId)=Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
 
 // Use an explicit allow list. Capture can include GPS, imported metadata and decoded data.
@@ -33,6 +33,7 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
     require(rows.isNotEmpty()){"No records selected"}
     var hits=0L
     var empty=0
+    var withGain=0
     ZipOutputStream(stream.buffered(65536)).use { zip ->
         zip.putNextEntry(ZipEntry("captures.json"))
         val writer=zip.bufferedWriter(Charsets.UTF_8)
@@ -50,6 +51,13 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
                 .name("frequency").value(c.frequency).name("modulation").value(c.modulation)
                 .name("repeats").value(repeats.toLong())
             c.offsetHz?.takeIf{it.isFinite()}?.let{json.name("offsetHz").value(it)}
+            c.rxGain?.let { gain ->
+                withGain++
+                json.name("rxGain").beginObject()
+                    .name("lnaDb").value(gain.lnaDb.toLong())
+                    .name("vgaDb").value(gain.vgaDb.toLong())
+                    .name("amp").value(gain.amp).endObject()
+            }
             json.name("pulses").beginArray()
             for(pulse in c.pulses){
                 json.beginObject().name("level").value(pulse.level)
@@ -64,12 +72,13 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
         zip.putNextEntry(ZipEntry("manifest.json"))
         zip.write(StateFormat.gson.toJson(mapOf("format" to "kat-signal-group-v1","protocol" to protocol,
             "entries" to rows.size,"receptions" to hits,"withoutPulses" to empty,
+            "withRxGain" to withGain,"withoutRxGain" to rows.size-withGain,
             "units" to "Hz, microseconds, Unix milliseconds","dateFilter" to "last heard",
-            "notes" to "One record per saved entry. Repeats may share a waveform. No IQ, GPS, settings or decoded fields."
+            "notes" to "One record per saved entry. Repeats may share a waveform. rxGain describes the saved HackRF waveform (LNA/VGA in dB, AMP on/off). Absent when unavailable. No IQ, GPS or decoded fields."
         )).toByteArray())
         zip.closeEntry()
     }
-    return ExportStats(rows.size,hits,empty)
+    return ExportStats(rows.size,hits,empty,withGain)
 }
 
 @Composable internal fun ExportGroupButton(protocol:String){
@@ -142,6 +151,7 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
                 saved!=null->{
                     Text("ZIP saved",color=Green,fontWeight=FontWeight.Bold)
                     Text("${saved.entries} entries · ${saved.hits} receptions")
+                    Text("HackRF gain saved for ${saved.withGain} of ${saved.entries} entries",color=Cyan)
                     if(saved.empty>0)Text("${saved.empty} entries had no stored pulses.",color=Dim)
                 }
                 busy->{
@@ -178,7 +188,7 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
                         OutlinedButton({date(end){end=it}},Modifier.fillMaxWidth()){Text("Through   $end")}
                         if(start>end)Text("Start must be on or before end.",color=MaterialTheme.colorScheme.error)
                     }
-                    Text("ZIP · saved pulses, frequency, timing and repeats. No IQ, GPS or settings. Treat waveforms as private.",fontSize=13.sp,color=Dim)
+                    Text("ZIP · pulses, frequency, timing, repeats and available HackRF gain (LNA, VGA, AMP). No IQ or GPS. Treat waveforms as private.",fontSize=13.sp,color=Dim)
                     if(delete!=null)TextButton(delete,Modifier.testTag("group-delete")){
                         Text("Delete group…",color=MaterialTheme.colorScheme.error)
                     }
@@ -196,6 +206,7 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
 
 @Composable internal fun GroupExportGuide(){
         Text("In Signals, hold a protocol group or open it and tap Export group. This works for Unknown too. If groups are hidden, enable Group by protocol in Display. All reads the entire visible group from the Signals library, including entries beyond Show more and the recent session limit. Select lets you mark individual entries. Dates uses the last reception of each entry, including both local dates.")
-        Text("Stop RX first for a stable set. Export ZIP opens the Android file picker. Keep the screen open until ZIP saved. The archive contains captures.json and manifest.json for offline analysis. Each entry has its stored pulse train if available, frequency, modulation, timestamps and repeat count. Merged repeats may share one waveform. No GPS, settings, decoded fields or IQ samples are included. Waveforms and times may still be sensitive. Export recent session remains separate and ignores the protocol filter.")
+        Text("Stop RX first for a stable set. Export ZIP opens the Android file picker. Keep the screen open until ZIP saved. The archive contains captures.json and manifest.json for offline analysis. Each entry has its stored pulse train if available, frequency, modulation, timestamps and repeat count. Merged repeats may share one waveform. No GPS, decoded fields or IQ samples are included. Waveforms and times may still be sensitive. Export recent session remains separate and ignores the protocol filter.")
+        Text("New HackRF recordings include rxGain with LNA and VGA in dB and AMP on or off. It describes the saved waveform, even if later repeats used different gains. Older entries and other receivers may lack this field. Check manifest.json for coverage. Missing gain does not mean zero or AMP off.")
         Text("For full IQ samples, use Record IQ and share the recording from Archive. The group ZIP is for analysis, not session restore.")
 }
