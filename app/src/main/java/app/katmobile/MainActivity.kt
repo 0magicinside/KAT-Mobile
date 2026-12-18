@@ -554,7 +554,8 @@ class MainActivity:ComponentActivity(){
     }}
     fun exportCapture(c:Capture,format:String){try{exportData=captureBytes(c,format);exportWhat="$format:${c.id}";export.launch("KAT_${c.heardFrequency}_${c.id.take(8)}.$format")}catch(e:Exception){Hub.notice.value=e.message?:"Export failed"}}
     // KAT's core plans the transmission (Replay, or its encoder with the copies KAT sends); the radio service sends it.
-    fun send(c:Capture,action:String,button:TxButton?){scope.launch{
+    // Resume on Android main after planning, even when Compose uses an unconfined test dispatcher.
+    fun send(c:Capture,action:String,button:TxButton?){scope.launch(Dispatchers.Main.immediate){
         try{
             if(c.edgePreview!=null){
                 val pulses=requireNotNull(c.pairedLampPreview()){"This recording is for viewing only."}
