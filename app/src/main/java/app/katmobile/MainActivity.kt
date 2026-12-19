@@ -215,7 +215,7 @@ class MainActivity:ComponentActivity(){
         Hub.persist()}
 }
 
-@Composable private fun Frame(title:String,modifier:Modifier=Modifier,action:(@Composable ()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
+@Composable internal fun Frame(title:String,modifier:Modifier=Modifier,action:(@Composable ()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
     val panel = if (LocalLiveTile.current) modifier.testTag("live-frame") else modifier
     if (!LocalStyle.current.classic) {
         VaultSection(title,panel,action,content)
@@ -694,6 +694,8 @@ class MainActivity:ComponentActivity(){
         !status.running && sdrRadios.firstOrNull()?.let { SdrDevices.kindOf(it) } == RadioKind.RTLSDR -> "RTL-SDR"
         else -> "HackRF"
     }
+    var lab by rememberSaveable { mutableStateOf(false) }
+    if (lab) RfLabDialog(pickDevice) { lab = false }
     val work = remember(device, landscape, focus) { Workspace(context, device, landscape, focus) }
     val deck = work.deck
     if (quick) DisplayPanel(
@@ -766,7 +768,9 @@ class MainActivity:ComponentActivity(){
                             }else{
                                 "${s.sampleRate/1_000_000} MS/s   LNA ${s.lna}   VGA ${s.vga}   AMP ${if(s.amp)"ON"else"OFF"}"
                             }
-                            Frame(radioTitle){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
+                            Frame(radioTitle, action = {
+                                LabButton(enabled = !status.running && !status.transmitting && !offline && !pocketActive) { lab = true }
+                            }){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
                             Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+(if(status.radioKind==RadioKind.FLIPPER) size(usbRate)+"/s" else flowRate(usbRate)) else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                                 Button(onClick={if(status.running)stopReceiver() else start()},enabled=!offline&&!status.transmitting){Icon(if(status.running)Icons.Outlined.Stop else Icons.Outlined.PlayArrow,null);Text(if(pocketActive||status.running)"Stop RX"else"Start RX")}
@@ -1375,6 +1379,7 @@ internal fun captureChannel(c:Capture):String{
     LazyColumn(Modifier.testTag("about-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=24.dp)){
         item{if(LocalStyle.current.classic) Text("About",style=MaterialTheme.typography.headlineMedium)
             else VaultHeading("About","App information and credits",Icons.Outlined.AutoAwesome)}
+        item { Frame("RF LAB / HACKRF") { LabHelp() } }
         item{Column(Modifier.fillMaxWidth().vaultSurface().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Text("KAT MOBILE",color=Color(0xff65cfff),fontFamily=MeterFont,fontWeight=FontWeight.Bold,letterSpacing=1.sp)

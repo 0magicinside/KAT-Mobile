@@ -4,8 +4,8 @@ import com.google.gson.Gson
 import java.util.Locale
 import kotlin.math.abs
 
-private data class RxBurst(val start_sample:Long=0,val end_sample:Long=0,val modulation:String="",val pulses:IntArray=intArrayOf(),val snr_db:Float=0f,val offset_hz:Float=0f)
-private data class RxOutput(val active:Boolean=false,val powerDb:Float=-100f,val bursts:List<RxBurst> = emptyList())
+internal data class RxBurst(val start_sample:Long=0,val end_sample:Long=0,val modulation:String="",val pulses:IntArray=intArrayOf(),val snr_db:Float=0f,val offset_hz:Float=0f)
+internal data class RxOutput(val active:Boolean=false,val powerDb:Float=-100f,val bursts:List<RxBurst> = emptyList())
 
 /** Uses the original desktop KAT IQ pipeline, including channel filtering and both slicers. */
 class ReceivePipeline(

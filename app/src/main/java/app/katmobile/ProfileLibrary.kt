@@ -25,8 +25,12 @@ import kotlinx.coroutines.withContext
 private data class ProfileAlerts(val sound:Boolean, val vibration:Boolean, val muted:Boolean,
     val unique:Boolean, val backgroundRx:Boolean, val backgroundNotice:Boolean,
     val silenceHackRF:Boolean=false, val silenceFlipper:Boolean=false)
+internal data class FineSelection(val all: Boolean = false, val protocol: String? = null, val rawMode: String = "AUTO")
+internal data class FinePreset(val name: String, val radio: RadioSettings, val selection: FineSelection)
+
 private data class SettingsProfile(val format:String, val version:Int, val name:String,
-    val radio:JsonObject, val alerts:ProfileAlerts, val prefix:String, val timestamp:Boolean, val autoExport:Boolean)
+    val radio:JsonObject, val alerts:ProfileAlerts, val prefix:String, val timestamp:Boolean, val autoExport:Boolean,
+    val fine: FineSelection? = null)
 
 private val gson get() = StateFormat.gson
 private val localOnly = setOf("txVga", "txAmp", "psaKeySearch", "rtlBiasTee")
@@ -58,6 +62,31 @@ private fun parseProfile(json:String):SettingsProfile {
         require(it.name.isNotBlank() && it.name.length <= 60 && it.prefix.length <= 40)
         it.radioFor(Hub.settings.value)
     }
+}
+
+internal fun fineProfiles(context: android.content.Context): List<FinePreset> =
+    context.getSharedPreferences("settings_profiles_v1", 0).all.values.filterIsInstance<String>()
+        .mapNotNull { json ->
+            runCatching {
+                val profile = parseProfile(json)
+                require(listOf("frequency", "lna", "vga", "amp").all { profile.radio.has(it) })
+                val selection = profile.fine?.takeIf { s ->
+                    s.protocol.orEmpty().length <= 100 && SignalMode.entries.any { it.name == s.rawMode }
+                } ?: FineSelection()
+                FinePreset(profile.name, profile.radioFor(Hub.settings.value), selection)
+            }.getOrNull()
+        }.sortedBy { it.name.lowercase() }
+
+internal fun saveTunedProfile(context: android.content.Context, name: String, radio: RadioSettings, look: Appearance,
+                             selection: FineSelection = FineSelection()) {
+    radio.validate()
+    require(name.isNotBlank() && name.length <= 60)
+    val profile = SettingsProfile("kat-mobile-settings", 1, name.trim(), portableRadio(radio),
+        ProfileAlerts(look.sound, look.vibration, look.muted, look.unique, look.backgroundRx,
+            look.backgroundNotice, look.silenceHackRF, look.silenceFlipper),
+        FlipperReports.prefix, FlipperReports.timestamp, FlipperReports.enabled, selection)
+    context.getSharedPreferences("settings_profiles_v1", 0).edit()
+        .putString(UUID.randomUUID().toString(), gson.toJson(profile)).apply()
 }
 
 @Composable internal fun ProfileLibrary(running:Boolean, snapshot:()->RadioSettings, applied:(RadioSettings)->Unit) {
