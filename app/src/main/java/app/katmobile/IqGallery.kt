@@ -60,6 +60,12 @@ import java.text.DateFormat
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(mime)) { uri ->
         val action=pending
         pending=null
+        if(uri!=null && action==null) {
+            // The app was recreated while the picker was open (dark mode, a resize, low memory)
+            // and the export it was for is gone: remove the empty file the picker made, and say so.
+            scope.launch { runCatching { withContext(Dispatchers.IO) { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver,uri) } } }
+            status="Export interrupted. Please export again."
+        }
         if(uri!=null && action!=null) run {
             withContext(Dispatchers.IO) { requireNotNull(ctx.contentResolver.openOutputStream(uri,"wt")).use(action) }
         }
@@ -210,7 +216,10 @@ import java.text.DateFormat
                 Row {
                     TextButton(enabled=bmp!=null,onClick={full=true}) {Text("Fullscreen")}
                     val original=s.original(ctx)
-                    if(s.source!=null) TextButton(enabled=original!=null,onClick={original?.let{open(it,s.sample)}}) {
+                    // The Archive's Player guard: not while receiving or analysing an IQ file.
+                    val receiving=Hub.status.collectAsState().value.running
+                    val analysing=Hub.offlineBusy.collectAsState().value
+                    if(s.source!=null) TextButton(enabled=original!=null && !receiving && !analysing,onClick={original?.let{open(it,s.sample)}}) {
                         Text(if(original!=null) "Open original recording" else "Source unavailable")
                     }
                 }
@@ -228,7 +237,7 @@ import java.text.DateFormat
     }
     StudioPage("SNAPSHOT GALLERY",close) {
         Row(verticalAlignment=Alignment.CenterVertically) {
-            Text("%d images  ·  %.2f MiB".format(items.size,size/1048576.0),Modifier.weight(1f),color=Dim,fontSize=12.sp)
+            Text("%d images  ·  %.2f MiB".format(java.util.Locale.US,items.size,size/1048576.0),Modifier.weight(1f),color=Dim,fontSize=12.sp)
             TextButton(enabled=!busy,onClick={picker.launch(arrayOf("image/png"))}) { Text("Import PNG") }
         }
         OutlinedTextField(filter,{filter=it},Modifier.fillMaxWidth(),label={Text("Search snapshots")},singleLine=true)

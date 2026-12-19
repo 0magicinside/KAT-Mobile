@@ -29,7 +29,7 @@ internal suspend fun makeReport(ctx:Context,file:File,source:IqPreview,spec:IqSp
     colors:IntArray,notes:List<IqNote>,summary:String,shots:List<StudioShot>,out:File) {
     val frame=source.frame(at,zoom)
     val density=source.density(at,4,0)
-    val spectrum=StudioShot(title=iqTime(at,spec.rate),type="Spectrum",trace=frame.trace,
+    val spectrum=StudioShot(title=iqTime(at,spec.rate),type="Spectrum",trace=frame.trace.finiteTrace(),
         center=spec.center,rate=spec.rate)
     val stamp=DateFormat.getDateTimeInstance().format(Date())
     val store=ctx.shotStore()

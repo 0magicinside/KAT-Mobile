@@ -79,7 +79,7 @@ internal fun densityPng(image: Bitmap, spec: IqSpec, frame: IqDensity, peaks: Bo
             try {
                 withContext(Dispatchers.IO) {
                     val png = densityPng(captured.second,spec,captured.first,peaks)
-                    requireNotNull(resolver.openOutputStream(uri)).use {
+                    requireNotNull(resolver.openOutputStream(uri,"wt")).use {
                         check(png.compress(Bitmap.CompressFormat.PNG,100,it))
                     }
                 }

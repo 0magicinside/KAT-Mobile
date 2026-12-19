@@ -70,7 +70,7 @@ internal suspend fun captureShot(store:ShotStore,file:File,source:IqPreview,spec
     val sample=if(type=="Persistence") options.frozen ?: position else position
     val frame=if(type=="Persistence") null else source.frame(sample,zoom)
     val shot=StudioShot(title=type+" "+iqTime(sample,spec.rate),type=type,source=file.name,sample=sample,
-        rate=spec.rate,center=spec.center,size=file.length(),trace=if(type=="Spectrum") requireNotNull(frame).trace else emptyList())
+        rate=spec.rate,center=spec.center,size=file.length(),trace=if(type=="Spectrum") requireNotNull(frame).trace.finiteTrace() else emptyList())
     val bitmap=when(type) {
         "Spectrum" -> spectrumChart(shot)
         "Waterfall" -> waterfallChart(requireNotNull(frame),colors,spec)
@@ -145,7 +145,7 @@ internal suspend fun captureShot(store:ShotStore,file:File,source:IqPreview,spec
         if(visible || locked) Column(Modifier.fillMaxSize().safeDrawingPadding(),
             verticalArrangement=Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth().background(Panel.copy(alpha=.94f)),verticalAlignment=Alignment.CenterVertically) {
-                Text(iqTime(at,source.rate)+"  ·  "+("%.1f×".format(scale)),Modifier.weight(1f).padding(start=12.dp),color=Cyan,fontFamily=MeterFont)
+                Text(iqTime(at,source.rate)+"  ·  "+("%.1f×".format(java.util.Locale.US,scale)),Modifier.weight(1f).padding(start=12.dp),color=Cyan,fontFamily=MeterFont)
                 TextButton(onClick={locked=!locked;visible=true}) {Text(if(locked)"Unlock" else "Lock")}
                 if(!locked) TextButton(onClick=close){Text("Exit full")}
             }

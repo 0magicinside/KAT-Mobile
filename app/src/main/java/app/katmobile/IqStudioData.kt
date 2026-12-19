@@ -10,6 +10,13 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlin.math.*
 
+/** A snapshot trace with non-finite levels (a CF32 file with NaN samples) set to the trace's own
+ * floor: the app's Gson refuses NaN, so one such sample made the whole snapshot fail to save. */
+internal fun List<Float>.finiteTrace(): List<Float> {
+    val floor = filter { it.isFinite() }.minOrNull() ?: 0f
+    return map { if (it.isFinite()) it else floor }
+}
+
 internal data class StudioShot(
     val id:String = UUID.randomUUID().toString(), val title:String, val type:String,
     val created:Long = System.currentTimeMillis(), val favorite:Boolean = false,

@@ -15,15 +15,17 @@ import androidx.compose.ui.unit.*
 internal fun IqNote.tint(colors: List<Color>) = colors[noteKinds.indexOf(kind).coerceAtLeast(0)]
 
 @Composable internal fun NotePanel(notes: List<IqNote>, rate: Int, at: Long, total: Long,
-    a: Long?, b: Long?, enabled: Boolean, pause: () -> Unit, jump: (Long) -> Unit, loop:(IqNote)->Unit,
+    a: Long?, b: Long?, enabled: Boolean, editing: Int?, setEditing: (Int?) -> Unit,
+    pause: () -> Unit, jump: (Long) -> Unit, loop:(IqNote)->Unit,
     save: (List<IqNote>) -> Unit) {
     val colors = noteColors()
-    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+    // `editing` is held by IqPlayer: landscape opens fullscreen, which takes this panel out of
+    // composition, so the player keeps it to not open fullscreen over an annotation being written.
     val hasRange = a != null && b != null && a < b
     HorizontalDivider()
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("ANNOTATIONS  ·  " + notes.size, Modifier.weight(1f), color=Cyan, fontFamily=MeterFont, fontSize=13.sp)
-        TextButton(enabled=enabled && notes.size < NOTE_LIMIT, onClick={ pause(); editing=-1 }) { Text("+ Annotation") }
+        TextButton(enabled=enabled && notes.size < NOTE_LIMIT, onClick={ pause(); setEditing(-1) }) { Text("+ Annotation") }
     }
     if (notes.isEmpty()) Text("Mark the playhead or set A and B for a range.", color=Dim, fontSize=12.sp)
     if (notes.size >= NOTE_LIMIT) Text("Annotation limit reached (128).", color=Dim)
@@ -38,7 +40,7 @@ internal fun IqNote.tint(colors: List<Color>) = colors[noteKinds.indexOf(kind).c
                     maxLines=2, overflow=TextOverflow.Ellipsis)
             }
             if(note.end-note.start>1) TextButton(enabled=enabled,onClick={loop(note)}) { Text("Loop") }
-            TextButton(enabled=enabled,onClick={ pause(); editing=i }) { Text("Edit") }
+            TextButton(enabled=enabled,onClick={ pause(); setEditing(i) }) { Text("Edit") }
         }
     }
     val index = editing ?: return
@@ -50,7 +52,7 @@ internal fun IqNote.tint(colors: List<Color>) = colors[noteKinds.indexOf(kind).c
     var deleting by rememberSaveable { mutableStateOf(false) }
     val start = old?.start ?: if(range && hasRange) requireNotNull(a) else minOf(at,total-1)
     val end = old?.end ?: if(range && hasRange) requireNotNull(b) else start+1
-    AlertDialog(onDismissRequest={ editing=null },
+    AlertDialog(onDismissRequest={ setEditing(null) },
         title={ Text(if(deleting) "Delete annotation?" else if(old==null) "Add annotation" else "Edit annotation") },
         text={
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -71,12 +73,12 @@ internal fun IqNote.tint(colors: List<Color>) = colors[noteKinds.indexOf(kind).c
                 }
             }
         },
-        dismissButton={TextButton(onClick={if(deleting) deleting=false else editing=null}) { Text("Cancel") }},
+        dismissButton={TextButton(onClick={if(deleting) deleting=false else setEditing(null)}) { Text("Cancel") }},
         confirmButton={TextButton(enabled=deleting || title.isNotBlank(),onClick={
             val updated = notes.toMutableList()
             if(old!=null) updated.removeAt(index)
             if(!deleting) updated.add(IqNote(start,end,title.trim(),comment.trim(),kind))
             save(updated.sortedBy { it.start })
-            editing=null
+            setEditing(null)
         }) { Text(if(deleting) "Confirm delete" else "Save") }})
 }

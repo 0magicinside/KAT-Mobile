@@ -122,7 +122,10 @@ private fun IqFrame.image(colors: IntArray): ImageBitmap {
     var page by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     val landscape=androidx.compose.ui.platform.LocalConfiguration.current.orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    var full by rememberSaveable(landscape) { mutableStateOf(landscape) }
+    var editingNote by rememberSaveable { mutableStateOf<Int?>(null) }
+    // Rotating to landscape opens fullscreen — except over an annotation being written, which
+    // fullscreen would take out of composition and lose.
+    var full by rememberSaveable(landscape) { mutableStateOf(landscape && editingNote == null) }
     var options by remember(file) { mutableStateOf(context.readPlayerOptions()) }
     var density by remember(file) { mutableStateOf(DensitySettings(seconds=options.seconds,peak=options.peak)) }
     val palette=LocalLook.current.palette
@@ -335,7 +338,7 @@ private fun IqFrame.image(colors: IntArray): ImageBitmap {
                 }
                 if(at in marks) TextButton(onClick={updateMarks(marks-at)}) {Text("Remove bookmark")}
                 notes?.let { items ->
-                    NotePanel(items,rate,at,total,start,end,!busy,{playing=false},{
+                    NotePanel(items,rate,at,total,start,end,!busy,editingNote,{editingNote=it},{playing=false},{
                         seek(it)
                         center()
                         scope.launch { scroll.animateScrollTo(0) }
