@@ -119,6 +119,7 @@ arising from use of this software.
   Reset starts a new window. Save PNG exports the chart with frequency labels and the sampled time range.
   The display samples up to 64 FFTs per window and can miss short events.
 - **[IQ Studio](docs/iq-studio/README.md)** — open **Archive → Player → Studio**. Use these tools on saved recordings.
+- **[Signal group export](docs/iq-and-signals/signal-group-export.md)** — the `kat-signal-group-v1` ZIP that **Signals → hold a group → Export group** writes.
   - **Quick help** explains the plots, controls and export choices in the player.
   - **Player settings** remembers playback speed, timeline zoom, the persistence window and
     Peak hold across recordings and restarts. Turn remembering off for session-only changes.

@@ -67,6 +67,42 @@ class GroupExportTest {
             assertEquals(2,manifest["withRxGain"].asInt)
         }
     }
+    /** kat-signal-group-v1: pulses as signed microseconds (as .sub RAW_Data), the heard frequency
+     * beside the tuned one, the receiver, and a manifest that says what was selected. */
+    @Test fun v1RecordsAndManifestSayWhatWasExported(){
+        val row=LibraryRow("a","Known",0,433920000,1,1)
+        val capture=Capture(protocol="Known",frequency=433_900_000L,offsetHz=20412.5,source="RTL-SDR",
+            pulses=listOf(Pulse(true,412),Pulse(false,388)))
+        val output=ByteArrayOutputStream()
+        writeSignalGroup("Known",listOf(row),output,{capture},
+            GroupSelection("dates",LocalDate.of(2026,12,1),LocalDate.of(2026,12,19),ZoneId.of("Europe/Warsaw")))
+        ZipInputStream(output.toByteArray().inputStream()).use{zip->
+            zip.nextEntry
+            val record=JsonParser.parseString(zip.readBytes().decodeToString()).asJsonObject["captures"].asJsonArray[0].asJsonObject
+            assertEquals(listOf(412L,-388L),record["pulses"].asJsonArray.map{it.asLong})
+            assertEquals(433_920_000L,record["frequency"].asLong) // heard: tuned + offset, to the kHz
+            assertEquals(433_900_000L,record["tunedFrequency"].asLong)
+            assertEquals("RTL-SDR",record["source"].asString)
+            zip.nextEntry
+            val manifest=JsonParser.parseString(zip.readBytes().decodeToString()).asJsonObject
+            val selection=manifest["selection"].asJsonObject
+            assertEquals("dates",selection["mode"].asString)
+            assertEquals("2026-12-01",selection["from"].asString)
+            assertEquals("2026-12-19",selection["through"].asString)
+            assertEquals("Europe/Warsaw",selection["timeZone"].asString)
+            assertTrue(manifest["app"].asString.startsWith("KAT Mobile "))
+            assertNotNull(Instant.parse(manifest["exported"].asString))
+        }
+        // Without a selection, the manifest says "all" and no dates.
+        val all=ByteArrayOutputStream()
+        writeSignalGroup("Known",listOf(row),all,{capture})
+        ZipInputStream(all.toByteArray().inputStream()).use{zip->
+            zip.nextEntry; zip.nextEntry
+            val selection=JsonParser.parseString(zip.readBytes().decodeToString()).asJsonObject["selection"].asJsonObject
+            assertEquals("all",selection["mode"].asString)
+            assertFalse(selection.has("from"))
+        }
+    }
     @Test fun usesLocalDay(){
         val t=Instant.parse("2025-12-31T23:30:00Z").toEpochMilli()
         assertEquals(LocalDate.of(2026,1,1),groupDay(t,ZoneOffset.ofHours(1)))

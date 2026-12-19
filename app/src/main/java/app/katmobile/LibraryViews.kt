@@ -35,9 +35,11 @@ import java.util.Locale
     Column{
         val live = collection == "live"
         var pending by remember { mutableStateOf<LibraryRow?>(null) }
-        var exportRow by remember { mutableStateOf<LibraryRow?>(null) }
-        exportRow?.let { r ->
-            GroupExportDialog(r.protocol,{exportRow=null}){exportRow=null;pending=r}
+        // Saveable (the protocol, not the row): the dialog must come back if the activity is
+        // recreated while the file picker is open, or the picker's result has nowhere to go.
+        var exportProtocol by rememberSaveable { mutableStateOf<String?>(null) }
+        exportProtocol?.let { p ->
+            GroupExportDialog(p,{exportProtocol=null}){exportProtocol=null;pending=rows.firstOrNull{it.protocol==p}}
         }
         pending?.let { row ->
             AlertDialog(
@@ -74,7 +76,7 @@ import java.util.Locale
                     .combinedClickable(
                         onClick = { if(group) openGroup(r.protocol) else openRecord(r.id) },
                         onLongClickLabel = if(live) (if(group) "Export or delete group" else "Delete signal") else null,
-                        onLongClick = if(live) ({ if(group)exportRow=r else pending=r }) else null
+                        onLongClick = if(live) ({ if(group)exportProtocol=r.protocol else pending=r }) else null
                     ).padding(horizontal=12.dp,vertical=if(compact)4.dp else 10.dp)){
                     val commandKey by produceState<String?>(null,collection,r.id,r.protocol){
                         if(!group && collection=="live" && !r.protocol.equals("Unknown",true))

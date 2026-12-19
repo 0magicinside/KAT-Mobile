@@ -11,6 +11,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,9 +30,18 @@ import java.util.zip.ZipOutputStream
 internal data class ExportStats(val entries:Int, val hits:Long, val empty:Int, val withGain:Int=0)
 internal fun groupDay(time:Long,zone:ZoneId)=Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
 
+/** What a signal-group export selected, for its manifest: "all", "selected", or "dates" (records
+ * last heard from [from] through [through], local days in [zone]). */
+internal data class GroupSelection(val mode:String, val from:LocalDate?=null, val through:LocalDate?=null,
+    val zone:ZoneId=ZoneId.systemDefault()) {
+    companion object { val All=GroupSelection("all") }
+}
+
 // Use an explicit allow list. Capture can include GPS, imported metadata and decoded data.
+// kat-signal-group-v1: captures.json holds one record per saved entry, newest last-heard first;
+// manifest.json says what was selected and how to read the records (docs/iq-and-signals/signal-group-export.md).
 internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:OutputStream,
-    get:(String)->Capture?, progress:(Int)->Unit={}):ExportStats {
+    get:(String)->Capture?, selection:GroupSelection=GroupSelection.All, progress:(Int)->Unit={}):ExportStats {
     require(rows.isNotEmpty()){"No records selected"}
     var hits=0L
     var empty=0
@@ -48,7 +60,9 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
             if(c.pulses.isEmpty())empty++
             json.beginObject().name("id").value(row.id).name("protocol").value(protocol)
                 .name("time").value(c.time).name("lastHeard").value(row.heard)
-                .name("frequency").value(c.frequency).name("modulation").value(c.modulation)
+                // As .sub and .fob: the heard frequency (tuned + measured offset, to the kHz).
+                .name("frequency").value(c.heardFrequency).name("tunedFrequency").value(c.frequency)
+                .name("source").value(c.source).name("modulation").value(c.modulation)
                 .name("repeats").value(repeats.toLong())
             c.offsetHz?.takeIf{it.isFinite()}?.let{json.name("offsetHz").value(it)}
             c.rxGain?.let { gain ->
@@ -58,11 +72,9 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
                     .name("vgaDb").value(gain.vgaDb.toLong())
                     .name("amp").value(gain.amp).endObject()
             }
+            // Signed microseconds, as .sub RAW_Data: positive while high, negative while low.
             json.name("pulses").beginArray()
-            for(pulse in c.pulses){
-                json.beginObject().name("level").value(pulse.level)
-                    .name("duration_us").value(pulse.duration_us.toLong()).endObject()
-            }
+            for(pulse in c.pulses)json.value(if(pulse.level)pulse.duration_us.toLong() else -pulse.duration_us.toLong())
             json.endArray().endObject()
             if(i%10==0 || i==rows.lastIndex)progress(i+1)
         }
@@ -70,11 +82,21 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
         json.flush()
         zip.closeEntry()
         zip.putNextEntry(ZipEntry("manifest.json"))
+        val chosen=buildMap<String,Any> {
+            put("mode",selection.mode)
+            selection.from?.let{put("from",it.toString())}
+            selection.through?.let{put("through",it.toString())}
+            if(selection.mode=="dates"){put("by","last heard");put("timeZone",selection.zone.id)}
+        }
         zip.write(StateFormat.gson.toJson(mapOf("format" to "kat-signal-group-v1","protocol" to protocol,
+            "exported" to Instant.now().toString(),"app" to "KAT Mobile ${BuildConfig.VERSION_NAME}",
+            "selection" to chosen,"order" to "last heard, newest first",
             "entries" to rows.size,"receptions" to hits,"withoutPulses" to empty,
             "withRxGain" to withGain,"withoutRxGain" to rows.size-withGain,
-            "units" to "Hz, microseconds, Unix milliseconds","dateFilter" to "last heard",
-            "notes" to "One record per saved entry. Repeats may share a waveform. rxGain describes the saved HackRF waveform (LNA/VGA in dB, AMP on/off). Absent when unavailable. No IQ, GPS or decoded fields."
+            "units" to "Hz, microseconds, Unix milliseconds",
+            "frequency" to "Heard frequency (tuned + measured offset, to the kHz), as in .sub and .fob; tunedFrequency is the receiver's.",
+            "pulses" to "Signed microseconds, as .sub RAW_Data: positive while high, negative while low.",
+            "notes" to "One record per saved entry. Repeats may share a waveform. source is the receiver (HackRF, RTL-SDR, Flipper, an import). rxGain describes the saved HackRF waveform (LNA/VGA in dB, AMP on/off) and is absent when unavailable, e.g. for other receivers. No IQ, GPS or decoded fields."
         )).toByteArray())
         zip.closeEntry()
     }
@@ -82,7 +104,8 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
 }
 
 @Composable internal fun ExportGroupButton(protocol:String){
-    var show by remember(protocol){mutableStateOf(false)}
+    // Saveable: the dialog must come back if the activity is recreated while the picker is open.
+    var show by rememberSaveable(protocol){mutableStateOf(false)}
     TextButton({show=true},Modifier.testTag("export-group")){
         Icon(Icons.Outlined.FileDownload,null,Modifier.size(17.dp))
         Spacer(Modifier.width(5.dp))
@@ -98,10 +121,15 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
     val zone=remember{ZoneId.systemDefault()}
     val fmt=remember{DateTimeFormatter.ofPattern("dd MMM yyyy · HH:mm:ss")}
     var rows by remember{mutableStateOf<List<LibraryRow>?>(null)}
-    var mode by remember{mutableIntStateOf(0)}
-    var start by remember{mutableStateOf(LocalDate.now(zone))}
-    var end by remember{mutableStateOf(start)}
-    val selected=remember{mutableStateMapOf<String,Boolean>()}
+    // The selection is saveable: an export finished after the activity was recreated (dark mode, a
+    // resize, low memory) must write what was chosen, not fall back to "All".
+    var mode by rememberSaveable{mutableIntStateOf(0)}
+    var start by rememberSaveable{mutableStateOf(LocalDate.now(zone))}
+    var end by rememberSaveable{mutableStateOf(start)}
+    var datesFromData by rememberSaveable{mutableStateOf(false)}
+    val selected=rememberSaveable(saver=listSaver<SnapshotStateMap<String,Boolean>,String>(
+        {it.keys.toList()},{ids->mutableStateMapOf<String,Boolean>().apply{ids.forEach{put(it,true)}}})){mutableStateMapOf()}
+    var pendingUri by rememberSaveable{mutableStateOf<String?>(null)}
     var guide by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
     var result by remember{mutableStateOf<ExportStats?>(null)}
@@ -110,8 +138,11 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
     LaunchedEffect(protocol){
         try{
             val all=withContext(Dispatchers.IO){db.rows("live","",protocol,false,Int.MAX_VALUE)}
-            all.lastOrNull()?.let{start=groupDay(it.heard,zone)}
-            all.firstOrNull()?.let{end=groupDay(it.heard,zone)}
+            if(!datesFromData){
+                all.lastOrNull()?.let{start=groupDay(it.heard,zone)}
+                all.firstOrNull()?.let{end=groupDay(it.heard,zone)}
+                datesFromData=true
+            }
             rows=all
         }catch(e:Exception){error=e.message ?: "Cannot read library"}
     }
@@ -119,20 +150,39 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
         if(mode!=2)rows.orEmpty() else rows.orEmpty().filter{groupDay(it.heard,zone) in start..end}
     }
     val count=if(mode==1)selected.size else filtered.size
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->
-        if(uri==null)return@rememberLauncherForActivityResult
+    fun export(uri:android.net.Uri){
         val chosen=if(mode==1)filtered.filter{selected.containsKey(it.id)} else filtered
+        val selection=when(mode){1->GroupSelection("selected");2->GroupSelection("dates",start,end,zone);else->GroupSelection.All}
         busy=true;done=0;error=""
         scope.launch {
+            var saved=false
             try{
                 result=withContext(Dispatchers.IO){
-                    val output=checkNotNull(context.contentResolver.openOutputStream(uri,"wt")){"Cannot open destination"}
-                    writeSignalGroup(protocol,chosen,output,{id->ensureActive();db.get(id)}){done=it}
+                    checkNotNull(context.contentResolver.openOutputStream(uri,"wt")){"Cannot open destination"}.use{output->
+                        writeSignalGroup(protocol,chosen,output,{id->ensureActive();db.get(id)},selection){done=it}
+                    }
                 }
+                saved=true
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){error="Export incomplete. Discard this ZIP. "+(e.message ?: "Check storage.")}
-            finally{busy=false}
+            catch(e:Exception){error="Export failed; nothing was saved. "+(e.message ?: "Check storage.")}
+            finally{
+                busy=false
+                // A failed or interrupted export (the vault locking, the dialog closing) leaves a
+                // truncated ZIP: remove it, even while cancelled.
+                if(!saved)withContext(NonCancellable+Dispatchers.IO){
+                    runCatching{android.provider.DocumentsContract.deleteDocument(context.contentResolver,uri)}
+                }
+            }
         }
+    }
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->
+        if(uri==null)return@rememberLauncherForActivityResult
+        // After a recreation the result can arrive before the library rows are read again.
+        if(rows==null)pendingUri=uri.toString() else export(uri)
+    }
+    LaunchedEffect(rows,pendingUri){
+        val uri=pendingUri
+        if(rows!=null && uri!=null){pendingUri=null;export(android.net.Uri.parse(uri))}
     }
     fun date(current:LocalDate,update:(LocalDate)->Unit){
         DatePickerDialog(context,{_,y,m,d->update(LocalDate.of(y,m+1,d))},
@@ -206,7 +256,7 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
 
 @Composable internal fun GroupExportGuide(){
         Text("In Signals, hold a protocol group or open it and tap Export group. This works for Unknown too. If groups are hidden, enable Group by protocol in Display. All reads the entire visible group from the Signals library, including entries beyond Show more and the recent session limit. Select lets you mark individual entries. Dates uses the last reception of each entry, including both local dates.")
-        Text("Stop RX first for a stable set. Export ZIP opens the Android file picker. Keep the screen open until ZIP saved. The archive contains captures.json and manifest.json for offline analysis. Each entry has its stored pulse train if available, frequency, modulation, timestamps and repeat count. Merged repeats may share one waveform. No GPS, decoded fields or IQ samples are included. Waveforms and times may still be sensitive. Export recent session remains separate and ignores the protocol filter.")
+        Text("Stop RX first for a stable set. Export ZIP opens the Android file picker. Keep the screen open until ZIP saved. The archive contains captures.json and manifest.json for offline analysis. Each entry has its stored pulse train if available, frequency, the receiver it came from, modulation, timestamps and repeat count. Merged repeats may share one waveform. No GPS, decoded fields or IQ samples are included. Waveforms and times may still be sensitive. Export recent session remains separate and ignores the protocol filter.")
         Text("New HackRF recordings include rxGain with LNA and VGA in dB and AMP on or off. It describes the saved waveform, even if later repeats used different gains. Older entries and other receivers may lack this field. Check manifest.json for coverage. Missing gain does not mean zero or AMP off.")
         Text("For full IQ samples, use Record IQ and share the recording from Archive. The group ZIP is for analysis, not session restore.")
 }
