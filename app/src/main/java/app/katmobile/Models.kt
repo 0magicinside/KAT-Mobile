@@ -30,7 +30,8 @@ data class RadioSettings(
     val flipperFm:Boolean=false, val flipperAmPreset:String="AM650", val flipperFmPreset:String="FM238",
     val iqRecordingFormat: RecordingFormat = RecordingFormat.ORIGINAL,
     val iqZipForTransfer:Boolean=false, val iqSaveSigmf:Boolean=false, val iqPreSeconds:Int=0, val iqAuto:Boolean=false, val iqTriggerDb:Int=-24,
-    val iqQuietMs:Int=500, val iqPrefix:String="autoiq"
+    val iqQuietMs:Int=500, val iqPrefix:String="autoiq",
+    val hopGains:List<HopGain> = emptyList()
 ) {
     fun frequencies()=hopFrequencies.split(',').filter{it.isNotBlank()}.map{mhz(it)}.also{require(it.size in 1..32)}
     fun validate(){
@@ -42,7 +43,10 @@ data class RadioSettings(
         require(flipperPeakDbm in -100..-30){"Flipper peak threshold must be −100 to −30 dBm"}
         require(iqPreSeconds in 0..5 && iqTriggerDb in -60..0 && iqQuietMs in 100..3000)
         require(iqPrefix.matches(Regex("[A-Za-z0-9-]{1,24}"))) { "Use 1–24 letters, digits or hyphens for the IQ filename prefix" }
-        frequencies();require(hopDwellMs in 250..30000)
+        if(hopping || hopFrequencies.isNotBlank())frequencies()
+        require(hopGains.size<=32 && hopGains.distinctBy{it.hz}.size==hopGains.size)
+        hopGains.forEach{require(it.hz in 1_000_000L..6_000_000_000L);it.gain.validate()}
+        require(hopDwellMs in 250..30000){"Time per frequency must be 250–30000 ms"}
         require(thresholdDb in 3..40&&minimumPulseUs in 4..1000&&burstGapUs in 1000..200000)
         require(maxCaptures in 10..2000&&recordingQuotaMb in 100..100000&&fontSize in 10..22)
         require(txVga in 0..47){"TX gain: 0–47 dB"}
@@ -147,7 +151,7 @@ data class RadioStatus(val running:Boolean=false,val device:String="No device",v
     val bytes:Long=0,val bytesPerSecond:Long=0,val gaps:Long=0,val powerDb:Float=-100f,
     val flipperRxRadio:String="",
     /** The preset a Flipper receives with ("AM650", "F4", "AM650 + F4" in Dual RX, "AM": the firmware's own); "" when no Flipper receives. */
-    val flipperPreset:String="",val usbRxStartedMs:Long=0,val rxUpdateMs:Long=0,val usbPulseActivity:List<PulseActivitySample> = emptyList(),
+    val appliedRxGain:RxGain?=null,val flipperPreset:String="",val usbRxStartedMs:Long=0,val rxUpdateMs:Long=0,val usbPulseActivity:List<PulseActivitySample> = emptyList(),
     val rssiHistory:List<Int> = emptyList(),val spectrum:List<Float> = emptyList(),val spectrumCenter:Long=0L,val iqArmed:Boolean=false,val iqPeakDbfs:Double?=null,val recording:String="",val recordingBytes:Long=0,val transmitting:Boolean=false)
 
 object StateFormat {

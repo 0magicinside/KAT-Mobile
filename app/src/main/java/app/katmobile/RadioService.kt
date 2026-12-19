@@ -307,9 +307,16 @@ class RadioService:Service() {
                     activeIqFormat=iqFormat
                     val hopFrequencies=if(s.hopping)s.frequencies()else emptyList()
                     lastFrequency=hopFrequencies.firstOrNull()?:s.frequency
-                    val center=Wire.liveCenter(lastFrequency,usbRate);usb.configure(s,center)
-                    engine=ReceivePipeline(s.copy(sampleRate=usbRate,frequency=lastFrequency),(lastFrequency-center).toDouble(),iqFormat,usb.kind.label,Hub::add)
-                    Hub.status.value=Hub.status.value.copy(radioKind=usb.kind,usbRxStartedMs=SystemClock.elapsedRealtime(),activeSampleRate=usbRate,firmware=usb.description,frequency=lastFrequency,hopIndex=if(s.hopping)1 else 0,hopTotal=hopFrequencies.size,hopSwitches=0,message="Reception is active")
+                    var applied=if(s.hopping && usb is HackRfUsb)s.gainFor(lastFrequency) else s.rxGain()
+                    val center=Wire.liveCenter(lastFrequency,usbRate)
+                    usb.configure(s.withGain(applied),center)
+                    if(s.hopping)HopLog.clear()
+                    fun received(c:Capture){
+                        Hub.add(c)
+                        if(s.hopping)HopLog.add(c)
+                    }
+                    engine=ReceivePipeline(s.copy(sampleRate=usbRate,frequency=lastFrequency),(lastFrequency-center).toDouble(),iqFormat,usb.kind.label,::received)
+                    Hub.status.value=Hub.status.value.copy(radioKind=usb.kind,usbRxStartedMs=SystemClock.elapsedRealtime(),activeSampleRate=usbRate,firmware=usb.description,frequency=lastFrequency,hopIndex=if(s.hopping)1 else 0,hopTotal=hopFrequencies.size,appliedRxGain=if(usb is HackRfUsb)applied else null,hopSwitches=0,message="Reception is active")
                     Hub.log("${usb.kind.label} USB RX opened · ${usb.description} · $usbRate S/s · ${iqFormat.label} · KAT LO $center Hz")
                     bytes=0L;var intervalBytes=0L;var refresh=SystemClock.elapsedRealtime()
                     val pendingFrequency=java.util.concurrent.atomic.AtomicReference<Long?>(null)
@@ -324,9 +331,13 @@ class RadioService:Service() {
                                     val nextFrequency=hop.frequency
                                     val nextCenter=Wire.liveCenter(nextFrequency,usbRate)
                                     // The hardware timer does not wait for IQ or a detected signal.
-                                    usb.tune(nextCenter)
+                                    if(usb is HackRfUsb){
+                                        val next=s.gainFor(nextFrequency)
+                                        usb.hopTo(nextCenter,applied,next)
+                                        applied=next
+                                    }else usb.tune(nextCenter)
                                     pendingFrequency.set(nextFrequency)
-                                    Hub.status.update{it.copy(frequency=nextFrequency,hopIndex=hop.index+1,hopTotal=hop.frequencies.size,hopSwitches=hop.switches)}
+                                    Hub.status.update{it.copy(frequency=nextFrequency,appliedRxGain=if(usb is HackRfUsb)applied else null,hopIndex=hop.index+1,hopTotal=hop.frequencies.size,hopSwitches=hop.switches)}
                                 }finally{switching.set(false)}
                             }
                         }else null
@@ -352,7 +363,7 @@ class RadioService:Service() {
                                     synchronized(fileLock){history?.clear()}
                                     displayWindow.clear()
                                     val targetCenter=Wire.liveCenter(target,usbRate)
-                                    engine=ReceivePipeline(s.copy(sampleRate=usbRate,frequency=target),(target-targetCenter).toDouble(),iqFormat,usb.kind.label,Hub::add)
+                                    engine=ReceivePipeline(s.copy(sampleRate=usbRate,frequency=target),(target-targetCenter).toDouble(),iqFormat,usb.kind.label,::received)
                                 }
                                 if(switching.get()||!usb.isCurrentGeneration(generation))return@receive
                                 bytes+=n;intervalBytes+=n

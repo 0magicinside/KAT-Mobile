@@ -31,6 +31,15 @@ class HackRfUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
         check(result==c.data.size&&(!c.input||c.request !in listOf(19,20,21)||c.data[0].toInt()!=0)){"HackRF request ${c.request} rejected ($result)"}
     }
     override fun configure(s:RadioSettings,center:Long){Wire.configuration(s).map{if(it.request==16)Wire.frequency(center)else it}.forEach(::control)}
+    fun hopTo(center:Long,from:RxGain,to:RxGain){
+        // Disable the RF stage before retuning, enable it only after the new gain is set.
+        if(from.amp && !to.amp)control(Control(false,17,0))
+        control(Wire.frequency(center))
+        if(from.lna!=to.lna)control(Control(true,19,index=to.lna,data=ByteArray(1)))
+        if(from.vga!=to.vga)control(Control(true,20,index=to.vga,data=ByteArray(1)))
+        if(!from.amp && to.amp)control(Control(false,17,1))
+        tuneGeneration++
+    }
     override fun tune(hz:Long){control(Wire.frequency(hz));tuneGeneration++}
     override fun isCurrentGeneration(generation:Long)=generation==tuneGeneration
     override fun read(hopping:Boolean,consume:(ByteArray,Int,Long)->Unit){

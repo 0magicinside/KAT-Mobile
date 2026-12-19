@@ -597,6 +597,12 @@ class MainActivity:ComponentActivity(){
     val displayContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val displayPrefs = remember(displayContext) { LocalDisplayPreferences(displayContext) }
     var hideCharts by remember { mutableStateOf(displayPrefs.hidden) }
+    val liveHop=s.hopping && status.running && status.hopTotal>1 &&
+        (status.radioKind==RadioKind.HACKRF || status.radioKind==RadioKind.RTLSDR)
+    val hopTraces=rememberHopTraces(status,liveHop && !hideCharts,peakHold)
+    val currentTrace=hopTraces[status.frequency]
+    val chartStatus=if(liveHop)status.copy(spectrum=if(status.hopReady())status.spectrum else emptyList(),
+        spectrumCenter=Wire.liveCenter(status.frequency,status.activeSampleRate)) else status
     val lastKnown by Hub.lastRecognized.collectAsStateWithLifecycle()
     val pocketTuning=tab==5 && bluetooth && pocketChoice!=null && PocketBle.standalone
     var savedDual by remember { mutableStateOf(false) }
@@ -612,7 +618,7 @@ class MainActivity:ComponentActivity(){
             return
         }
         if(pocketTuning && (btReady || status.running)) PocketBle.tune(hz)
-        else if(!status.running) Hub.configure(s.copy(frequency=hz))
+        else if(!status.running) Hub.configure(s.copy(frequency=hz,hopping=if(tab==0 && !pocketActive)false else s.hopping))
         else Hub.manualTune.set(hz)
     }
     var showFavorites by rememberSaveable{mutableStateOf(false)}
@@ -625,7 +631,12 @@ class MainActivity:ComponentActivity(){
             }}
         }},confirmButton={TextButton(onClick={showFavorites=false;pickFrequency=true}){Text("Manage frequencies")}},
         dismissButton={TextButton(onClick={showFavorites=false}){Text("Close")}})
-    if(pickFrequency)FrequencyPicker(if(status.running)status.frequency else s.frequency,{pickFrequency=false}){hz->
+    if(pickFrequency)FrequencyPicker(if(status.running)status.frequency else s.frequency,{pickFrequency=false},
+        startSingle=if(tab==0 && !status.running && !pocketActive && canTune)({hz:Long->
+            tuneTo(hz)
+            pickFrequency=false
+            start()
+        }) else null){hz->
         tuneTo(hz)
         pickFrequency=false
     }
@@ -768,12 +779,26 @@ class MainActivity:ComponentActivity(){
                             }else{
                                 "${s.sampleRate/1_000_000} MS/s   LNA ${s.lna}   VGA ${s.vga}   AMP ${if(s.amp)"ON"else"OFF"}"
                             }
-                            Frame(radioTitle, action = {
-                                LabButton(enabled = !status.running && !status.transmitting && !offline && !pocketActive) { lab = true }
-                            }){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
-                            Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+(if(status.radioKind==RadioKind.FLIPPER) size(usbRate)+"/s" else flowRate(usbRate)) else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
+                            Frame(radioTitle,action={
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                                    LabButton(enabled = !status.running && !status.transmitting && !offline && !pocketActive) { lab = true }
+                                    if(!pocketActive && parallelHomeEnabled()) ParallelEntry(!status.running && !offline && !status.transmitting,
+                                        startHop=start){selected=it}
+                                }
+                            }){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.testTag("radio-frequency").clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
+                            if(!status.running && !pocketActive && !offline && status.radioKind!=RadioKind.RTLSDR){
+                                GainBar(s,if(s.hopping)s.frequencies() else emptyList(),!status.transmitting){Hub.configure(it)}
+                            }else Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+(if(status.radioKind==RadioKind.FLIPPER) size(usbRate)+"/s" else flowRate(usbRate)) else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
+                            if(!status.running && !pocketActive && !offline){
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    FilterChip(!s.hopping,{Hub.configure(s.copy(hopping=false))},{Text("Single RX")},Modifier.weight(1f),enabled=!status.transmitting)
+                                    FilterChip(s.hopping,{Hub.configure(s.copy(hopping=true))},{Text("HOP")},Modifier.weight(1f),enabled=!status.transmitting && s.hopFrequencies.isNotBlank())
+                                }
+                                if(s.hopFrequencies.isBlank())Text("Set frequencies in Dual / Triple or Settings to enable HOP.",color=Dim,fontSize=12.sp)
+                                if(s.hopping)Text(s.frequencies().joinToString(" → "){mhzLabel(it)}+" MHz",fontSize=12.sp,color=Cyan,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                                Button(onClick={if(status.running)stopReceiver() else start()},enabled=!offline&&!status.transmitting){Icon(if(status.running)Icons.Outlined.Stop else Icons.Outlined.PlayArrow,null);Text(if(pocketActive||status.running)"Stop RX"else"Start RX")}
+                                Button(onClick={if(status.running)stopReceiver() else start()},enabled=!offline&&!status.transmitting){Icon(if(status.running)Icons.Outlined.Stop else Icons.Outlined.PlayArrow,null);Text(if(pocketActive||status.running)"Stop RX" else if(s.hopping)"Start HOP" else "Start RX")}
                                 OutlinedButton(onClick={RadioService.action(context,"RECORD")},enabled=status.running&&status.radioKind!=RadioKind.FLIPPER){Icon(if(status.recording.isNotBlank())Icons.Outlined.StopCircle else Icons.Outlined.FiberManualRecord,null);Text(if(status.iqArmed)"Disarm Auto IQ" else if(status.recording.isNotBlank())"Stop IQ" else if(s.iqAuto)"Arm Auto IQ" else "Record IQ")}
                             }
                             finishedIq?.takeIf { it.exists() && status.recording.isBlank() }?.let { file ->
@@ -784,6 +809,9 @@ class MainActivity:ComponentActivity(){
                                 Text("Peak %.1f dBFS · threshold %d dBFS".format(Locale.US,peak,s.iqTriggerDb),color=Dim,fontFamily=MeterFont,fontSize=12.sp)
                             }
                             if(s.hopping)Text(if(status.running)"HOP ${status.hopIndex}/${status.hopTotal} · ${s.hopDwellMs} ms · ${status.hopSwitches} switches"else"HOP ready · ${s.hopDwellMs} ms per frequency",color=Green,fontFamily=MeterFont,fontSize=12.sp)
+                            if(liveHop || (s.hopping && !status.running && !pocketActive && !offline))HopMonitor(s,status,hopTraces){hit->
+                                selected=captures.lastOrNull{it.id==hit.id} ?: captures.lastOrNull{it.frequency==hit.frequency && it.source==hit.source && it.identity==hit.identity} ?: hit
+                            }
                             if(!status.running&&!offline){
                                 val description = book.summary(flipper = false)
                                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -810,15 +838,18 @@ class MainActivity:ComponentActivity(){
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(if(pocketActive)status.flipperPreset.ifBlank{"AM650"} else "${"%.1f".format(status.powerDb)} dBFS",color=Green,fontFamily=MeterFont);Text(if(pocketActive)size(status.bytes)+" pulses received" else (if(status.radioKind==RadioKind.FLIPPER) size(usbRate)+"/s" else flowRate(usbRate)),color=Dim,fontFamily=MeterFont,fontSize=12.sp)}}}
                     }
                     Tile.Spectrum -> {
-                        if (!hideCharts) workspaceItem(deck, tile) { Frame("SPECTRUM") {
+                        if (!hideCharts) workspaceItem(deck, tile) { Frame(if(liveHop)"SPECTRUM · "+frequency(status.frequency) else "SPECTRUM") {
                             if(status.running&&status.radioKind==RadioKind.FLIPPER){
                                 latestReception?.let{c->ResizePlot("Pulses",look.height,80,320,{update(look.copy(height=it))}){m->PulsePlot(c,m)}}?:Text("Waiting for pulses",color=Dim)
-                            }else SpectrumPlot(status,if(status.running||offline)status.activeSampleRate else s.sampleRate,peakHold,{peakHold=!peakHold},canTune,::tuneTo,if(status.running)lastKnown else null, showWaterfall = false)
+                            }else SpectrumPlot(chartStatus,if(status.running||offline)status.activeSampleRate else s.sampleRate,peakHold,{peakHold=!peakHold},canTune,::tuneTo,if(status.running)lastKnown else null, showWaterfall = false,hopPeak=if(liveHop)currentTrace?.peak else null)
                         } }
                     }
                     Tile.Waterfall -> {
                         if (!hideCharts && !(status.running && status.radioKind == RadioKind.FLIPPER)) workspaceItem(deck, tile) {
-                            Frame("WATERFALL") { WaterfallPlot(status, if(status.running || offline) status.activeSampleRate else s.sampleRate) }
+                            Frame(if(liveHop)"WATERFALL · "+frequency(status.frequency) else "WATERFALL") {
+                                WaterfallPlot(chartStatus, if(status.running || offline) status.activeSampleRate else s.sampleRate,
+                                    if(liveHop)currentTrace?.rows.orEmpty() else null)
+                            }
                         }
                     }
                     Tile.Shortcuts -> workspaceItem(deck, tile) {
@@ -1024,7 +1055,7 @@ class MainActivity:ComponentActivity(){
             }
             2->Archive(status, { playerPath = it }, {gallery=true}) { file, share -> shareRecording = share; recordingSheet = file.path }
             4->AboutPage{updateCheck++}
-            3->Settings(s,status.running||offline,{import.launch(arrayOf("*/*"))},probeFlipper,{updateCheck++},autoFap,{autoFap=it; fapPrefs.edit().putBoolean("auto",it).apply()}){quick=true}
+            3->Settings(s,status.running||offline,{selected=it},{import.launch(arrayOf("*/*"))},probeFlipper,{updateCheck++},autoFap,{autoFap=it; fapPrefs.edit().putBoolean("auto",it).apply()}){quick=true}
         } } }
         if(wide&&tab==0)Column(Modifier.width(310.dp).fillMaxHeight()){
             Text("LIVE CAPTURES",color=Cyan,fontFamily=MeterFont,fontSize=12.sp,modifier=Modifier.padding(bottom=12.dp))
@@ -1154,13 +1185,13 @@ internal fun captureChannel(c:Capture):String{
     }
 }
 
-@Composable private fun SpectrumPlot(status:RadioStatus,rate:Int,hold:Boolean,toggle:()->Unit,canTune:Boolean,tune:(Long)->Unit,lastKnown:Capture?,showWaterfall:Boolean=true){
+@Composable private fun SpectrumPlot(status:RadioStatus,rate:Int,hold:Boolean,toggle:()->Unit,canTune:Boolean,tune:(Long)->Unit,lastKnown:Capture?,showWaterfall:Boolean=true,hopPeak:List<Float>?=null){
     val bins=status.spectrum
     val centerHz=status.spectrumCenter
     var marker by remember(centerHz,rate){mutableIntStateOf(-1)}
     var peaks by remember(centerHz,rate,hold,status.running){mutableStateOf(emptyList<Float>())}
     LaunchedEffect(bins,hold,centerHz,rate){if(hold&&bins.isNotEmpty())peaks=if(peaks.size!=bins.size)bins else bins.mapIndexed{i,v->max(v,peaks[i])}}
-    val shown=if(hold&&peaks.size==bins.size)peaks else bins
+    val shown=if(hold && hopPeak!=null && hopPeak.size==bins.size)hopPeak else if(hold&&peaks.size==bins.size)peaks else bins
     val hit=lastKnown?.takeIf{it.frequency==status.frequency && it.offsetHz?.isFinite()==true && bins.isNotEmpty() && kotlin.math.abs(it.heardFrequency-centerHz)<=rate/2}
     val markedHz=if(marker in bins.indices)centerHz+((marker+.5)/bins.size-.5).times(rate).roundToLong() else 0L
     Row(verticalAlignment=Alignment.CenterVertically){Text(if(hold)"PEAK HOLD" else "LIVE TRACE",color=Cyan,modifier=Modifier.weight(1f),fontFamily=MeterFont,fontSize=11.sp);TextButton(onClick=toggle){Text(if(hold)"Show live" else "Peak hold")}}
@@ -1187,14 +1218,14 @@ internal fun captureChannel(c:Capture):String{
     if (showWaterfall) WaterfallPlot(status,rate)
 }
 
-@Composable private fun WaterfallPlot(status: RadioStatus, rate: Int) {
+@Composable private fun WaterfallPlot(status: RadioStatus, rate: Int, hopRows:List<List<Float>>?=null) {
     val appearance = LocalLook.current
     val update = LocalUpdate.current
     val centerHz = status.spectrumCenter
     var history by remember(centerHz,rate,status.running){mutableStateOf<List<List<Float>>>(emptyList())}
-    LaunchedEffect(status.spectrum,status.frequency){if(status.running&&status.spectrum.isNotEmpty())history=(listOf(status.spectrum)+history).take(32)}
+    LaunchedEffect(status.spectrum,status.frequency){if(hopRows==null&&status.running&&status.spectrum.isNotEmpty())history=(listOf(status.spectrum)+history).take(32)}
     ResizePlot("Waterfall",appearance.waterfall,32,200,{update(appearance.copy(waterfall=it))}){m->Canvas(m.background(Bg)){
-        history.forEachIndexed{row,bins->bins.forEachIndexed{col,v->val t=((v+85)/75).coerceIn(0f,1f)
+        (hopRows?:history).forEachIndexed{row,bins->bins.forEachIndexed{col,v->val t=((v+85)/75).coerceIn(0f,1f)
             val color=waterColor(appearance.palette,t)
             drawRect(color,Offset(col.toFloat()/bins.size*size.width,row.toFloat()/32*size.height),androidx.compose.ui.geometry.Size(size.width/bins.size+1,size.height/32+1))
         }}
@@ -1202,12 +1233,12 @@ internal fun captureChannel(c:Capture):String{
     }
 }
 
-@Composable private fun Settings(s:RadioSettings,running:Boolean,import:()->Unit,probeFlipper:()->Unit,checkUpdate:()->Unit,autoFap:Boolean,setAutoFap:(Boolean)->Unit,appearance:()->Unit){
+@Composable private fun Settings(s:RadioSettings,running:Boolean,openSignal:(Capture)->Unit,import:()->Unit,probeFlipper:()->Unit,checkUpdate:()->Unit,autoFap:Boolean,setAutoFap:(Boolean)->Unit,appearance:()->Unit){
     var edit by remember(s){mutableStateOf(s)}
     var frequency by remember(s){mutableStateOf((s.frequency/1e6).toString())}
     var catalog by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
-    fun save(){try{val next=edit.copy(frequency=RadioSettings.mhz(frequency));Hub.configure(next);Hub.notice.value="Settings saved"}catch(e:Exception){Hub.notice.value=e.message?:"Check settings"}}
+    fun save(){try{val next=edit.withHopList(edit.hopFrequencies).copy(frequency=RadioSettings.mhz(frequency));Hub.configure(next);Hub.notice.value="Settings saved"}catch(e:Exception){Hub.notice.value=e.message?:"Check settings"}}
     val look=LocalLook.current;val update=LocalUpdate.current
     var search by rememberSaveable{mutableStateOf("")}
     val modern = !LocalStyle.current.classic
@@ -1227,7 +1258,7 @@ internal fun captureChannel(c:Capture):String{
     val appearanceStyle = LocalStyle.current
     var reset by rememberSaveable{mutableStateOf(false)}
     LaunchedEffect(edit,frequency,look.auto,running){
-        if(look.auto&&!running){delay(650);runCatching{val next=edit.copy(frequency=RadioSettings.mhz(frequency));if(next!=s)Hub.configure(next)}}
+        if(look.auto&&!running){delay(650);runCatching{val next=edit.withHopList(edit.hopFrequencies).copy(frequency=RadioSettings.mhz(frequency));if(next!=s)Hub.configure(next)}}
     }
     if(reset)AlertDialog(onDismissRequest={reset=false},title={Text("Restore default settings?")},text={Text("Are you sure? This restores radio, appearance and alert settings. Your captures and recordings are kept.")},confirmButton={TextButton(onClick={val defaults=RadioSettings();Hub.configure(defaults);edit=defaults;frequency=(defaults.frequency/1e6).toString();appearanceStyle.select(Finish.Cyber);appearanceStyle.reduce(false);update(Appearance());reset=false}){Text("Restore defaults")}},dismissButton={TextButton(onClick={reset=false}){Text("Cancel")}})
     if(catalog)ProtocolCatalog{catalog=false}
@@ -1262,7 +1293,7 @@ internal fun captureChannel(c:Capture):String{
         if(matches("IQ RECORDING format original c16 cf32 quota storage sigmf zip share export auto peak threshold pre-roll name"))item{Frame("IQ RECORDING"){
             Choice("Recording format",edit.iqRecordingFormat.label,RecordingFormat.entries.map { it.label },!running){ label ->
                 edit = edit.copy(iqRecordingFormat = RecordingFormat.entries.first { it.label == label })
-                if (look.auto) runCatching { Hub.configure(edit.copy(frequency=RadioSettings.mhz(frequency))) }
+                if (look.auto) runCatching { Hub.configure(edit.withHopList(edit.hopFrequencies).copy(frequency=RadioSettings.mhz(frequency))) }
                     .onFailure { Hub.notice.value = it.message ?: "Check settings" }
             }
             Text(when(edit.iqRecordingFormat) {
@@ -1286,7 +1317,7 @@ internal fun captureChannel(c:Capture):String{
             OutlinedTextField(edit.iqPrefix,{ if(it.length<=24 && it.all { c -> c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c=='-' }) edit=edit.copy(iqPrefix=it) },enabled=!running,singleLine=true,label={Text("Filename prefix")})
             NumberField("IQ quota (MB)",edit.recordingQuotaMb,!running){edit=edit.copy(recordingQuotaMb=it)}
         }}
-        if(matches("RADIO frequency gain lna vga amp sample rate bandwidth demodulation"))item{Frame("RADIO"){OutlinedTextField(frequency,{frequency=it},label={Text("Frequency (MHz)")},enabled=!running,singleLine=true,modifier=Modifier.fillMaxWidth());Choice("Sample rate",edit.sampleRate.toString(),listOf(2_000_000,4_000_000,8_000_000,10_000_000,16_000_000,20_000_000).map{it.toString()},!running){value->val rate=value.toInt();edit=edit.copy(sampleRate=rate,bandwidth=edit.bandwidth.coerceAtMost(Wire.bandwidths.last{it<=rate}))};Choice("LNA gain (dB)",edit.lna.toString(),(0..40 step 8).map{it.toString()},!running){edit=edit.copy(lna=it.toInt())};Choice("VGA gain (dB)",edit.vga.toString(),(0..62 step 2).map{it.toString()},!running){edit=edit.copy(vga=it.toInt())};Toggle("RF amplifier (AMP)",edit.amp,!running){edit=edit.copy(amp=it)};Choice("Filter bandwidth",edit.bandwidth.toString(),Wire.bandwidths.filter{it<=edit.sampleRate}.map{it.toString()},!running){edit=edit.copy(bandwidth=it.toInt())};Choice("Demodulation",edit.modulation,listOf("AM","FM"),!running){edit=edit.copy(modulation=it)}}}
+        if(matches("RADIO frequency gain lna vga amp sample rate bandwidth demodulation"))item{Frame("RADIO"){OutlinedTextField(frequency,{frequency=it},label={Text("Frequency (MHz)")},enabled=!running,singleLine=true,modifier=Modifier.fillMaxWidth());Choice("Sample rate",edit.sampleRate.toString(),listOf(2_000_000,4_000_000,8_000_000,10_000_000,16_000_000,20_000_000).map{it.toString()},!running){value->val rate=value.toInt();edit=edit.copy(sampleRate=rate,bandwidth=edit.bandwidth.coerceAtMost(Wire.bandwidths.last{it<=rate}))};GainBar(edit,runCatching{edit.frequencies()}.getOrDefault(emptyList()),!running){edit=it};Choice("Filter bandwidth",edit.bandwidth.toString(),Wire.bandwidths.filter{it<=edit.sampleRate}.map{it.toString()},!running){edit=edit.copy(bandwidth=it.toInt())};Choice("Demodulation",edit.modulation,listOf("AM","FM"),!running){edit=edit.copy(modulation=it)}}}
         if(matches("RTL-SDR (RX ONLY) gain ppm bias tee rate"))item{Frame("RTL-SDR (RX ONLY)",Modifier.testTag("rtlsdr-settings")){
             Choice("RTL-SDR sample rate",edit.rtlSampleRate.toString(),RtlSdrUsb.SAMPLE_RATES.map{it.toString()},!running){edit=edit.copy(rtlSampleRate=it.toInt())}
             Toggle("Auto tuner gain (AGC)",edit.rtlAutoGain,!running){edit=edit.copy(rtlAutoGain=it)}
@@ -1322,7 +1353,17 @@ internal fun captureChannel(c:Capture):String{
             probe.forEach{Text(it,fontSize=12.sp,color=Dim)}
         }}
         if(matches("TRANSMIT "))item{Frame("TRANSMIT"){Choice("TX power",txPowerLabel(edit.txVga,edit.txAmp),TX_POWER_STEPS.map{(g,a)->txPowerLabel(g,a)},!running){label->TX_POWER_STEPS.firstOrNull{(g,a)->txPowerLabel(g,a)==label}?.let{(g,a)->edit=edit.copy(txVga=g,txAmp=a)}};Text("Replay, Send next code and the car and gate buttons (in a signal's details) transmit through the HackRF with this TX gain and RF amplifier, as desktop KAT does. Receiving pauses for a transmission. Transmit only to systems you own or may test.",color=Dim,fontSize=11.sp)}}
-        if(matches("FREQUENCY HOPPING dwell interval frequencies"))item{Frame("FREQUENCY HOPPING"){Toggle("Hop",edit.hopping,!running){edit=edit.copy(hopping=it)};OutlinedTextField(edit.hopFrequencies,{edit=edit.copy(hopFrequencies=it)},label={Text("Frequencies in MHz, separated by commas")},enabled=!running,modifier=Modifier.fillMaxWidth());NumberField("Time per frequency (ms)",edit.hopDwellMs,!running){edit=edit.copy(hopDwellMs=it)};Text("Hop continuously cycles through the list at the set interval, without waiting for a signal to end. A transmission crossing a hop may be incomplete. IQ recording uses one fixed frequency.",color=Dim,fontSize=11.sp)}}
+        if(matches("FREQUENCY HOPPING dwell interval frequencies"))item{Frame("FREQUENCY HOPPING"){Toggle("Hop",edit.hopping,!running){edit=edit.copy(hopping=it)};OutlinedTextField(edit.hopFrequencies,{edit=edit.copy(hopFrequencies=it)},label={Text("Frequencies in MHz, separated by commas")},enabled=!running,modifier=Modifier.fillMaxWidth());ClearHop(edit,!running){edit=it};NumberField("Time per frequency (ms)",edit.hopDwellMs,!running){edit=edit.copy(hopDwellMs=it)};Text("Hop continuously cycles through the list at the set interval, without waiting for a signal to end. A transmission crossing a hop may be incomplete. IQ recording uses one fixed frequency.",color=Dim,fontSize=11.sp)}}
+        if(matches("FREQUENCY HOPPING HackRF dual triple simultaneous parallel rx")) item {
+            Frame("PARALLEL RX"){
+                ParallelHomeToggle()
+                ParallelEntry(!running && !Hub.status.collectAsStateWithLifecycle().value.transmitting && !PocketBle.active.collectAsStateWithLifecycle().value,
+                    draft=edit,stageHop={updated->
+                        edit=updated
+                        if(!look.auto)Hub.notice.value="HOP list updated · Save settings to apply"
+                    },openSignal=openSignal)
+            }
+        }
         if(matches("SIGNAL / DETECTION PSA key search"))item{Frame("SIGNAL / DETECTION"){Text("Original KAT DSP: carrier detection, channel filtering, adaptive AM/FM thresholds and pulse extraction. Bursts close after 80 ms of silence. Legacy manual detector settings do not control this pipeline.",color=Dim,fontSize=12.sp);Toggle("Show unknown signals",edit.showUnknown,!running){edit=edit.copy(showUnknown=it)};Toggle("Merge duplicates",edit.ignoreDuplicates,!running){edit=edit.copy(ignoreDuplicates=it)};Toggle("PSA key search",edit.psaKeySearch,!running){edit=edit.copy(psaKeySearch=it)};Text("An undecrypted PSA (Peugeot, Citroën) remote's key is searched in the background, as desktop KAT does: a few seconds of every core for each new remote. Its signal appears when the search ends.",color=Dim,fontSize=12.sp)}}
         if(matches("KEY RECOVERY GPU Vulkan OpenCL backend Adreno HiTag2 KeeLoq search"))item{Frame("KEY RECOVERY"){
             val context=LocalContext.current
@@ -1403,6 +1444,7 @@ internal fun captureChannel(c:Capture):String{
             Text("Record continuously or arm a peak trigger on the tuned frequency. From Archive, analyze a recording, select a detection and save or share the clip.")
             Text("In Signals, import a signal or IQ file, name a decoded command and open its reception history to inspect or export one reception.",color=Dim,fontSize=13.sp)
         }}
+        item { Frame("HACKRF / DUAL & TRIPLE RX") { ParallelGuide() } }
         item{Frame("FLIPPER DUAL RX"){
             Text("Use the internal CC1101 and an external module together over Bluetooth. KAT Pocket Remote listens on one frequency with the AM preset on one radio and the FM preset on the other (the Flipper tab; 0.14 takes any preset, 0.13 AM650 and FM238), and KAT's decoders read both.")
             Text("Tap a trace to inspect both levels. Select Princeton frame to see where a measured LED frame falls on the Flipper timeline. Named Dual events stay on this phone and can be reopened from the Flipper tab.",color=Dim,fontSize=13.sp)

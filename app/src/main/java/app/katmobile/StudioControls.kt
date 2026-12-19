@@ -57,13 +57,21 @@ internal fun waterColor(palette:String,t:Float):Color {
         change(p.copy(shortcuts=p.shortcuts.toMutableList().apply{set(i,v)}))
     }}
 }
-@Composable internal fun FrequencyPicker(hz:Long,close:()->Unit,apply:(Long)->Unit){
+@Composable internal fun FrequencyPicker(hz:Long,close:()->Unit,startSingle:((Long)->Unit)?=null,apply:(Long)->Unit){
     val look=LocalLook.current;val update=LocalUpdate.current
     var value by rememberSaveable{mutableStateOf(mhzLabel(hz))}
-    val valid=runCatching{RadioSettings.mhz(value)}.getOrNull()
+    val valid=runCatching{parseRxMHz(value)}.getOrNull()
     var name by rememberSaveable{mutableStateOf("")}
-    AlertDialog(onDismissRequest=close,title={Column{Text("Tune receiver");Text(mhzLabel(hz)+" MHz · current channel",fontFamily=MeterFont,color=Cyan,fontSize=13.sp)}},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        OutlinedTextField(value,{value=it},singleLine=true,label={Text("Frequency (MHz)")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
+    AlertDialog(onDismissRequest=close,containerColor=Panel.copy(alpha=1f),title={Column{Text("Tune receiver");Text(mhzLabel(hz)+" MHz · current channel",fontFamily=MeterFont,color=Cyan,fontSize=13.sp)}},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        OutlinedTextField(value,{value=it},singleLine=true,label={Text("Frequency (MHz)")},isError=valid==null,
+            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth().testTag("single-mhz"))
+        if(valid==null)Text("Enter 1–6000 MHz, up to six decimal places.",color=MaterialTheme.colorScheme.error)
+        if(startSingle!=null){
+            Text("Single frequency · HOP will turn off. Your list stays saved.",color=Dim,fontSize=13.sp)
+            Button({valid?.let(startSingle)},enabled=valid!=null,modifier=Modifier.fillMaxWidth().testTag("single-start")){
+                Text("Tune & start RX")
+            }
+        }
         Row(verticalAlignment=Alignment.CenterVertically){
             TextButton(onClick={valid?.let{value=mhzLabel((it-look.step*1000L).coerceAtLeast(1_000_000))}},enabled=valid!=null){Text("−")}
             Box(Modifier.weight(1f)){Choice("Step",look.step.toString(),listOf("1","10","100"),true){update(look.copy(step=it.toInt()))}}
