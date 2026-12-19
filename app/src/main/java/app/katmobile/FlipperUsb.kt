@@ -84,43 +84,16 @@ class FlipperUsb(manager:UsbManager,private val device:UsbDevice):FlipperSerial,
             val index=(controlIface?:dataIface).id
             connection.controlTransfer(CDC_OUT,SET_LINE_CODING,0,index,lineCoding(115_200),7,1000)
             check(connection.controlTransfer(CDC_OUT,SET_CONTROL_LINE_STATE,DTR or RTS,index,null,0,1000)>=0){"The Flipper did not take DTR, so its console did not open"}
-            primeReads()
+            repeat(QUEUED){
+                val r=UsbRequest()
+                check(r.initialize(connection,epIn)){"Could not read from the Flipper"}
+                val b=ByteBuffer.allocateDirect(BUFFER)
+                r.clientData=b
+                requests.add(r)
+                check(r.queue(b)){"Could not read from the Flipper"}
+            }
             reader=Thread(::readLoop,"kat-flipper-usb").apply{isDaemon=true;start()}
         }catch(e:Exception){close();throw e}
-    }
-
-    /**
-     * Queues the [QUEUED] reads on the bulk IN endpoint. `UsbRequest.queue` returns false (it does not
-     * throw) when the host stack refuses a transfer, which a device that has only just enumerated or
-     * re-attached can do. One retry of the whole batch after a soft re-claim of the data interface
-     * (DTR raised again, as the console only opens with it) and a short settle delay, then give up
-     * with the original error. A failed batch is cancelled and closed, so nothing is left queued.
-     */
-    private fun primeReads(){
-        var attempt=0
-        while(true){
-            val primed=ArrayList<UsbRequest>()
-            try{
-                repeat(QUEUED){
-                    val r=UsbRequest()
-                    primed.add(r)
-                    check(r.initialize(connection,epIn)){"Could not read from the Flipper"}
-                    val b=ByteBuffer.allocateDirect(BUFFER)
-                    r.clientData=b
-                    check(r.queue(b)){"Could not read from the Flipper"}
-                }
-                requests.addAll(primed)
-                return
-            }catch(e:IllegalStateException){
-                primed.forEach{runCatching{it.cancel()};runCatching{it.close()}}
-                if(attempt>=1||stopped.get())throw e
-                attempt++
-                val reclaimed=runCatching{connection.releaseInterface(dataIface);connection.claimInterface(dataIface,true)}.getOrDefault(false)
-                if(!reclaimed)throw e
-                runCatching{connection.controlTransfer(CDC_OUT,SET_CONTROL_LINE_STATE,DTR or RTS,(controlIface?:dataIface).id,null,0,1000)}
-                Thread.sleep(150)
-            }
-        }
     }
 
     private fun readLoop(){

@@ -140,6 +140,14 @@ impl RtlSdrCore {
             self.set_if_freq(R82XX_IF_FREQ)?;
             // enable spectrum inversion
             self.handle.demod_write_reg(1, 0x15, 0x01, 1)?;
+        } else {
+            // The E4000 is a zero-IF tuner: no IF, both ADC inputs (I and Q), Zero-IF mode —
+            // librtlsdr's settings for it, set here explicitly as desktop KAT's rtl-sdr-rs does
+            // (init_baseband turns Zero-IF on but clears only part of the IF registers, and a
+            // dongle reopened without a power cycle keeps its demodulator registers).
+            self.set_if_freq(0)?;
+            self.handle.demod_write_reg(0, 0x08, 0xcd, 1)?;
+            self.handle.demod_write_reg(1, 0xb1, 0x1b, 1)?;
         }
         Ok(())
     }

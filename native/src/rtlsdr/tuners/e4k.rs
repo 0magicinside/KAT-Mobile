@@ -1,17 +1,23 @@
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-
-//! Elonics E4000 tuner driver.
-//!
-//! Port of `tuner_e4k.c` from librtlsdr, adapted to KAT's [`Tuner`] trait
-//! (register access through [`Device::i2c_write`]/[`Device::i2c_read`],
-//! gain control through [`TunerGain`]).
-//!
-//! Original copyright:
-//! - Copyright (C) 2011-2012 by Harald Welte <laforge@gnumonks.org>
-//! - Copyright (C) 2012 by Sylvain Munaut <tnt@246tNt.com>
-//! - Copyright (C) 2012 by Hoernchen <la@tfc-server.de>
+// Elonics E4000 tuner driver: a Rust port of librtlsdr's tuner_e4k.c and of the E4000 glue in
+// librtlsdr.c (the gain table and the mixer threshold of e4000_set_gain), adapted to KAT Mobile's
+// Tuner trait (register access through Device::i2c_write / i2c_read, gain through TunerGain).
+//
+// (C) 2011-2012 by Harald Welte <laforge@gnumonks.org>
+// (C) 2012 by Sylvain Munaut <tnt@246tNt.com>
+// (C) 2012 by Hoernchen <la@tfc-server.de>
+// librtlsdr glue: Copyright (C) 2012 Steve Markgraf <steve@steve-m.de>
+//
+// Rust port: Copyright (C) 2026 KAT Mobile contributors
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the
+// GNU General Public License as published by the Free Software Foundation; either version 2 of
+// the License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See
+// the GNU General Public License for more details (native/src/rtlsdr/COPYING).
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
 
 use super::{Tuner, TunerGain, TunerInfo};
 use super::super::device::Device;
@@ -290,8 +296,10 @@ impl E4k {
     pub fn new() -> E4k {
         E4k {
             info: E4000_TUNER_INFO,
-            xtal: 0,
-            pll: PllParams { fosc: 0, flo: 0, z: 0, x: 0, r_idx: 0 },
+            // The RTL2832U's usual 28.8 MHz crystal until set_xtal_freq says otherwise (as desktop
+            // KAT's port): a 0 crystal would make compute_pll_params refuse every frequency.
+            xtal: 28_800_000,
+            pll: PllParams { fosc: 28_800_000, flo: 0, z: 0, x: 0, r_idx: 0 },
             band: Band::Vhf2,
         }
     }
@@ -312,16 +320,19 @@ impl E4k {
         Ok(data[0])
     }
 
-    /// Read-modify-write masked bits inside a register.
+    /// Read-modify-write masked bits inside a register (`e4k_reg_set_mask`: no write when the
+    /// masked bits already equal `val`, compared unmasked as the C does).
     fn reg_set_mask(&self, handle: &Device, reg: u8, mask: u8, val: u8) -> Result<()> {
         let tmp = self.read_reg(handle, reg)?;
-        if (tmp & mask) == (val & mask) {
+        if (tmp & mask) == val {
             return Ok(());
         }
         self.write_reg(handle, reg, (tmp & !mask) | (val & mask))
     }
 
+    /// `e4k_field_write`: a read that only checks the tuner answers, then the masked write.
     fn field_write(&self, handle: &Device, field: &RegField, val: u8) -> Result<()> {
+        self.read_reg(handle, field.reg)?;
         let mask = WIDTH_MASK[field.width as usize] << field.shift;
         self.reg_set_mask(handle, field.reg, mask, val << field.shift)
     }
@@ -479,12 +490,13 @@ impl E4k {
     }
 
     /// Set the LNA gain (tenths of dB), snapping to the closest table entry.
+    /// `e4k_set_lna_gain`: only the LNA's own steps; any other gain fails, LNA untouched (the
+    /// app sends a step of the tuner's gain list, see mobile_rtlsdr.rs `nearest_gain`).
     fn set_lna_gain(&self, handle: &Device, gain: i32) -> Result<()> {
-        let (_, reg_val) = LNA_GAIN
+        let &(_, reg_val) = LNA_GAIN
             .iter()
-            .copied()
-            .min_by_key(|&(g, _)| (i64::from(g) - i64::from(gain)).abs())
-            .unwrap_or(LNA_GAIN[0]);
+            .find(|&&(g, _)| g == gain)
+            .ok_or_else(|| RtlsdrErr(format!("E4K: the LNA has no {gain} (tenths of a dB) step")))?;
         self.reg_set_mask(handle, REG_GAIN1, LNA_GAIN_MASK, reg_val)
     }
 
@@ -495,6 +507,20 @@ impl E4k {
             _ => return Err(RtlsdrErr(format!("E4K mixer gain {value} dB invalid (valid: 4 or 12)"))),
         };
         self.reg_set_mask(handle, REG_GAIN2, 1, bit)
+    }
+
+    /// Ports `e4000_set_gain_mode`: manual gain, or the tuner's own AGC.
+    pub fn set_gain_mode(&self, handle: &Device, manual: bool) -> Result<()> {
+        self.enable_manual_gain(handle, manual)
+    }
+
+    /// Ports `e4000_set_gain` (tenths of a dB): the mixer at 12 dB above 34 dB, else at 4 dB, and
+    /// the LNA the rest (at most 30 dB); a gain the LNA has no step for fails, mixer untouched.
+    pub fn set_gain_tenths(&self, handle: &Device, gain: i32) -> Result<()> {
+        let mixgain: i8 = if gain > MIXER_GAIN_THRESH { MIXER_GAIN_12DB } else { MIXER_GAIN_4DB };
+        let lna_gain = (gain - i32::from(mixgain) * 10).min(MAX_LNA_GAIN);
+        self.set_lna_gain(handle, lna_gain)?;
+        self.mixer_gain_set(handle, mixgain)
     }
 
     fn enable_manual_gain(&self, handle: &Device, manual: bool) -> Result<()> {
@@ -594,16 +620,13 @@ impl Tuner for E4k {
         Ok(0)
     }
 
-    /// Ports `e4000_set_gain_mode` (auto) and `e4000_set_gain` (manual).
+    /// `e4000_set_gain_mode` (auto), or `e4000_set_gain_mode` (manual) then `e4000_set_gain`.
     fn set_gain(&mut self, handle: &Device, mode: TunerGain) -> Result<()> {
         match mode {
-            TunerGain::Auto => self.enable_manual_gain(handle, false),
+            TunerGain::Auto => self.set_gain_mode(handle, false),
             TunerGain::Manual(gain) => {
-                self.enable_manual_gain(handle, true)?;
-                let mixgain: i8 = if gain > MIXER_GAIN_THRESH { MIXER_GAIN_12DB } else { MIXER_GAIN_4DB };
-                let lna_gain = (gain - i32::from(mixgain) * 10).min(MAX_LNA_GAIN);
-                self.set_lna_gain(handle, lna_gain)?;
-                self.mixer_gain_set(handle, mixgain)
+                self.set_gain_mode(handle, true)?;
+                self.set_gain_tenths(handle, gain)
             }
         }
     }

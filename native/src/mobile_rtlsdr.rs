@@ -321,6 +321,13 @@ pub extern "system" fn Java_app_katmobile_NativeRtlSdr_nativeTunerGains(
     }
 }
 
+
+/// The gain in `gains` (tenths of a dB) nearest to `want`, the lower on a tie; `want` itself when
+/// the tuner lists none.
+pub fn nearest_gain(gains: &[i32], want: i32) -> i32 {
+    gains.iter().copied().min_by_key(|g| ((i64::from(*g) - i64::from(want)).abs(), *g)).unwrap_or(want)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_app_katmobile_NativeRtlSdr_nativeConfigure(
     mut env: JNIEnv,
@@ -354,7 +361,10 @@ pub extern "system" fn Java_app_katmobile_NativeRtlSdr_nativeConfigure(
         let gain = if auto_gain != 0 {
             TunerGain::Auto
         } else {
-            TunerGain::Manual(gain_tenths_db)
+            // The nearest gain this tuner has, as librtlsdr's tools pick it (rtl_sdr's
+            // nearest_gain): a gain saved with another dongle (R82xx and E4000 steps differ)
+            // still opens this one, where the E4000's driver takes only its own steps.
+            TunerGain::Manual(nearest_gain(&sdr.get_tuner_gains().unwrap_or_default(), gain_tenths_db))
         };
         sdr.set_tuner_gain(gain)
             .map_err(|e| format!("RTL-SDR gain setup failed: {e}"))?;

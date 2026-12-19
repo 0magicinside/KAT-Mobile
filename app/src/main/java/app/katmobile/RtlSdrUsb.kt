@@ -17,7 +17,7 @@ internal interface RtlUsbControl {
     fun resetInterface():Boolean
 }
 
-/** Control transfer callback invoked by the embedded MPL-2.0 RTL-SDR Rust driver over JNI. */
+/** Control transfer callback invoked by the embedded RTL-SDR Rust driver over JNI (MPL-2.0; its E4000 tuner GPL-2.0-or-later). */
 internal class RtlControlBridge(
     private val connection:UsbDeviceConnection,
     private val iface:UsbInterface
@@ -72,7 +72,7 @@ internal object NativeRtlSdr {
 /**
  * Receive-only RTL-SDR driver over Android's USB Host API (no root, no external driver app).
  * Control transfers (RTL2832U demodulator + Rafael Micro R820T/R820T2/R828D or Elonics E4000
- * tuner, auto-probed over I2C) run through KAT's embedded MPL-2.0 Rust driver (`NativeRtlSdr`);
+ * tuner, auto-probed over I2C) run through KAT's embedded Rust driver (`NativeRtlSdr`; MPL-2.0, E4000 GPL-2.0-or-later);
  * high-throughput bulk IN (0x81) CU8 IQ streaming uses Android's asynchronous `UsbRequest` queue.
  */
 class RtlSdrUsb(private val manager:UsbManager,private val device:UsbDevice):SdrUsb {
@@ -142,36 +142,15 @@ class RtlSdrUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
                 val h=requireOpen()
                 NativeRtlSdr.resetBuffer(h)
             }
-            // A dongle that is still settling right after open/configure (brief brown-out on a
-            // marginal OTG supply, or the port power-cycling on attach) can refuse the very first
-            // queue(): UsbRequest.queue() returns false, not an exception, for an endpoint the host
-            // controller did not accept. One soft interface re-claim plus a short settle delay and a
-            // single retry of the whole batch, the same recovery librtlsdr's own dummy-write falls
-            // back to on open (native/src/rtlsdr/device/mod.rs: test_write) — then give up for real.
-            var primeAttempt=0
-            while(true) {
-                val primed=ArrayList<UsbRequest>()
-                try {
-                    repeat(8) {
-                        val request=UsbRequest()
-                        check(request.initialize(connection,endpoint)){"Could not open the RTL-SDR USB RX queue"}
-                        val buffer=ByteBuffer.allocateDirect(capacity)
-                        request.clientData=buffer
-                        buffers.add(buffer)
-                        primed.add(request)
-                        generations[request]=tuneGeneration
-                        check(request.queue(buffer)){"The RTL-SDR USB buffer was rejected"}
-                    }
-                    synchronized(queued){queued.addAll(primed)}
-                    break
-                } catch(e:IllegalStateException) {
-                    primed.forEach{runCatching{it.cancel()};runCatching{it.close()}}
-                    primed.forEach(generations::remove)
-                    if(primeAttempt>=1||!bridge.resetInterface())throw e
-                    primeAttempt++
-                    synchronized(controlLock){runCatching{NativeRtlSdr.resetBuffer(requireOpen())}}
-                    Thread.sleep(150)
-                }
+            repeat(8) {
+                val request=UsbRequest()
+                check(request.initialize(connection,endpoint)){"Could not open the RTL-SDR USB RX queue"}
+                val buffer=ByteBuffer.allocateDirect(capacity)
+                request.clientData=buffer
+                buffers.add(buffer)
+                synchronized(queued){queued.add(request)}
+                generations[request]=tuneGeneration
+                check(request.queue(buffer)){"The RTL-SDR USB buffer was rejected"}
             }
             val bytes=ByteArray(capacity)
             var last=android.os.SystemClock.elapsedRealtime()

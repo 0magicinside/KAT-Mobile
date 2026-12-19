@@ -2,10 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Embedded MPL-2.0 RTL-SDR control driver (RTL2832U + Rafael Micro R820T/R820T2/R828D,
-//! including RTL-SDR Blog V3/V4, plus Elonics E4000 for original/V1-style dongles), adapted
-//! from desktop KAT's `rtl-sdr-rs` to operate over Android's USB Host API
-//! (`UsbDeviceConnection.controlTransfer`) without libusb.
+//! Embedded RTL-SDR control driver over Android's USB Host API
+//! (`UsbDeviceConnection.controlTransfer`), without libusb. The RTL2832U baseband and the Rafael
+//! Micro R820T/R820T2/R828D tuners (incl. RTL-SDR Blog V3/V4) are adapted from desktop KAT's
+//! `rtl-sdr-rs` under MPL-2.0 (this file's licence, LICENSE). The Elonics E4000 tuner
+//! (`tuners/e4k.rs`, for original / V1-style dongles) is a separate port of librtlsdr's driver
+//! under GPL-2.0-or-later (COPYING).
 
 pub mod device;
 pub mod error;

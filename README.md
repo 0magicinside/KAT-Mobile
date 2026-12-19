@@ -43,8 +43,8 @@ arising from use of this software.
 - **HackRF over USB OTG** — a HackRF One, Jawbreaker or rad1o through Android's USB host API: no
   root and no driver app. Frequency, sample rate (2–20 MS/s), LNA and VGA gains, the RF amplifier,
   the baseband filter and AM, FM or both (AUTO).
-- **RTL-SDR over USB OTG (receive-only)** — direct support for RTL2832U dongles with R820T, R820T2
-  or R828D tuners (including RTL-SDR Blog V3/V4 and Nooelec NESDR) through Android's USB host API:
+- **RTL-SDR over USB OTG (receive-only)** — direct support for RTL2832U dongles with R820T, R820T2,
+  R828D or Elonics E4000 tuners (including RTL-SDR Blog V3/V4 and Nooelec NESDR) through Android's USB host API:
   no root and no external driver app. Sample rate (1.024–2.4 MS/s, 2.0 MS/s default), auto or manual
   tuner gain, PPM frequency correction, optional bias-tee, CU8 live spectrum/waterfall and `.cu8` IQ
   recording.
@@ -223,8 +223,8 @@ device). Test a transmission on air with a receiver you own (KAT with an RTL-SDR
   named in comments and tests keep their older paths. `lib.rs`, `mobile_rx.rs`,
   `mobile_tx.rs`, `mobile_rtlsdr.rs`, `mobile_flipper.rs` and `mobile_ble.rs` are the JNI layer
   (`mobile_tx.rs` does what desktop KAT's app does around its encoders; `mobile_ble.rs` reads the
-  KAT Pocket Remote's pulse stream and packs its transmissions), `rtlsdr/` is the embedded MPL-2.0 RTL2832U + R820T/R820T2/R828D
-  control driver adapted from desktop KAT's `rtl-sdr-rs`, and `interop_fob.rs` is KAT's `.fob`
+  KAT Pocket Remote's pulse stream and packs its transmissions), `rtlsdr/` is the embedded RTL2832U + R820T/R820T2/R828D
+  control driver adapted from desktop KAT's `rtl-sdr-rs` (MPL-2.0), with an E4000 tuner driver ported from librtlsdr (GPL-2.0-or-later), and `interop_fob.rs` is KAT's `.fob`
   reader.
 - `tools/sync-kat-core.sh` brings a KAT release into `native/src`: `tools/sync-kat-core.sh ../KAT
   v1.34.3 v1.34.4` merges KAT's changes in and keeps KAT Mobile's edits. A conflict means KAT
@@ -239,6 +239,13 @@ device). Test a transmission on air with a receiver you own (KAT with an RTL-SDR
 
 ## License
 
-BSD 3-Clause, like KAT: see [LICENSE](LICENSE). The embedded RTL-SDR control driver in
-`native/src/rtlsdr/` is adapted from `rtl-sdr-rs` under MPL-2.0 (see
-`app/src/main/assets/RTL-SDR-RS-LICENSE.txt`).
+KAT Mobile's own code is released under the [BSD 3-Clause License](LICENSE), like KAT.
+
+The embedded RTL-SDR control driver in `native/src/rtlsdr/` is adapted from `rtl-sdr-rs` under the
+[Mozilla Public License 2.0](native/src/rtlsdr/LICENSE). Its Elonics E4000 tuner driver
+(`native/src/rtlsdr/tuners/e4k.rs`) is ported from librtlsdr and licensed under the GNU General
+Public License, version 2 or later ([text](native/src/rtlsdr/COPYING)). KAT Mobile as built, and so
+its release APKs, contains that driver and is therefore distributed under the [GNU General Public
+License, version 3 or later](COPYING) — version 3 because libraries its GPU key recovery uses are
+under the Apache License 2.0, which version 2 does not admit. The APK carries these texts too
+(`app/src/main/assets/`: `RTL-SDR-RS-LICENSE.txt` and `COPYING`).

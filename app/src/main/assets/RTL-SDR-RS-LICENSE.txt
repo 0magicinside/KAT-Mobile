@@ -1,17 +1,21 @@
 RTL-SDR control driver notice
 =============================
 
-The embedded RTL-SDR USB control driver in native/src/rtlsdr/ (RTL2832U baseband
-and Rafael Micro R820T / R820T2 / R828D tuners, including RTL-SDR Blog V3/V4) is
-adapted from desktop KAT's vendored rtl-sdr-rs (originally by Chris Costes,
-https://github.com/ccostes/rtl-sdr-rs) and is licensed under the Mozilla Public
-License, v. 2.0 (MPL-2.0).
-
-Its source code, with the MPL-2.0 text (native/src/rtlsdr/LICENSE), is at:
+The embedded RTL-SDR USB control driver in native/src/rtlsdr/ (the RTL2832U baseband and
+Rafael Micro R820T / R820T2 / R828D tuners, including RTL-SDR Blog V3/V4) is adapted from
+desktop KAT's vendored rtl-sdr-rs (originally by Chris Costes,
+https://github.com/ccostes/rtl-sdr-rs) and is licensed under the Mozilla Public License,
+v. 2.0 (MPL-2.0). Its source code, with the MPL-2.0 text (native/src/rtlsdr/LICENSE), is at:
 https://github.com/KaraZajac/KAT-Mobile/tree/main/native/src/rtlsdr
+You can also obtain a copy of the MPL-2.0 at https://mozilla.org/MPL/2.0/
 
-You can also obtain a copy of the MPL-2.0 at:
-https://mozilla.org/MPL/2.0/
+Its Elonics E4000 tuner driver (native/src/rtlsdr/tuners/e4k.rs) is a port of librtlsdr's
+tuner_e4k.c and E4000 glue -- (C) 2011-2012 Harald Welte, (C) 2012 Sylvain Munaut,
+(C) 2012 Hoernchen; librtlsdr glue Copyright (C) 2012 Steve Markgraf -- and is licensed
+under the GNU General Public License, version 2 or later (native/src/rtlsdr/COPYING).
 
-This build intentionally excludes GPL-licensed tuner drivers (e4k, fc0012,
-fc0013, fc2580).
+Because it contains that driver, this app as built is distributed under the GNU General
+Public License, version 3 or later -- version 3 because libraries its GPU key recovery uses
+are under the Apache License 2.0, which version 2 does not admit. The GPL-3.0 text is in
+this app (assets/COPYING) and at the top of the source: https://github.com/KaraZajac/KAT-Mobile
+KAT Mobile's own code remains under the BSD 3-Clause License (LICENSE).
