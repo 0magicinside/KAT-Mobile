@@ -1277,7 +1277,7 @@ internal fun captureChannel(c:Capture):String{
         if(matches("RTL-SDR (RX ONLY) gain ppm bias tee rate"))item{Frame("RTL-SDR (RX ONLY)",Modifier.testTag("rtlsdr-settings")){
             Choice("RTL-SDR sample rate",edit.rtlSampleRate.toString(),RtlSdrUsb.SAMPLE_RATES.map{it.toString()},!running){edit=edit.copy(rtlSampleRate=it.toInt())}
             Toggle("Auto tuner gain (AGC)",edit.rtlAutoGain,!running){edit=edit.copy(rtlAutoGain=it)}
-            val rtlTunerGains=RtlSdrUsb.gainsFor(Hub.status.value.firmware)
+            val rtlTunerGains=RtlSdrUsb.gainsFor(Hub.status.collectAsState().value.firmware)
             Choice("Manual tuner gain",RtlSdrUsb.gainLabel(false,edit.rtlGainTenthsDb),rtlTunerGains.map{RtlSdrUsb.gainLabel(false,it)},!running&&!edit.rtlAutoGain){label->
                 rtlTunerGains.firstOrNull{RtlSdrUsb.gainLabel(false,it)==label}?.let{edit=edit.copy(rtlGainTenthsDb=it)}
             }
