@@ -62,7 +62,13 @@ internal class FineHistory(context: Context) {
         }
         if (pinned) flush()
     }
-    fun flush() { prefs.edit().putString("fine_v1", gson.toJson(points)).apply() }
+    // `rf_lab` is sealed by the vault (LockedFiles), which clears it on lock and, on unlock, refuses
+    // a file that changed while locked — so a write here while locked would leave the vault
+    // unopenable. Nothing is written until the app is unlocked again.
+    fun flush() {
+        if (AppLock.locked) return
+        prefs.edit().putString("fine_v1", gson.toJson(points)).apply()
+    }
     fun deleteSession(session: Long) {
         points = points.filterNot { it.session == session }
         flush()

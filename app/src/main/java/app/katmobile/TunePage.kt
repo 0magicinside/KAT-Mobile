@@ -60,7 +60,7 @@ import kotlinx.coroutines.*
     var targetProtocol by rememberSaveable { mutableStateOf(prefs.getString("protocol", null)) }
     var allProtocols by rememberSaveable { mutableStateOf(prefs.getBoolean("all", false)) }
     val useProtocols = allProtocols || targetProtocol != null
-    var includeAmp by rememberSaveable { mutableStateOf(prefs.getBoolean("amp", true)) }
+    var includeAmp by rememberSaveable { mutableStateOf(prefs.getBoolean("amp", false)) }
     var sound by rememberSaveable { mutableStateOf(prefs.getBoolean("sound", false)) }
     var decision by remember { mutableStateOf(false) }
     var lock by remember { mutableStateOf(LabGain(prefs.getInt("lna", Hub.settings.value.lna), prefs.getInt("vga", Hub.settings.value.vga), prefs.getBoolean("fixedAmp",false))) }
@@ -82,7 +82,9 @@ import kotlinx.coroutines.*
     var session by remember { mutableLongStateOf(0L) }
     DisposableEffect(history) { onDispose { history.flush() } }
     LaunchedEffect(busy) {
-        while (busy && isActive) { delay(3000); history.flush() }
+        // `task`, not the captured `busy`: Android stops recomposing in the background, so a
+        // captured flag kept this loop writing after the run had ended.
+        while (isActive && task != null) { delay(3000); history.flush() }
     }
     var progress by remember { mutableStateOf<TuneProgress?>(null) }
     var trials by remember { mutableStateOf(emptyList<TuneTrial>()) }
@@ -92,6 +94,7 @@ import kotlinx.coroutines.*
     var message by remember { mutableStateOf("") }
     var save by remember { mutableStateOf(false) }
     var apply by remember { mutableStateOf(false) }
+    var confirmRx by remember { mutableStateOf<FinePoint?>(null) }
     var name by remember { mutableStateOf("") }
     var previous by remember { mutableStateOf<TuneTrial?>(null) }
     val recent = trials.filter { it.valid }.maxByOrNull { it.score }
@@ -103,7 +106,12 @@ import kotlinx.coroutines.*
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = old }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { task?.cancel() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        task?.cancel()
+        // Save before the vault seals `rf_lab` (this can run before AppLock.lock); when the lock
+        // came first, FineHistory.flush() skips the write.
+        history.flush()
+    }
     fun reset() {
         sessionBest = null; leaders = emptyList(); strongest = null
         profileReady = false; decision = false
@@ -143,16 +151,18 @@ import kotlinx.coroutines.*
     DisposableEffect(tone) { onDispose { tone?.release() } }
     LaunchedEffect(busy, live, sound, last?.usable, progress?.burst, progress?.text == "Waiting for signal") {
         if (busy && sound && live && last?.usable == true && progress?.burst == false && progress?.text != "Waiting for signal") {
-            while (isActive) {
+            while (isActive && task != null) {
                 tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 65)
                 delay((140 - (last?.level ?: -80.0) * 12).toLong().coerceIn(150, 1150))
             }
         }
     }
     fun start() {
+        // The live state, not `busy` (computed at composition): two taps in one frame would
+        // otherwise both start a run, and the second's cleanup would orphan the first.
+        if (task != null) return
         val target = hz ?: return
         val d = device() ?: return
-        if (busy) return
         reset()
         automatic.set(!live)
         session = System.currentTimeMillis()
@@ -244,16 +254,8 @@ import kotlinx.coroutines.*
     if (decision && leaders.isNotEmpty()) FineResults(
         remember(leaders) { podium(leaders) }, picked, dismiss = { decision = false }, select = ::selectPoint,
         save = { selectPoint(it); beginSave() }, load = { loadingProfile = true },
-        rx = { point ->
-            val d = device()
-            if (d != null) runCatching {
-                check(!LabReceiver.active.get()) { "Wait for RF Lab to stop" }
-                Hub.configure(tunedSettings(Hub.settings.value, point.hz, point.gain))
-                decision = false
-                startRx(d)
-            }.onFailure { decision = false; message = it.message.orEmpty() }
-            else decision = false
-        })
+        // Confirmed like "Use & start RX" below: this rewrites the RX settings (AMP included).
+        rx = { point -> decision = false; confirmRx = point })
     if (loadingProfile) LoadFineProfile({ loadingProfile = false }) { preset ->
         val radio = preset.radio
         loadingProfile = false
@@ -313,6 +315,21 @@ import kotlinx.coroutines.*
             }.onFailure { message = it.message.orEmpty() }
         }) { Text("Start RX") } },
         dismissButton = { TextButton({ apply = false }) { Text("Cancel") } })
+    confirmRx?.let { point ->
+        AlertDialog(onDismissRequest = { confirmRx = null },
+            title = { Text("Use & start RX?") },
+            text = { Text("${point.hz.labMHz()} MHz · ${point.gain}\n8 MS/s · 3.5 MHz filter · AMP ${if (point.gain.amp) "ON" else "OFF"} · hopping off. This updates your RX settings.") },
+            confirmButton = { TextButton({
+                val d = device()
+                confirmRx = null
+                if (d != null) runCatching {
+                    check(!LabReceiver.active.get()) { "Wait for RF Lab to stop" }
+                    Hub.configure(tunedSettings(Hub.settings.value, point.hz, point.gain))
+                    startRx(d)
+                }.onFailure { message = it.message.orEmpty() }
+            }) { Text("Start RX") } },
+            dismissButton = { TextButton({ confirmRx = null }) { Text("Cancel") } })
+    }
     Column(Modifier.widthIn(max = 680.dp).fillMaxSize().padding(horizontal = 14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("RF Fine Tune", color = Green, fontWeight = FontWeight.Bold,

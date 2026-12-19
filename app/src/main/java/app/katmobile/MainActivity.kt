@@ -1427,7 +1427,6 @@ internal fun captureChannel(c:Capture):String{
     LazyColumn(Modifier.testTag("about-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=24.dp)){
         item{if(LocalStyle.current.classic) Text("About",style=MaterialTheme.typography.headlineMedium)
             else VaultHeading("About","App information and credits",Icons.Outlined.AutoAwesome)}
-        item { Frame("RF LAB / HACKRF") { LabHelp() } }
         item{Column(Modifier.fillMaxWidth().vaultSurface().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 Text("KAT MOBILE",color=Color(0xff65cfff),fontFamily=MeterFont,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
@@ -1453,6 +1452,7 @@ internal fun captureChannel(c:Capture):String{
         }}
         item{Frame("SIGNALS / EXPORT GUIDE"){ GroupExportGuide() }}
         item { Frame("HACKRF / DUAL & TRIPLE RX") { ParallelGuide() } }
+        item { Frame("RF LAB / HACKRF") { LabHelp() } }
         item{Frame("FLIPPER DUAL RX"){
             Text("Use the internal CC1101 and an external module together over Bluetooth. KAT Pocket Remote listens on one frequency with the AM preset on one radio and the FM preset on the other (the Flipper tab; 0.14 takes any preset, 0.13 AM650 and FM238), and KAT's decoders read both.")
             Text("Tap a trace to inspect both levels. Select Princeton frame to see where a measured LED frame falls on the Flipper timeline. Named Dual events stay on this phone and can be reopened from the Flipper tab.",color=Dim,fontSize=13.sp)

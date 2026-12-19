@@ -4,8 +4,10 @@ internal enum class SignalMode(val title: String) {
     AUTO("Auto"), STEADY("Continuous"), BURST("Burst")
 }
 
-// Sweep down and back up through LNA/VGA pairs. After the first pair, check headroom
-// without AMP before trying the same pair with the RF amplifier enabled.
+// Sweep down and back up through LNA/VGA pairs. At every pair — the first included — check
+// headroom without AMP before trying the same pair with the RF amplifier enabled: the top pair
+// with AMP is the one setting that can overload the HackRF's front end (damage above -5 dBm),
+// so it is never the opening step, however strong the remote beside the antenna.
 internal class AdaptiveGain(private val includeAmp: Boolean = true, private val plan: SweepPlan? = null) {
     private var pairs = plan?.route() ?: quickPairs
     private var elapsed = 0
@@ -14,7 +16,6 @@ internal class AdaptiveGain(private val includeAmp: Boolean = true, private val 
     private var passBest: TuneTrial? = null
     private fun canAmplify(pair: LabGain) = includeAmp && plan?.allowsAmp(pair) != false
     private var index = 0
-    private var firstPass = plan?.mode != GainMode.Extreme
     private var direction = 1
     private var mode: SignalMode? = null
     private val group = mutableListOf<TuneSample>()
@@ -27,7 +28,7 @@ internal class AdaptiveGain(private val includeAmp: Boolean = true, private val 
         private set
     var changes = 0
         private set
-    var gain = pairs.first().copy(amp = firstPass && canAmplify(pairs.first()))
+    var gain = pairs.first().copy(amp = false)
         private set
     var state = status()
         private set
@@ -43,7 +44,6 @@ internal class AdaptiveGain(private val includeAmp: Boolean = true, private val 
         }
         passBest = null
         direction = -direction
-        firstPass = false
         changes++
     }
 
@@ -51,9 +51,7 @@ internal class AdaptiveGain(private val includeAmp: Boolean = true, private val 
         group.clear()
         elapsed = 0
         maxPeak = 0
-        if (index == 0 && firstPass && gain.amp) {
-            gain = pairs.first()
-        } else if (canAmplify(gain) && !gain.amp && !(index == 0 && firstPass) && peak <= 20) {
+        if (canAmplify(gain) && !gain.amp && peak <= 20) {
             // Allow roughly 5x amplitude headroom for the nominal 14 dB RF stage.
             gain = gain.copy(amp = true)
         } else {

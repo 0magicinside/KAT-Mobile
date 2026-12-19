@@ -164,7 +164,8 @@ internal val labScrollEnd = 12.dp
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { task?.cancel() }
     fun save(list: List<LabSession>) {
         history = list.take(30)
-        prefs.edit().putString("sessions", gson.toJson(history)).apply()
+        // `rf_lab` is sealed by the vault: never write it while locked (see FineHistory.flush).
+        if (!AppLock.locked) prefs.edit().putString("sessions", gson.toJson(history)).apply()
     }
     fun open(id: Long) {
         selected = id
@@ -197,7 +198,9 @@ internal val labScrollEnd = 12.dp
     val clipped = current?.steps?.flatten()?.any { it.clipped } == true
     val duration = prior?.first()?.seconds?.size ?: seconds
     fun start() {
-        if (busy) return
+        // The live state, not `busy` (computed at composition): two taps in one frame would
+        // otherwise both start a run.
+        if (task != null) return
         val device = HackRfUsb.devices(usb).singleOrNull()
         if (device == null) { status = "Connect one HackRF via USB OTG"; return }
         if (!usb.hasPermission(device)) {

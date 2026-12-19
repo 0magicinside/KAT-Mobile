@@ -174,8 +174,11 @@ internal object AppLock {
             progress="Closing session…"
             withContext(Dispatchers.IO) {
                 withTimeoutOrNull(30_000) {
+                    // RF Lab drives the HackRF in its own USB session, outside Hub.status: wait for
+                    // it too (its pages cancel on ON_STOP) before sealing `rf_lab`.
                     while (Hub.offlineBusy.value || Hub.exportingIq.value || PocketBle.active.value ||
-                        Hub.status.value.running || Hub.status.value.recording.isNotEmpty()) delay(100)
+                        Hub.status.value.running || Hub.status.value.recording.isNotEmpty() ||
+                        LabReceiver.active.get()) delay(100)
                     true
                 } ?: error("Receiver busy")
                 Hub.closeForLock()
