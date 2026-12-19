@@ -2,6 +2,57 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [1.61.0] - 2026-12-19
+
+IQ Studio tools for saved recordings, an RF Lab that compares antennas and finds the best HackRF gains
+for a remote or sensor, Dual / Triple RX on one HackRF, signal-group export for decoder work, and
+RTL-SDR dongles with an Elonics E4000 tuner. KAT Mobile and KAT stay in lockstep at 1.61.0; the
+receive core is unchanged from [KAT 1.60.1](https://github.com/KaraZajac/KAT/releases/tag/v1.60.1).
+
+### Added
+
+- **IQ Studio** (#22): Archive → Player reviews, annotates and compares saved IQ recordings offline.
+  Playback from 0.1× to 4× with precise A/B loops and a resume position per recording; point and range
+  annotations (title, comment, category) that clips keep; a persistence view over 1, 4 or 10 s with
+  peak hold, freeze and PNG export; landscape fullscreen with pinch to zoom. Spectrum snapshots go to a
+  gallery, where two can be overlaid, split or subtracted (A − B in dB). PDF reports carry the
+  recording's details, plots, notes and up to 12 snapshots (filenames and timestamps, no IQ samples);
+  SigMF exports can carry the annotations (opt-in).
+- **RF Lab** (#23), on the HackRF's radio card. **Antenna test** compares two antennas, A → B → A, on
+  up to six frequencies with A's gains locked, and a recheck of A that shows whether conditions
+  changed; the report (margin, spread, confidence) exports as PNG and CSV, and history keeps 30
+  sessions. **RF Fine Tune** finds stable receive gains for one remote or sensor, scoring decodes of
+  its protocol across LNA/VGA pairs, and applies the winner to RX when you confirm. It never starts
+  with the RF amplifier on: each pair is measured without AMP first, and AMP is tried only where there
+  is headroom. RF Lab's history and settings are sealed in KAT Vault with the rest of your data.
+- **Dual / Triple RX** (#24): two or three nearby frequencies (at least 400 kHz apart, within
+  2.8 MHz) received at once from one HackRF stream. A native filter bank splits the 8 MS/s stream into
+  one channel per frequency, each with its own decoder, so a packet on one channel is not missed while
+  another is busy; each channel shows its level, trend, packet count and latest protocol, with a
+  review of what it heard. Frequencies that do not fit one window move to HOP in one step, and HOP now
+  keeps a gain and a dwell per frequency. Captures heard in Dual / Triple RX skip the automatic PSA key
+  search, which runs on every core for seconds and would starve the channels' decoders.
+- **Export signal groups** (#25): in Signals, hold a protocol group (Unknown included) → Export group
+  → all entries, picked ones or a date range → a `kat-signal-group-v1` ZIP of each entry's pulse
+  timings, heard and tuned frequency, receiver, modulation and times — and, for new HackRF captures,
+  the RX gain that recorded the waveform — for offline decoder work. No GPS, decoded fields or IQ
+  samples. The format is documented in
+  [docs/iq-and-signals/signal-group-export.md](docs/iq-and-signals/signal-group-export.md).
+- **RTL-SDR: Elonics E4000 tuners**, contributed by @0magicinside (#26): original and V1-style RTL-SDR
+  dongles with an E4000 tuner now receive, with the E4000's own gain steps in Settings (a manual gain
+  saved with another dongle is moved to the nearest step). The driver is a port of librtlsdr's, checked
+  byte for byte against the C driver's I2C transactions.
+
+### Changed
+
+- **License: release APKs are GPL-3.0-or-later.** The E4000 driver is ported from librtlsdr, under the
+  GNU GPL version 2 or later, so the app as built — like desktop KAT's binaries — is distributed under
+  the GNU GPL, version 3 or later (version 3 because libraries its GPU key recovery uses are under the
+  Apache License 2.0). KAT Mobile's own code stays BSD-3-Clause and the RTL-SDR control driver MPL-2.0;
+  the texts are in the APK and the repository (`COPYING`).
+
+Thanks to @0magicinside for the contribution.
+
 ## [1.60.1] - 2026-12-17
 
 Newer (2016+) Jaguar Land Rover fobs now read and send correctly: KAT Mobile recognises the generation

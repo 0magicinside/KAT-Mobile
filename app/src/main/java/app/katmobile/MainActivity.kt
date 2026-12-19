@@ -1507,7 +1507,13 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("Newer Jaguar Land Rover fobs read and send correctly",color=Green,fontWeight=FontWeight.Bold)
+        Text("IQ Studio and RF Lab",color=Green,fontWeight=FontWeight.Bold)
+        Text("Archive → Player now reviews, annotates and compares saved IQ recordings: A/B loops from 0.1× to 4×, notes on points and ranges, a persistence view with peak hold, spectrum snapshots you can overlay or subtract, and PDF reports. RF Lab, on the HackRF's radio card, compares two antennas A → B → A, and RF Fine Tune finds the most stable receive gains for one remote or sensor — it never starts with the amplifier on.")
+        Text("Dual / Triple RX on one HackRF",color=Green,fontWeight=FontWeight.Bold)
+        Text("Receive two or three nearby frequencies at once — at least 400 kHz apart, within 2.8 MHz — each with its own decoder, so a packet on one is not missed while another is busy. Frequencies too far apart for one window move to HOP in one step, and HOP now keeps a gain and a dwell per frequency.")
+        Text("Export a signal group, and E4000 RTL-SDR dongles",color=Green,fontWeight=FontWeight.Bold)
+        Text("In Signals, hold a group to export its pulse timings, frequencies and HackRF RX gains as a ZIP for decoder work (no GPS, decoded fields or IQ samples). RTL-SDR dongles with an Elonics E4000 tuner now receive, contributed by @0magicinside. Because that driver comes from librtlsdr, release APKs are now GPL-3.0-or-later, like desktop KAT's binaries; KAT Mobile's own code stays BSD-3-Clause. Receive core: KAT 1.61.0 (unchanged from 1.60.1).")
+        Text("1.60.1 · Newer Jaguar Land Rover fobs read and send correctly",color=Green,fontWeight=FontWeight.Bold)
         Text("A 2016-and-newer Jaguar Land Rover keyless fob marks every press with a 'generation' flag on its button byte. KAT Mobile now reads that flag, so these fobs' buttons show as Lock, Unlock and so on instead of 'Other', and — once you've loaded the car's key — keeps the flag when you send a different button, so the code goes out in the form the car accepts. Older fobs are unchanged. Receive core: KAT 1.60.1.")
         Text("1.60.0 · A Fiat remote re-fits its key by itself after the counter rolls over",color=Green,fontWeight=FontWeight.Bold)
         Text("When a Fiat V1 remote has been pressed so often that its counter has rolled over well past the point where you recovered its key, KAT Mobile now re-fits that key to the new count on its own the moment the remote is heard again — no 'Recover key' tap and no second press — so it keeps sending fresh codes. A remote KAT has no key for is left untouched. Receive core: KAT 1.60.0.")
