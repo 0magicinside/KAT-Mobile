@@ -554,7 +554,8 @@ class MainActivity:ComponentActivity(){
     }}
     fun exportCapture(c:Capture,format:String){try{exportData=captureBytes(c,format);exportWhat="$format:${c.id}";export.launch("KAT_${c.heardFrequency}_${c.id.take(8)}.$format")}catch(e:Exception){Hub.notice.value=e.message?:"Export failed"}}
     // KAT's core plans the transmission (Replay, or its encoder with the copies KAT sends); the radio service sends it.
-    fun send(c:Capture,action:String,button:TxButton?){scope.launch{
+    // Resume on Android main after planning, even when Compose uses an unconfined test dispatcher.
+    fun send(c:Capture,action:String,button:TxButton?){scope.launch(Dispatchers.Main.immediate){
         try{
             if(c.edgePreview!=null){
                 val pulses=requireNotNull(c.pairedLampPreview()){"This recording is for viewing only."}
@@ -1036,7 +1037,12 @@ class MainActivity:ComponentActivity(){
             }
             1->Column(Modifier.fillMaxSize()){
                 if(status.running||offline)Text(if(status.running)"● RX active · history updates automatically"else"● IQ analysis · history updates automatically",color=Green,fontSize=12.sp,modifier=Modifier.padding(bottom=8.dp))
-                if(protocolFilter!=null)TextButton(onClick={protocolFilter=null}){Icon(Icons.Outlined.ArrowBack,null);Spacer(Modifier.width(6.dp));Text("All protocols")}
+                protocolFilter?.let { name ->
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
+                        TextButton(onClick={protocolFilter=null}){Icon(Icons.Outlined.ArrowBack,null);Spacer(Modifier.width(6.dp));Text("All protocols")}
+                        ExportGroupButton(name)
+                    }
+                }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(protocolFilter?:"Signals",fontSize=23.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f));IconButton(onClick={Hub.undo()}){Icon(Icons.Outlined.Undo,"Undo deletion")};IconButton(onClick={clear=true},enabled=captures.isNotEmpty()){Icon(Icons.Outlined.DeleteSweep,"Clear history")}}
                 Row{TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running&&!offline){Text("Import signal or IQ")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures.filter { it.edgePreview==null })).toByteArray();exportWhat="session";export.launch("KAT-session.json")}){Text("Export recent session")}}
                 if(protocolFilter==null){
@@ -1444,6 +1450,7 @@ internal fun captureChannel(c:Capture):String{
             Text("Record continuously or arm a peak trigger on the tuned frequency. From Archive, analyze a recording, select a detection and save or share the clip.")
             Text("In Signals, import a signal or IQ file, name a decoded command and open its reception history to inspect or export one reception.",color=Dim,fontSize=13.sp)
         }}
+        item{Frame("SIGNALS / EXPORT GUIDE"){ GroupExportGuide() }}
         item { Frame("HACKRF / DUAL & TRIPLE RX") { ParallelGuide() } }
         item{Frame("FLIPPER DUAL RX"){
             Text("Use the internal CC1101 and an external module together over Bluetooth. KAT Pocket Remote listens on one frequency with the AM preset on one radio and the FM preset on the other (the Flipper tab; 0.14 takes any preset, 0.13 AM650 and FM238), and KAT's decoders read both.")
