@@ -47,7 +47,7 @@ data class RadioSettings(
         require(maxCaptures in 10..2000&&recordingQuotaMb in 100..100000&&fontSize in 10..22)
         require(txVga in 0..47){"TX gain: 0–47 dB"}
         require(rtlSampleRate in RtlSdrUsb.SAMPLE_RATES){"Unsupported RTL-SDR sample rate"}
-        require(rtlGainTenthsDb in RtlSdrUsb.R82XX_GAINS_TENTHS_DB){"Unsupported RTL-SDR tuner gain"}
+        require(rtlGainTenthsDb in RtlSdrUsb.ALL_GAINS_TENTHS_DB){"Unsupported RTL-SDR tuner gain"}
         require(rtlPpm in -100..100){"RTL-SDR PPM correction must be −100 to 100"}
         require(flipperAmPreset in FlipperPresets.AM && flipperFmPreset in FlipperPresets.FM){"Unknown Flipper receive preset"}
     }
