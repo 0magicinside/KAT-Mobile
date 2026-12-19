@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use kat_rx::mobile_flipper::{FlipperBurst, FlipperSession};
 
+mod common;
+
 #[derive(Default)]
 struct Log {
     commands: Vec<String>,
@@ -39,6 +41,8 @@ struct FakeFlipper {
     /// The external CC1101's driver on the SD card, and a module on the GPIO header.
     driver: bool,
     module: bool,
+    /// doctor-firmware's console: `rx_raw <Hz> [device] [preset]`.
+    doctor: bool,
     unplugged: Arc<AtomicBool>,
     log: Arc<Mutex<Log>>,
 }
@@ -58,6 +62,7 @@ impl FakeFlipper {
             mute: false,
             driver: false,
             module: false,
+            doctor: false,
             unplugged: Arc::clone(&unplugged),
             log: Arc::clone(&log),
         };
@@ -148,10 +153,29 @@ impl FakeFlipper {
                 self.streaming = Some(VecDeque::new());
                 return; // the prompt comes after Ctrl+C
             }
+            // Not a frequency: the usage line (doctor-firmware's names the presets its rx_raw takes).
+            ["subghz", "rx_raw", f, ..] if f.parse::<u32>().is_err() => {
+                if self.doctor {
+                    let usage = doctor_usage(&words[2..]);
+                    self.say(&usage);
+                } else {
+                    self.say("Usage: subghz rx_raw <Frequency: in Hz>\r\n");
+                }
+            }
             ["subghz", "rx_raw", f] => {
                 self.say(&format!("Listening at {f}. Press CTRL+C to stop\r\n"));
                 self.streaming = Some(self.rx_script.iter().copied().collect());
                 return; // the prompt comes after Ctrl+C
+            }
+            ["subghz", "rx_raw", f, _device, preset] if self.doctor => {
+                if !["AM270", "AM650", "AM101", "FM238", "FM12K", "FM20K", "FM20KR", "FM14K", "FM476", "F4"].contains(preset) {
+                    let usage = doctor_usage(&words[2..]);
+                    self.say(&usage);
+                } else {
+                    self.say(&format!("Listening at {f} on cc1101_int, preset {preset}. Press CTRL+C to stop\r\n"));
+                    self.streaming = Some(self.rx_script.iter().copied().collect());
+                    return; // the prompt comes after Ctrl+C
+                }
             }
             ["storage", "mkdir", _] => self.say("Storage error: File/Dir already exists\r\n"),
             ["storage", "remove", path] => {
@@ -185,6 +209,16 @@ impl FakeFlipper {
         }
         self.prompt();
     }
+}
+
+/// doctor-firmware's refusal of `rx_raw`'s arguments (`cli_print_usage`, lib/toolbox/cli/
+/// cli_command.c): a preset it lacks (F3 without its SD card's setting_user), or no frequency.
+fn doctor_usage(args: &[&str]) -> String {
+    format!(
+        "subghz rx_raw: illegal option -- {}\r\nusage: subghz rx_raw <Frequency: in Hz> [Device: 0 - internal, 1 - external] \
+         [Preset: AM270|AM650|AM101|FM238|FM12K|FM20K|FM20KR|FM14K|FM476|F4|<setting_user name>]",
+        args.join(" ")
+    )
 }
 
 impl Read for FakeFlipper {
@@ -306,12 +340,37 @@ fn receive_all(s: &mut FlipperSession) -> Vec<FlipperBurst> {
     bursts
 }
 
+/// A fast PSA remote's frame (no decoder confirms it, only the key search) is cut out of the stream
+/// and reaches the app, which runs the search: received with an FM preset on doctor-firmware.
+#[test]
+fn a_fast_psa_remote_reaches_the_app_for_its_key_search() {
+    let (mut seed, mut level) = (0x9E37_79B9_7F4A_7C15u64, false);
+    let mut pulses = noise(2000, &mut seed, &mut level);
+    for _ in 0..2 {
+        if level {
+            pulses.push(-180); // the noise ends LOW before the frame starts HIGH
+        }
+        pulses.extend_from_slice(common::PEUGEOT_208);
+        pulses.push(-20_000);
+        level = false;
+        pulses.extend(noise(2000, &mut seed, &mut level));
+    }
+    let (mut fake, _, _) = FakeFlipper::new(rx_raw_text(&pulses));
+    fake.doctor = true;
+    let mut s = FlipperSession::open(fake).expect("a session past the banner");
+    let start = s.start_rx(433_920_000, Some("FM476")).unwrap();
+    assert!(start.fm);
+    let bursts = receive_all(&mut s);
+    let psa = bursts.iter().filter(|b| common::psa_waiting_for_its_key(&b.pulses)).count();
+    assert!(psa >= 1, "no PSA frame in {} bursts", bursts.len());
+}
+
 #[test]
 fn a_press_in_the_stream_reaches_the_app_cut_out_of_the_noise() {
     let (pulses, press_len) = stream_with_a_press();
     let (fake, log, _) = FakeFlipper::new(rx_raw_text(&pulses));
     let mut s = FlipperSession::open(fake).expect("a session past the banner");
-    s.start_rx(433_920_000).unwrap();
+    s.start_rx(433_920_000, None).unwrap();
     assert_eq!(s.receiving(), Some(433_920_000));
     let bursts = receive_all(&mut s);
     let princeton: Vec<&FlipperBurst> = bursts.iter().filter(|b| is_princeton(b)).collect();
@@ -329,7 +388,7 @@ fn a_press_in_the_stream_reaches_the_app_cut_out_of_the_noise() {
 fn a_transmission_goes_through_the_sd_card_and_receiving_resumes() {
     let (fake, log, _) = FakeFlipper::new(Vec::new());
     let mut s = FlipperSession::open(fake).unwrap();
-    s.start_rx(433_920_000).unwrap();
+    s.start_rx(433_920_000, None).unwrap();
     let press = princeton();
     s.transmit(&press, 433_591_000, None).expect("sent");
     assert_eq!(s.receiving(), Some(433_920_000), "receiving starts again");
@@ -364,7 +423,7 @@ fn refusals_come_back_in_words() {
     let (mut fake, _, _) = FakeFlipper::new(Vec::new());
     fake.subghz_refusal = Some("subghz command cannot be run while an application is open");
     let mut s = FlipperSession::open(fake).unwrap();
-    let e = s.start_rx(433_920_000).unwrap_err().to_string();
+    let e = s.start_rx(433_920_000, None).unwrap_err().to_string();
     assert!(e.contains("an app is open on the Flipper"), "{e}");
     assert_eq!(s.receiving(), None);
 
@@ -390,13 +449,13 @@ fn unplugging_ends_the_session() {
     let (pulses, _) = stream_with_a_press();
     let (fake, _, unplugged) = FakeFlipper::new(rx_raw_text(&pulses));
     let mut s = FlipperSession::open(fake).unwrap();
-    s.start_rx(433_920_000).unwrap();
+    s.start_rx(433_920_000, None).unwrap();
     assert!(!s.pump().closed);
     unplugged.store(true, Ordering::SeqCst);
     let out = s.pump();
     assert!(out.closed && out.error.is_some(), "{:?}", out.error);
     assert!(s.is_closed() && s.receiving().is_none());
-    assert!(s.start_rx(433_920_000).is_err());
+    assert!(s.start_rx(433_920_000, None).is_err());
     assert!(s.transmit(&princeton(), 433_920_000, None).is_err());
 }
 
@@ -409,7 +468,7 @@ fn the_external_radio_sends_and_receiving_stays_built_in() {
     fake.driver = true;
     fake.module = true;
     let mut s = FlipperSession::open(fake).unwrap();
-    s.start_rx(433_920_000).unwrap();
+    s.start_rx(433_920_000, None).unwrap();
     let report = s.use_radio(true).expect("probed");
     assert_eq!((report.rx, report.tx), (0, 1));
     assert!(report.summary.starts_with("external CC1101 for sending"), "{}", report.summary);
@@ -444,4 +503,43 @@ fn without_its_driver_the_external_radio_is_never_asked_for() {
     assert!(!log.commands.iter().any(|c| c.starts_with("subghz rx ") && c.ends_with(" 1")), "{:?}", log.commands);
     assert_eq!(log.tx_devices, ["0"]);
     assert!(!log.crashed);
+}
+
+/// A receive preset (Settings, FLIPPER ZERO), as desktop KAT's `flipper_preset`: doctor-firmware's
+/// `rx_raw` takes it, and an FM one decodes FSK; a firmware whose `rx_raw` takes none receives with
+/// its own AM, and says why when FM was asked for.
+#[test]
+fn a_receive_preset_goes_to_doctor_firmwares_rx_raw() {
+    let (pulses, _) = stream_with_a_press();
+    let (mut fake, log, _) = FakeFlipper::new(rx_raw_text(&pulses));
+    fake.doctor = true;
+    let mut s = FlipperSession::open(fake).unwrap();
+    let start = s.start_rx(433_920_000, Some("F4")).unwrap();
+    assert_eq!((start.preset.as_deref(), start.fm, start.notice.as_deref()), (Some("F4"), true, None));
+    // A transmission pauses it, and it resumes with the same preset.
+    s.transmit(&[1170, -390, 390, -1170], 433_920_000, None).unwrap();
+    s.stop_rx();
+    let commands = log.lock().unwrap().commands.clone();
+    assert_eq!(commands.iter().filter(|c| *c == "subghz rx_raw 433920000 0 F4").count(), 2, "{commands:?}");
+    assert_eq!(commands.iter().filter(|c| *c == "subghz rx_raw kat").count(), 1, "asked once: {commands:?}");
+    // A name its rx_raw lacks (F3 lives in setting_user) is refused in its words.
+    let e = s.start_rx(433_920_000, Some("F3")).unwrap_err().to_string();
+    assert!(e.contains("rx_raw 433920000 0 F3") && e.contains("no receive preset F3") && e.contains("setting_user"), "{e}");
+    assert!(s.start_rx(433_920_000, Some("FM999")).is_err(), "not a preset KAT knows");
+
+    let (fake, log, _) = FakeFlipper::new(rx_raw_text(&pulses));
+    let mut s = FlipperSession::open(fake).unwrap();
+    let start = s.start_rx(433_920_000, Some("F4")).unwrap();
+    assert_eq!((start.preset.as_deref(), start.fm), (None, false));
+    assert!(
+        start.notice.as_deref().is_some_and(|n| n.contains("doctor-firmware") && n.contains("0.14") && n.contains("Unleashed")),
+        "{start:?}"
+    );
+    // Another AM preset is the firmware's own AM too, and said so.
+    let start = s.start_rx(433_920_000, Some("AM270")).unwrap();
+    assert_eq!((start.preset.as_deref(), start.fm), (None, false));
+    assert!(start.notice.as_deref().is_some_and(|n| n.contains("own AM, not AM270")), "{start:?}");
+    let received = receive_all(&mut s);
+    assert!(received.iter().any(is_princeton), "the firmware's own AM receives");
+    assert!(log.lock().unwrap().commands.iter().all(|c| !c.contains("F4")));
 }

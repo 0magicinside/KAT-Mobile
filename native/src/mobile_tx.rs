@@ -26,7 +26,9 @@ use serde::{Deserialize, Serialize};
 use crate::capture::RfModulation;
 use crate::protocols::info::Category;
 use crate::protocols::{gate_buttons, DecodedSignal, ProtocolRegistry};
-use crate::radio::preset::{choose_tx_preset, TxModulation};
+use crate::radio::preset::{
+    choose_export_preset, choose_tx_preset, format_hex_bytes, parse_hex_bytes, RfPreset, TxModulation, CUSTOM_PRESET_MODULE,
+};
 use crate::radio::tx::{check_tx_air_time, generate_tx_iq, TX_LO_OFFSET_HZ, TX_SAMPLE_RATE};
 use crate::radio::LevelDuration;
 
@@ -55,6 +57,14 @@ pub struct Decode {
     /// Encoder state the frame does not carry (`extra`), hex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<String>,
+    /// An undecrypted PSA (TEA) frame, whose key PSA's key search finds ([key_search]): the app
+    /// runs it in the background, as desktop KAT's `autobf` does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key_search: bool,
+    /// A frame of PSA's adaptive AM path that its fast path could not decrypt (`PSA [unchecked]`):
+    /// it counts only once the key search finds its key, and the app lists it only then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unchecked: bool,
 }
 
 fn hex(value: &str) -> Result<u64, String> {
@@ -73,6 +83,8 @@ impl Decode {
             bits: d.data_count_bit,
             encoder_capable: d.encoder_capable,
             extra: d.extra.map(|e| format!("{e:X}")),
+            key_search: crate::protocols::psa_needs_key_search(protocol, d.serial, d.data, d.extra),
+            unchecked: protocol == crate::protocols::PSA_UNCHECKED_NAME,
         }
     }
 
@@ -102,9 +114,10 @@ pub struct Decoded {
     pub decode: Decode,
 }
 
-/// The protocols that read a burst (as [crate::identify]), each with its decode.
+/// The protocols that read a burst (as [crate::identify]), each with its decode, and the PSA frames
+/// that only PSA's key search can decrypt, marked ([Decode::key_search]).
 pub fn decode(durations: &[i32], frequency: u64, fm: bool, receive_path: bool) -> Result<Vec<Decoded>, String> {
-    Ok(crate::scan(durations, frequency, fm, receive_path)?
+    Ok(crate::scan(durations, frequency, fm, receive_path, true)?
         .into_iter()
         .map(|(r, name, d)| Decoded { decode: Decode::new(&name, &d), name: r.name, bits: r.bits, integrity: r.integrity })
         .collect())
@@ -120,7 +133,8 @@ fn tx_engine() -> MutexGuard<'static, ProtocolRegistry> {
 /// What a capture can send besides Replay ([tx_actions]).
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct TxActions {
-    /// The protocol's encoder can build this capture's frames.
+    /// The protocol's encoder builds this capture's codes: encoder-capable, and not a remote KAT
+    /// can only replay ([replay_only]).
     pub encodes: bool,
     /// A gate, garage, barrier or alarm remote: "Send next code" and its own buttons. A car remote
     /// gets the car commands instead.
@@ -128,6 +142,12 @@ pub struct TxActions {
     /// The buttons offered: the car commands, or the gate remote's own buttons (none when its
     /// protocol has no list; "Send next code" sends the captured one).
     pub buttons: Vec<TxButton>,
+    /// KAT knows the remote's key ([key_known]): "Recover key" has nothing to find.
+    pub key_known: bool,
+    /// Replay needs no recorded pulses: an encoder rebuilds the captured frame — a remote KAT can
+    /// only replay (HiTag2), or a Nice FloR-S / Nice One at its captured counter ([plan]'s "replay"
+    /// for an imported key file saved without its pulses).
+    pub rebuilds_replay: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -136,34 +156,85 @@ pub struct TxButton {
     pub label: String,
 }
 
+/// Whether KAT can only replay the remote that sent `decode` (desktop's `hitag2_replay_only`): a
+/// HiTag2 remote whose key it does not know, whose encoder sends the captured frame unchanged
+/// whatever button is asked. Its decode is encoder-capable all the same, so the car commands and
+/// "Send next code" are not offered for it ([tx_actions]), and [plan] refuses them.
+fn replay_only(decode: &Decode) -> bool {
+    decode.signal().is_ok_and(|d| crate::protocols::hitag2_replay_only(&decode.protocol, &d))
+}
+
+/// Whether KAT knows the key of the remote that sent `decode`, so "Recover key" has nothing to find.
+/// A HiTag2 remote's decode is encoder-capable with or without a key (its encoder replays the
+/// frame), so for those the core checks for a known, saved or serial-derived key that verifies
+/// its hop (desktop's `hitag2_key_known`, which also sees a key recovered since); for the others,
+/// whether the encoder builds its frames.
+pub fn key_known(decode: &Decode) -> bool {
+    match decode.protocol.as_str() {
+        "Fiat V1" | "Fiat V2" | "Renault V1" | "Hitag2" => {
+            decode.signal().is_ok_and(|d| crate::protocols::hitag2_key_known(&decode.protocol, &d))
+        }
+        _ => decode.encoder_capable,
+    }
+}
+
+/// The captured frame rebuilt by its encoder at the protocol's own timing: Replay of a capture the
+/// app has no pulses of (an imported key file). Two encoders can: a HiTag2 remote KAT can only
+/// replay ([replay_only] — its encoder sends the captured frame unchanged), and a rolling encoder
+/// that re-emits the captured counter ([`crate::protocols::ProtocolDecoder::encode_captured`] —
+/// Nice FloR-S / Nice One, which also build the next code). None for any other capture.
+fn rebuilt_replay(decode: &Decode) -> Option<Vec<LevelDuration>> {
+    if !decode.encoder_capable {
+        return None;
+    }
+    let from = DecodedSignal { encoder_capable: true, ..decode.signal().ok()? };
+    let registry = tx_engine();
+    let p = registry.get(&decode.protocol).filter(|p| p.supports_encoding())?;
+    if replay_only(decode) {
+        return crate::protocols::transmission(p, &from, None, None, None);
+    }
+    // Nice FloR-S / Nice One: the captured counter's whole 16-parcel airframe, as the remote sends
+    // it (its own transmission; the encoder needs no copy multiplier, as "Send next code" does not).
+    p.encode_captured(&from)
+}
+
 /// Desktop's signal menu for a capture (`signal_actions_base`): the car commands for a car remote
-/// whose encoder can build its frames, "Send next code" and the remote's buttons for a gate,
-/// garage, barrier or alarm remote.
+/// whose encoder builds its codes, "Send next code" and the remote's buttons for a gate, garage,
+/// barrier or alarm remote; a remote KAT can only replay gets neither.
 pub fn tx_actions(decode: &Decode) -> TxActions {
-    let encodes = decode.encoder_capable && tx_engine().get(&decode.protocol).is_some_and(|p| p.supports_encoding());
+    let supported = tx_engine().get(&decode.protocol).is_some_and(|p| p.supports_encoding());
+    let replays = replay_only(decode);
+    let encodes = decode.encoder_capable && supported && !replays;
+    // Replay works without recorded pulses when an encoder can rebuild the captured frame: a HiTag2
+    // remote KAT can only replay, or a Nice FloR-S / Nice One at its captured counter ([rebuilt_replay]).
+    let rebuilds_replay = rebuilt_replay(decode).is_some();
     let gate = crate::protocols::is_keeloq_non_car(&decode.protocol)
         || crate::protocols::protocol_info(&decode.protocol).is_some_and(|i| i.category == Category::Gate);
     let buttons = if !encodes {
         Vec::new()
-    } else if gate {
-        match decode.signal() {
-            Ok(d) => gate_buttons::tx_buttons(&decode.protocol, &d)
+    } else {
+        // A gate / garage / barrier / alarm remote, or a car remote that has its own native buttons
+        // (Fiat V1, whose 0x1 Close no generic command reaches), lists those; every other car remote
+        // gets KAT's generic car commands. Native codes are sent through `encode_button` ([plan]).
+        let native: Vec<u8> = decode.signal().ok().map(|d| gate_buttons::tx_buttons(&decode.protocol, &d)).unwrap_or_default();
+        if gate || !native.is_empty() {
+            native
                 .into_iter()
                 .map(|code| TxButton { code, label: gate_buttons::button_label(&decode.protocol, code).to_string() })
-                .collect(),
-            Err(_) => Vec::new(),
+                .collect()
+        } else {
+            CAR_COMMANDS.iter().map(|&(code, label)| TxButton { code, label: label.to_string() }).collect()
         }
-    } else {
-        CAR_COMMANDS.iter().map(|&(code, label)| TxButton { code, label: label.to_string() }).collect()
     };
-    TxActions { encodes, gate, buttons }
+    TxActions { encodes, gate, buttons, key_known: key_known(decode), rebuilds_replay }
 }
 
 /// One transmission the app asks for ([plan]).
 #[derive(Deserialize, Debug, Default)]
 pub struct TxRequest {
-    /// "replay": the recorded pulses; "next": the captured button's next code; "button": the next
-    /// code of `button` (a car command or one of the remote's own buttons).
+    /// "replay": the recorded pulses (without them, the rebuilt frame of a remote KAT can only
+    /// replay); "next": the captured button's next code; "button": the next code of `button` (a car
+    /// command or one of the remote's own buttons).
     pub action: String,
     #[serde(default)]
     pub button: Option<u8>,
@@ -177,6 +248,77 @@ pub struct TxRequest {
     /// The demodulator path that received the capture: "AM" or "FM".
     #[serde(default)]
     pub received: Option<String>,
+    /// The preset the capture was recorded with, as its `.sub` header lines (`Preset:`, and for a
+    /// custom CC1101 preset `Custom_preset_module` / `Custom_preset_data`): an imported file's.
+    #[serde(default)]
+    pub preset: Option<String>,
+}
+
+/// What [export_preset] is asked: a capture's own preset, protocol and receive path.
+#[derive(Deserialize, Debug, Default)]
+pub struct PresetRequest {
+    /// The capture's own preset as `.sub` header lines (an imported file's), if any.
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// The protocol KAT decoded (the decode's protocol, a display name such as "KeeLoq (DoorHan)").
+    #[serde(default)]
+    pub protocol: Option<String>,
+    /// The demodulator path that received the capture: "AM" or "FM".
+    #[serde(default)]
+    pub received: Option<String>,
+}
+
+/// The preset a file KAT writes for a capture carries ([export_preset]).
+#[derive(Serialize, Debug, PartialEq)]
+pub struct PresetReply {
+    /// The `.sub` header lines, joined by "\n" (no trailing newline).
+    pub lines: String,
+    /// Its short name ("AM650", "F4", "Custom 2-FSK ±9.52 kHz", …).
+    pub label: String,
+    /// Its modulation: "AM" (OOK) or "FM" (2-FSK); absent when KAT cannot read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rf: Option<String>,
+}
+
+/// A capture's own preset from its `.sub` header lines; None without a `Preset:` line.
+fn own_preset(lines: Option<&str>) -> Option<RfPreset> {
+    let (mut name, mut module, mut data) = (None, None, None);
+    for line in lines?.lines().map(str::trim) {
+        if let Some(v) = line.strip_prefix("Preset:") {
+            name = Some(v.trim().to_string()).filter(|n| !n.is_empty());
+        } else if let Some(v) = line.strip_prefix("Custom_preset_module:") {
+            module = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("Custom_preset_data:") {
+            data = parse_hex_bytes(v);
+        }
+    }
+    Some(RfPreset { name: name?, module, data })
+}
+
+fn received_rf(received: Option<&str>) -> Option<RfModulation> {
+    match received {
+        Some(r) if r.eq_ignore_ascii_case("FM") => Some(RfModulation::FM),
+        Some(r) if r.eq_ignore_ascii_case("AM") => Some(RfModulation::AM),
+        _ => None,
+    }
+}
+
+/// The preset a `.sub` / `.fob` KAT Mobile writes for a capture carries, as desktop KAT's export
+/// does (`choose_export_preset`): its own preset verbatim, unless KAT sends it with another (an
+/// FM-only protocol received with OOK — a Flipper's `rx_raw` — goes out FSK); else the protocol's
+/// preset for the path that received it. A file of an FM protocol is never OOK.
+pub fn export_preset(req: &PresetRequest) -> PresetReply {
+    let own = own_preset(req.preset.as_deref());
+    let presets = req.protocol.as_deref().and_then(crate::protocols::protocol_info).map(|i| i.presets);
+    let preset = choose_export_preset(own.as_ref(), received_rf(req.received.as_deref()), presets);
+    let mut lines = vec![format!("Preset: {}", preset.name)];
+    if let (true, Some(data)) = (preset.is_custom(), &preset.data) {
+        let module = preset.module.as_deref().unwrap_or(CUSTOM_PRESET_MODULE);
+        lines.push(format!("Custom_preset_module: {module}"));
+        lines.push(format!("Custom_preset_data: {}", format_hex_bytes(data)));
+    }
+    let rf = preset.rf().map(|r| if r == RfModulation::FM { "FM" } else { "AM" }.to_string());
+    PresetReply { lines: lines.join("\n"), label: preset.label(), rf }
 }
 
 /// One transmission, ready for [tx_iq] and the radio.
@@ -207,22 +349,28 @@ pub struct TxPlan {
 
 /// Plan one transmission (desktop's `replay_capture`, `transmit_one_command` and `transmit_button`).
 pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
-    let received = match req.received.as_deref() {
-        Some(r) if r.eq_ignore_ascii_case("FM") => Some(RfModulation::FM),
-        Some(r) if r.eq_ignore_ascii_case("AM") => Some(RfModulation::AM),
-        _ => None,
-    };
+    let received = received_rf(req.received.as_deref());
     let presets = req.decode.as_ref().and_then(|d| crate::protocols::protocol_info(&d.protocol)).map(|i| i.presets);
-    let (preset, modulation) = choose_tx_preset(None, received, presets);
+    // The capture's own preset first (an imported file's: its deviation), as desktop KAT sends it.
+    let own = own_preset(req.preset.as_deref());
+    let (preset, modulation) = choose_tx_preset(own.as_ref(), received, presets);
     let (signal, button, sent) = match req.action.as_str() {
-        "replay" => (pulses_of(&req.pulses)?, None, None),
+        // Without pulses (a `.fob` saved without them), a remote KAT can only replay is rebuilt
+        // by its encoder: the captured frame unchanged.
+        "replay" => match req.decode.as_ref().filter(|_| req.pulses.is_empty()).and_then(rebuilt_replay) {
+            Some(signal) => (signal, None, None),
+            None => (pulses_of(&req.pulses)?, None, None),
+        },
         "next" | "button" => {
             let decode = req.decode.as_ref().ok_or("This capture has no decode to encode")?;
             let button = match req.action.as_str() {
                 "button" => Some(req.button.ok_or("No button given")?),
                 _ => None,
             };
-            let (signal, pressed, sent) = encode(decode, button)?;
+            // The capture's pulses, when the app sends them, give the remote's own bit clock; a
+            // recording it cannot read only costs that (the encoder's nominal timing), not the send.
+            let recorded = pulses_of(&req.pulses).unwrap_or_default();
+            let (signal, pressed, sent) = encode(decode, button, &recorded)?;
             (signal, Some(pressed), sent)
         }
         other => return Err(format!("Unknown transmit action: {other}")),
@@ -233,6 +381,12 @@ pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
         TxModulation::Fsk { deviation_hz } => (true, deviation_hz),
     };
     let protocol = req.decode.as_ref().map(|d| d.protocol.as_str()).unwrap_or("");
+    // The remote's frame, which tells how its type numbers the buttons (PSA's XOR, BF1, BF2).
+    let frame = req.decode.as_ref().and_then(|d| d.signal().ok());
+    // A car remote with its own native buttons (Fiat V1) names them like a gate remote; only a
+    // remote that uses KAT's generic car commands gets a CAR_COMMANDS label (its 0x1 is Lock, not
+    // Fiat's native Close).
+    let native_buttons = frame.as_ref().is_some_and(|f| !gate_buttons::tx_buttons(protocol, f).is_empty());
     Ok(TxPlan {
         pulses: signal.iter().map(|p| if p.level { p.duration_us as i32 } else { -(p.duration_us as i32) }).collect(),
         frequency: req.frequency,
@@ -242,10 +396,14 @@ pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
         preset: preset.label(),
         air_us,
         button_label: button.map(|b| match req.action.as_str() {
-            "button" if CAR_COMMANDS.iter().any(|&(c, _)| c == b) && !is_gate(protocol) => {
+            "button" if !native_buttons && CAR_COMMANDS.iter().any(|&(c, _)| c == b) && !is_gate(protocol) => {
                 CAR_COMMANDS.iter().find(|&&(c, _)| c == b).map(|&(_, l)| l.to_string()).unwrap_or_default()
             }
-            _ => gate_buttons::button_label(protocol, b).to_string(),
+            _ => frame
+                .as_ref()
+                .and_then(|f| crate::protocols::capture_button_name(protocol, b, f.data, f.extra, f.serial))
+                .unwrap_or_else(|| gate_buttons::button_label(protocol, b))
+                .to_string(),
         }),
         button,
         sent,
@@ -258,10 +416,16 @@ fn is_gate(protocol: &str) -> bool {
 }
 
 /// The encoder's transmission for `decode` with `button` (None: the captured button's next
-/// code), the button pressed, and the capture's decode after it when the code rolls.
-fn encode(decode: &Decode, button: Option<u8>) -> Result<(Vec<LevelDuration>, u8, Option<Decode>), String> {
+/// code), the button pressed, and the capture's decode after it when the code rolls. `recorded`:
+/// the capture's pulses (empty when the app has none), whose bit clock the transmission keeps, as
+/// desktop KAT's `Capture::tx_clock`.
+fn encode(decode: &Decode, button: Option<u8>, recorded: &[LevelDuration]) -> Result<(Vec<LevelDuration>, u8, Option<Decode>), String> {
     if !decode.encoder_capable {
         return Err(format!("{}: KAT cannot build this remote's frames (its key is not known)", decode.protocol));
+    }
+    // Its encoder would send the captured press, not this button or a new code.
+    if replay_only(decode) {
+        return Err(format!("{}: KAT can only replay this remote (it cannot build its codes)", decode.protocol));
     }
     // As desktop builds it from the capture: the decode, encoder-capable, with its display name.
     let from = DecodedSignal { encoder_capable: true, ..decode.signal()? };
@@ -273,13 +437,24 @@ fn encode(decode: &Decode, button: Option<u8>) -> Result<(Vec<LevelDuration>, u8
         if !p.supports_encoding() {
             return Err(format!("Protocol {} does not support encoding", decode.protocol));
         }
-        // A Mobile `Decode` carries no raw pulses, so there is no captured clock to transmit at
-        // (KAT's desktop `Capture::tx_clock_te`): Mobile sends at the encoder's nominal timing.
-        crate::protocols::transmission(p, &from, button, None, None)
-            .ok_or_else(|| format!("{}: the encoder made no frame for this capture", decode.protocol))?
+        // The remote's own bit clock, as the protocol measures it from the capture's pulses
+        // (desktop's `Capture::tx_clock`): PSA's fast remotes go out at their own half bit
+        // (`encode_at_clock`), the others re-timed to it within a few percent. Without pulses (an
+        // imported key file), the encoder's nominal timing.
+        let clock = if recorded.is_empty() { None } else { p.tx_clock(&from, recorded) };
+        let built = match button {
+            // A chosen native button (Fiat V1's Close/Trunk/Lock/Unlock, a gate remote's own),
+            // signed straight by `encode_button` rather than read as a generic command code.
+            Some(b) => crate::protocols::transmission_native(p, &from, b, None, clock),
+            // "Send next code": the captured button's next rolling code.
+            None => crate::protocols::transmission(p, &from, None, None, clock),
+        };
+        built.ok_or_else(|| format!("{}: the encoder made no frame for this capture", decode.protocol))?
     };
-    let pressed = button.or(from.button).unwrap_or(0);
-    let sent = match sent_frame(&mut registry, &decode.protocol, &from, pressed, &upload) {
+    let sent_signal = sent_frame(&mut registry, &decode.protocol, &from, button, &upload);
+    // The button the frame sent carries (a BF2 PSA remote's held capture goes out as a new press).
+    let pressed = sent_signal.as_ref().and_then(|s| s.button).or(button).or(from.button).unwrap_or(0);
+    let sent = match sent_signal {
         Some(s) if advances(&registry, &decode.protocol, &from, &s) => Some(store_sent_frame(decode, &s)),
         _ => None,
     };
@@ -300,17 +475,23 @@ fn on_air(upload: &[LevelDuration], merge: bool) -> Vec<LevelDuration> {
     stream
 }
 
-/// The frame `upload` carries: what the encoder reports building, else the last frame the
-/// protocol's own decoder reads from it with the capture's serial, completed with the encoder
-/// state the air does not carry. Desktop's `app/tx.rs` `sent_frame`.
+/// The frame `upload` carries, sent with `button` (None: "Send next code", the captured button
+/// through `encode_next`): what the encoder reports building (`sent_signal` /
+/// `sent_signal_next`, PSA), else the last frame the protocol's own decoder reads from it with the
+/// capture's serial, completed with the encoder state the air does not carry. Desktop's
+/// `app/tx.rs` `sent_frame`.
 fn sent_frame(
     registry: &mut ProtocolRegistry,
     protocol: &str,
     from: &DecodedSignal,
-    button: u8,
+    button: Option<u8>,
     upload: &[LevelDuration],
 ) -> Option<DecodedSignal> {
-    if let Some(sent) = registry.get(protocol).and_then(|p| p.sent_signal(from, button)) {
+    let reported = registry.get(protocol).and_then(|p| match button {
+        Some(b) => p.sent_signal(from, b),
+        None => p.sent_signal_next(from),
+    });
+    if let Some(sent) = reported {
         return Some(sent);
     }
     let sent = [true, false].into_iter().find_map(|merge| {
@@ -358,7 +539,39 @@ fn store_sent_frame(capture: &Decode, sent: &DecodedSignal) -> Decode {
         bits: sent.data_count_bit,
         encoder_capable: capture.encoder_capable,
         extra: sent.extra.map(|e| format!("{e:X}")),
+        key_search: false,
+        unchecked: false,
     }
+}
+
+/// What PSA's key search made of a decode ([key_search]).
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct KeySearchResult {
+    /// "recovered"; "not_found" (a PSA frame no key fits, listed undecrypted); "dropped" (an
+    /// unchecked frame no key fits: noise, not listed); "not_needed".
+    pub result: &'static str,
+    /// The search that ran: "PSA BF2" for a key found in that range, "PSA BF1/BF2" for a miss.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The decode with the key's fields (plain PSA, encoder-capable), when recovered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decode: Option<Decode>,
+}
+
+/// Run PSA's key search on a capture's decode, as desktop KAT's `autobf` does (`app/auto_bf.rs`):
+/// ProtoPirate's BF1 and BF2 ranges, 2^24 TEA keys each, on every core. Seconds on a phone, so the
+/// app runs it on a thread of its own, never the receiver's.
+pub fn key_search(decode: &Decode) -> Result<KeySearchResult, String> {
+    use crate::protocols::PsaAutoKeySearch;
+    let d = decode.signal()?;
+    Ok(match crate::protocols::psa_auto_key_search(&decode.protocol, &d) {
+        PsaAutoKeySearch::NotNeeded => KeySearchResult { result: "not_needed", label: None, decode: None },
+        PsaAutoKeySearch::Recovered(found, label) => {
+            KeySearchResult { result: "recovered", label: Some(label), decode: Some(Decode::new("PSA", &found)) }
+        }
+        PsaAutoKeySearch::NotFound(label) => KeySearchResult { result: "not_found", label: Some(label), decode: None },
+        PsaAutoKeySearch::Dropped => KeySearchResult { result: "dropped", label: None, decode: None },
+    })
 }
 
 /// Pulses as the app holds them (µs, positive while high) as level/duration pairs.
@@ -504,6 +717,22 @@ pub extern "system" fn Java_app_katmobile_NativeDecoder_nativeDecode(
     jstring_of(&mut env, text)
 }
 
+/// PSA's key search on a capture's decode (JSON): a [KeySearchResult] as JSON.
+#[no_mangle]
+pub extern "system" fn Java_app_katmobile_NativeDecoder_nativeKeySearch(mut env: JNIEnv, _class: JClass, decode: JString) -> jstring {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<KeySearchResult, String> {
+        let text = string_arg(&mut env, &decode)?;
+        let decode: Decode = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        key_search(&decode)
+    }))
+    .unwrap_or_else(|_| Err("The key search failed on this capture".into()));
+    let text = match result {
+        Ok(found) => json(&found),
+        Err(e) => json(&serde_json::json!({ "result": "error", "error": e })),
+    };
+    jstring_of(&mut env, text)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_app_katmobile_NativeTx_nativeActions(mut env: JNIEnv, _class: JClass, decode: JString) -> jstring {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<TxActions, String> {
@@ -512,7 +741,13 @@ pub extern "system" fn Java_app_katmobile_NativeTx_nativeActions(mut env: JNIEnv
         Ok(tx_actions(&decode))
     }))
     .unwrap_or_else(|_| Err("rejected".into()));
-    let text = json(&result.unwrap_or(TxActions { encodes: false, gate: false, buttons: Vec::new() }));
+    let text = json(&result.unwrap_or(TxActions {
+        encodes: false,
+        gate: false,
+        buttons: Vec::new(),
+        key_known: false,
+        rebuilds_replay: false,
+    }));
     jstring_of(&mut env, text)
 }
 
@@ -538,6 +773,19 @@ pub extern "system" fn Java_app_katmobile_NativeTx_nativePlan(mut env: JNIEnv, _
         Err(e) => PlanResult { ok: false, plan: None, error: Some(e) },
     };
     jstring_of(&mut env, json(&out))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_katmobile_NativeTx_nativeExportPreset(mut env: JNIEnv, _class: JClass, request: JString) -> jstring {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<PresetReply, String> {
+        let text = string_arg(&mut env, &request)?;
+        let request: PresetRequest = serde_json::from_str(&text).map_err(|e| format!("Invalid request: {e}"))?;
+        Ok(export_preset(&request))
+    }))
+    .unwrap_or_else(|_| Err("rejected".into()));
+    // "" tells the app to fall back to its own choice.
+    let text = result.map(|r| json(&r)).unwrap_or_default();
+    jstring_of(&mut env, text)
 }
 
 #[no_mangle]
@@ -577,3 +825,4 @@ pub extern "system" fn Java_app_katmobile_NativeTx_nativeFobDecode(mut env: JNIE
     let out = result.map(|d| json(&d)).unwrap_or_default();
     jstring_of(&mut env, out)
 }
+

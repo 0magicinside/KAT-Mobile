@@ -7,6 +7,130 @@ import java.nio.ByteOrder
 import kotlin.math.*
 
 class CoreTest {
+    @Test fun iqClipUsesWholePairsAndClampsBothEnds() {
+        val data=ByteArray(80){it.toByte()}
+        for(width in listOf(2,4,8)){
+            val range=IqSampleRange(2,5).withContextMs(1000,80L/width,1)
+            val output=java.io.ByteArrayOutputStream()
+            copyIqRange(data.inputStream(),output,range,width){}
+            assertArrayEquals(data.copyOfRange(width,6*width),output.toByteArray())
+        }
+        assertEquals(IqSampleRange(0,10),IqSampleRange(1,9).withContextMs(1000,10,250))
+        assertTrue(runCatching{copyIqRange(data.inputStream(),java.io.ByteArrayOutputStream(),IqSampleRange(1,100),2){}}.isFailure)
+    }
+
+    @Test fun importSigmfPairsEntriesInEitherOrderAndKeepsOneCopy() {
+        val dir=java.nio.file.Files.createTempDirectory("kat-sigmf-read").toFile()
+        val data=byteArrayOf(-128,127,0,1)
+        val meta=sigmfMetadata(java.io.File("test.cs8"),IqFormat.CS8,IqSpec(2000000,433670000,433920000),1700000000000,false)
+        fun archive(stem:String):ByteArray {
+            val out=java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(out).use { zip ->
+                for ((name,bytes) in listOf("notes.txt" to byteArrayOf(0),"sub/bench_rx433920000Hz.sigmf-data" to data,stem+".sigmf-meta" to meta.toByteArray())) {
+                    zip.putNextEntry(java.util.zip.ZipEntry(name));zip.write(bytes);zip.closeEntry()
+                }
+            }
+            return out.toByteArray()
+        }
+        try {
+            val zip=archive("sub/bench_rx433920000Hz")
+            val first=importSigmf(zip.inputStream(),dir,1048576){}
+            assertArrayEquals(data,first.readBytes())
+            assertEquals(433920000L,StateFormat.iqSpec(first.name,RadioSettings()).target)
+            assertEquals(first,importSigmf(zip.inputStream(),dir,1048576){})
+            val before=dir.list()!!.toSet()
+            assertTrue(runCatching { importSigmf(archive("different").inputStream(),dir,1048576){} }.isFailure)
+            assertEquals(before,dir.list()!!.toSet())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun autoIqQuietIntervalRestartsOnStrongBlocks() {
+        val timer=IqQuietTimer(100)
+        assertFalse(timer.update(true,40))
+        assertFalse(timer.update(false,60))
+        assertFalse(timer.update(true,40))
+        assertFalse(timer.update(false,99))
+        assertTrue(timer.update(false,1))
+        assertFalse(timer.update(true,40))
+    }
+
+    @Test fun sigmfExportPreservesSamplesAndUsesActualCenterFrequency() {
+        val dir=java.nio.file.Files.createTempDirectory("kat-sigmf").toFile()
+        try {
+            val file=java.io.File(dir,"bench_433670000Hz_2000000sps_rx433920000Hz_1700000000000.cs8")
+            val data=byteArrayOf(-128,127,0,1)
+            file.writeBytes(data)
+            val output=java.io.ByteArrayOutputStream()
+            exportSigmf(file,output,RadioSettings())
+            java.util.zip.ZipInputStream(output.toByteArray().inputStream()).use { zip ->
+                assertEquals(file.nameWithoutExtension+".sigmf-meta",zip.nextEntry.name)
+                val meta=com.google.gson.JsonParser.parseString(zip.readBytes().toString(Charsets.UTF_8)).asJsonObject
+                assertEquals("ci8",meta["global"].asJsonObject["core:datatype"].asString)
+                assertEquals(433670000L,meta["captures"].asJsonArray[0].asJsonObject["core:frequency"].asLong)
+                assertEquals(file.nameWithoutExtension+".sigmf-data",zip.nextEntry.name)
+                assertArrayEquals(data,zip.readBytes())
+                assertNull(zip.nextEntry)
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun preRollWrapAndTriggerScale() {
+        val history=IqHistory(8)
+        history.append(byteArrayOf(0,1,2,3,4,5),6)
+        history.append(byteArrayOf(6,7,8,9),4)
+        val out=java.io.ByteArrayOutputStream()
+        history.replay { data,n -> out.write(data,0,n) }
+        assertArrayEquals(byteArrayOf(2,3,4,5,6,7,8,9),out.toByteArray())
+        assertEquals(-6.0206,iqPeakDb(ByteArray(128){64},128,false),0.001)
+        assertEquals(-120.0,iqPeakDb(ByteArray(128),128,false),0.001)
+        history.clear()
+        assertEquals(0,history.size)
+    }
+
+    @Test fun streamRecordingMatchesExportAcrossUsbReadBoundaries() {
+        val bytes = ByteArray(70002) { (it % 256).toByte() }
+        for (native in listOf(IqFormat.CS8, IqFormat.CU8)) {
+            for (setting in RecordingFormat.entries) {
+                val target = setting.resolve(native)
+                val expected = java.io.ByteArrayOutputStream()
+                bytes.inputStream().exportIq(native, target, expected)
+                val output = java.io.ByteArrayOutputStream()
+                val writer = UsbIqWriter(native, target)
+                var offset = 0
+                for (count in listOf(1, 0, 1, 65535, 4465)) {
+                    val length = writer.outputBytes(count)
+                    val before = output.size()
+                    writer.write(bytes.copyOfRange(offset, offset + count), count, output)
+                    assertEquals(length, (output.size() - before).toLong())
+                    offset += count
+                }
+                assertArrayEquals(expected.toByteArray(), output.toByteArray())
+            }
+        }
+    }
+
+    @Test fun unsignedIqExportPreservesHalfStepCenterAndPairOrder() {
+        val original = byteArrayOf(0, 127, 128.toByte(), 255.toByte())
+        fun convert(target: IqFormat): ByteBuffer {
+            val out = java.io.ByteArrayOutputStream()
+            original.inputStream().exportIq(IqFormat.CU8, target, out)
+            return ByteBuffer.wrap(out.toByteArray()).order(ByteOrder.LITTLE_ENDIAN)
+        }
+        val integers = convert(IqFormat.CS16)
+        val floats = convert(IqFormat.CF32)
+        for (expected in listOf(-32640, -128, 128, 32640)) {
+            assertEquals(expected, integers.short.toInt())
+            assertEquals(expected / 32768f, floats.float, 0f)
+        }
+    }
+
+    @Test fun iqExportRejectsTruncatedFinalPair() {
+        val failure = runCatching {
+            ByteArray(32769).inputStream().exportIq(IqFormat.CS8, IqFormat.CF32, java.io.ByteArrayOutputStream())
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+    }
+
     @Test fun independentHopTimerRotatesWithNoIqAndDoesNotAddCallbackTimeToDwell()=kotlinx.coroutines.runBlocking{
         var now=0L
         val seen=mutableListOf<Pair<Long,Long>>()
@@ -57,6 +181,26 @@ class CoreTest {
     @Test fun configurationContainsNoTransmitOrFirmwareWrites(){val plan=Wire.configuration(RadioSettings());assertFalse(plan.any{it.request in listOf(10,11,21)||it.request==1&&it.value==2});assertEquals(0,plan.first{it.request==1}.value)}
     @Test fun invalidHardwareSettingsAreRejected(){listOf(RadioSettings(lna=9),RadioSettings(vga=63),RadioSettings(sampleRate=1),RadioSettings(frequency=0),RadioSettings(bandwidth=20_000_000),RadioSettings(hopDwellMs=1)).forEach{assertTrue(runCatching{it.validate()}.isFailure)}}
     @Test fun frequencyInputIsExactAndBounded(){assertEquals(433_920_000,RadioSettings.mhz("433.92"));assertEquals(6_000_000_000,RadioSettings.mhz("6000"));assertTrue(runCatching{RadioSettings.mhz("6000.1")}.isFailure)}
+    @Test fun displayRetainsShortToneBetweenRefreshes(){
+        for(unsigned in listOf(false,true)){
+            val quiet=ByteArray(4096){if(unsigned)128.toByte() else 0}
+            val burst=quiet.copyOf()
+            for(i in 0 until 1024){
+                val phase=2*PI*128*i/1024
+                val bias=if(unsigned)128 else 0
+                burst[2048+i*2]=(bias+90*cos(phase)).toInt().toByte()
+                burst[2049+i*2]=(bias+90*sin(phase)).toInt().toByte()
+            }
+            val window=SpectrumWindow(unsigned)
+            window.observe(burst,burst.size);window.observe(quiet,quiet.size)
+            val bins=window.finish()
+            assertEquals(160,bins.indices.maxBy{bins[it]})
+            assertTrue(bins.max()>-6f)
+            window.observe(quiet,quiet.size)
+            assertTrue(window.finish().max() < -40f)
+            assertTrue(window.finish().isEmpty())
+        }
+    }
     @Test fun fftFindsSyntheticCarrierAtExpectedOffset(){val n=1024;val bytes=ByteArray(n*2);repeat(n){val phase=2*PI*32*it/n;bytes[it*2]=(cos(phase)*100).toInt().toByte();bytes[it*2+1]=(sin(phase)*100).toInt().toByte()};val bins=Spectrum.fft(bytes);assertEquals(256,bins.size);assertTrue(abs(bins.indices.maxBy{bins[it]}-136)<=1);assertTrue(bins.max()>-10f)}
     @Test fun zeroInputHasNoInventedSignal(){val captures=mutableListOf<Capture>();val engine=SignalEngine(RadioSettings(),captures::add);repeat(10){engine.process(ByteArray(16384))};engine.flush();assertTrue(captures.isEmpty());assertTrue(engine.powerDb<=-80)}
     @Test fun amBurstHasRealPulseDurationsAcrossUsbChunks(){
@@ -205,5 +349,43 @@ class CoreTest {
         assertEquals(16000,RtlSdrUsb.retuneFlushBytes(2_000_000))
         val cu8Spec=StateFormat.iqSpec("kat_433670000Hz_2000000sps_rx433920000Hz_1794365554491.cu8",RadioSettings())
         assertEquals(2_000_000,cu8Spec.rate);assertEquals(433_670_000,cu8Spec.center);assertEquals(433_920_000,cu8Spec.target);assertEquals(250_000.0,cu8Spec.offsetHz,0.0)
+    }
+
+    /** A custom CC1101 preset is FM or AM by its MDMCFG2 register, not by its name: every custom 2-FSK file (Honda1, F4 — the Ford / JLR keys) was read as AM. */
+    @Test fun aCustomPresetIsReadByItsRegisters(){
+        val honda1="Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: 02 0D 0B 06 08 32 07 04 14 00 13 02 12 04 11 36 10 69 15 32 18 18 19 16 1D 91 1C 00 1B 07 20 FB 22 10 21 56 00 00 C0 00 00 00 00 00 00 00"
+        val customOok="Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: 02 0D 0B 06 08 32 07 04 14 00 13 00 12 30 11 32 10 17 18 18 19 18 1D 91 1C 00 1B 07 20 FB 22 11 21 B6 00 00 00 C0 00 00 00 00 00 00"
+        assertEquals("FM",Presets.rf(honda1));assertEquals("AM",Presets.rf(customOok))
+        assertEquals("FM",Presets.rf("Preset: FuriHalSubGhzPreset2FSKDev476Async"));assertEquals("FM",Presets.rf("Preset: FM20K"))
+        assertEquals("AM",Presets.rf("Preset: FuriHalSubGhzPresetOok270Async"));assertEquals("AM",Presets.rf("Preset: AM650"))
+        assertNull(Presets.rf("Preset: FuriHalSubGhzPresetCustom"));assertNull(Presets.rf(""))
+        // A RAW file with it imports as FM, keeps its preset and writes it back, registers and all.
+        val sub="Filetype: Flipper SubGhz RAW File\r\nVersion: 1\r\nFrequency: 433920000\r\n${honda1.replace("\n","\r\n")}\r\nProtocol: RAW\r\nRAW_Data: 400 -800 400 -800\r\n"
+        val c=StateFormat.importRawSub(sub)
+        assertEquals("FM",c.modulation);assertEquals(honda1,c.subPreset)
+        assertTrue(StateFormat.rawSub(c),StateFormat.rawSub(c).contains("\nFrequency: 433920000\n$honda1\nProtocol: RAW\n"))
+        // Its .fob carries the preset, which a re-import (and desktop KAT) reads back.
+        val signal=com.google.gson.JsonParser.parseString(StateFormat.fob(c)).asJsonObject["signal"].asJsonObject
+        assertEquals("FuriHalSubGhzPresetCustom",signal["preset"].asString);assertEquals("CC1101",signal["custom_preset_module"].asString)
+        assertTrue(signal["custom_preset_data"].asString.startsWith("02 0D 0B 06"))
+        val back=StateFormat.importFob(StateFormat.fob(c));assertEquals("FM",back.modulation);assertEquals(honda1,back.subPreset)
+    }
+    /** An FM capture exports with an FSK preset (the RAW .sub said OOK650 for everything, and a .fob of an FM capture had none). */
+    @Test fun anFmCaptureIsNeverWrittenOok(){
+        val c=Capture(modulation="FM",pulses=listOf(Pulse(true,400),Pulse(false,800)))
+        assertTrue(StateFormat.rawSub(c).contains("\nPreset: FuriHalSubGhzPreset2FSKDev476Async\nProtocol: RAW\n"))
+        val signal=com.google.gson.JsonParser.parseString(StateFormat.fob(c)).asJsonObject["signal"].asJsonObject
+        assertEquals("FuriHalSubGhzPreset2FSKDev476Async",signal["preset"].asString)
+        assertTrue(StateFormat.rawSub(c.copy(modulation="AM")).contains("\nPreset: FuriHalSubGhzPresetOok650Async\n"))
+    }
+    /** A desktop KAT .fob of an imported file has no `received_rf` and says the line coding in `modulation`: its preset decides FM. */
+    @Test fun aDesktopFobIsReadByItsPreset(){
+        val fob="""{"version":"2.0","format":"kat-fob","signal":{"protocol":"Ford V1","frequency":433920000,"modulation":"Manchester","rf_modulation":"FM",
+            "preset":"FuriHalSubGhzPresetCustom","custom_preset_module":"CC1101","custom_preset_data":"02 0D 0B 06 08 32 07 04 14 00 13 02 12 04 11 83 10 6A 15 31 18 18 19 16 1D 91 1C 00 1B 07 20 FB 22 10 21 56 00 00 C0 00 00 00 00 00 00 00"},
+            "capture":{"timestamp":"2026-12-03T10:00:00Z","raw_pairs":[{"level":true,"duration_us":400},{"level":false,"duration_us":800}]}}"""
+        val c=StateFormat.importFob(fob)
+        assertEquals("FM",c.modulation)
+        assertTrue(c.subPreset,c.subPreset.startsWith("Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: 02 0D"))
+        assertEquals("AM",StateFormat.importFob("""{"protocol":"X","modulation":"PWM","raw_pairs":[{"level":true,"duration_us":400}]}""").modulation)
     }
 }

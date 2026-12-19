@@ -4,10 +4,25 @@ The Android edition of [KAT](https://github.com/KaraZajac/KAT), the Keyfob Analy
 with a **HackRF**, an **RTL-SDR** or a **Flipper Zero** on USB OTG receives, records and identifies car
 key fob, gate, garage door and sensor signals with KAT's own code, without a computer — and transmits
 with a HackRF or a Flipper Zero: Replay, and KAT's encoders for "Send next code" and the car and gate
-buttons, a rolling code's counter advancing with every press. Key recovery is not part of the app.
+buttons, a rolling code's counter advancing with every press. Key recovery runs KAT's own engines on
+the phone — HiTag2 (Fiat, Renault), KeeLoq magic-serial, Ford V1 (JLR) and FAAC SLH, from several
+presses of one remote — on the phone's GPU when it has one (OpenCL on a Snapdragon's Adreno, else
+Vulkan), else on the CPU; PSA's key search runs in the background as desktop KAT's does.
 
-KAT Mobile was written by **CooKie** as an Android adaptation of KAT, and is maintained here as
+KAT Mobile was written by **AcidCooKie** as an Android adaptation of KAT, and is maintained here as
 KAT's official Android app.
+
+<p align="center">
+  <img src="docs/images/studio-receive.png" alt="Live receive — spectrum and waterfall" width="22%">
+  &nbsp;
+  <img src="docs/iq-and-signals/screenshots/03-signals-import-and-labels.png" alt="Signals grouped by protocol" width="22%">
+  &nbsp;
+  <img src="docs/iq-and-signals/screenshots/04-reception-history-and-export.png" alt="Signal detail — pulses and export" width="22%">
+  &nbsp;
+  <img src="docs/dual-rx/dual-event.png" alt="Flipper dual-channel RX" width="22%">
+</p>
+
+<p align="center"><sub>Live receive · Signals grouped by protocol · Signal detail &amp; export · Flipper dual-channel RX — on a phone, no computer</sub></p>
 
 ---
 
@@ -38,11 +53,37 @@ arising from use of this software.
   out of the noise around it and listed like an SDR's burst. Transmitting writes the transmission as a
   RAW `.sub` on its SD card and plays it (`subghz tx_from_file`: OOK, or 2-FSK at the protocol's
   deviation; the firmware's region lock applies). No IQ, so no spectrum, signal level, recording or
-  hopping, and OOK reception (the firmware's own preset). Official firmware, Momentum, RogueMaster,
-  Unleashed and the others desktop KAT follows; close any app on the Flipper first. Over USB only, as
-  desktop KAT: the Flipper's Bluetooth link carries its app protocol, not the command line. Not yet
-  tried with a real Flipper on a phone.
-- **KAT's core** — KAT 1.34.4's receive pipeline (burst detection, channel filtering, the AM and
+  hopping. It receives with the firmware's own AM preset; doctor-firmware's `rx_raw` takes the
+  receive preset chosen on the Flipper tab (F4 for Ford and Jaguar Land Rover keys, FM476, …), FM
+  included. Official firmware, Momentum, RogueMaster,
+  Unleashed and the others desktop KAT follows; close any app on the Flipper first. The command line
+  is USB-only (the Flipper's Bluetooth link carries its app protocol, not the console); over
+  Bluetooth the companion app below does the same job. AcidCooKie has received a remote this way
+  with a real Flipper on a Samsung phone (#10).
+- **Flipper Zero over Bluetooth** — with the **KAT Pocket Remote** companion running on the Flipper
+  (`companion/`, builds for Unleashed 095 and Doctor 006 firmware). Remote 0.14 streams the CC1101's
+  pulses, squelched on signal strength at the Flipper peak threshold (Settings), and KAT's decoders
+  read them as they do a USB Flipper's: every protocol KAT reads, car keys included. It receives
+  with the preset chosen on the Flipper tab: AM650 by default, F4 for Ford and Jaguar Land Rover
+  keys, FM476 for Kia, F3 for PSA, and the others desktop KAT knows. With an external CC1101,
+  **Dual RX** listens with both radios on one frequency, one with the AM preset and one with the FM
+  preset (FM238 by default), and decodes both, with live signal levels for each. Without a HackRF or a USB Flipper, the
+  Remote also **transmits**: Replay, the car buttons and Send next code, with the preset a USB
+  Flipper's `.sub` would use; reception pauses and resumes. A Remote older than 0.13 receives only
+  24-bit LED frames and sends only the bench LED remote; 0.13 receives with AM650 and FM238 only.
+  The Flipper tab says so. Bluetooth
+  reception and transmission have run in tests and in
+  [FlipperZeroEmu](https://github.com/KaraZajac/FlipperZeroEmu), which runs the real Unleashed 095
+  and Doctor 006 firmware and the Remote with an emulated CC1101 module (Dual RX either way round,
+  transmissions through either radio). Reception has also run on a real Flipper (a Princeton
+  remote, on AcidCooKie's Samsung phone, #10); transmission has not yet.
+- **Reception with the phone locked** — a Flipper's reception, over USB or Bluetooth, goes on with
+  the screen locked or another app open, and receptions keep arriving in Signals (Settings, FLIPPER
+  ZERO, **Keep connected RX running in background**, on by default; by AcidCooKie, #10). Over
+  Bluetooth it runs in a foreground service of its own, with an ongoing notification and **Stop RX**.
+  **Notify on background reception** and **Detection vibration** alert while the app is out of sight.
+  Turned off, Flipper reception stops when you leave the app (not for its own file pickers).
+- **KAT's core** — KAT 1.54.0's receive pipeline (burst detection, channel filtering, the AM and
   FM slicers), its protocol decoders and encoders and its embedded keys, built from KAT's Rust
   source and called over JNI. A signal is listed with its protocol, bit count, whether its
   checksum holds, and its serial, button and counter, as KAT lists them; frames that fail their
@@ -63,7 +104,9 @@ arising from use of this software.
 - **Frequency hopping** — a fixed time on each frequency (Flipper's hopper list by default), which
   does not wait for a signal to end.
 - **IQ recording and analysis** — record raw CS8 (HackRF) or CU8 (RTL-SDR) IQ at one frequency (with
-  a storage quota), and analyze CS8 or CU8 recordings later, from the phone or from KAT on a computer.
+  a storage quota), and analyze CS8/C8, CU8, signed little-endian C16/CS16, or little-endian CF32 files in Archive.
+  For raw files without frequency or sample rate in the filename, set the receiver frequency and sample
+  rate to the recording settings before analysis.
 - **Import and export** — KAT `.fob` files (every saved pulse, readable by desktop KAT), Flipper RAW
   `.sub` files, JSON, whole sessions, and KAT's `config.ini` (its radio, hopping and history
   settings).
@@ -138,11 +181,14 @@ device). Test a transmission on air with a receiver you own (KAT with an RTL-SDR
   USB (`HackRfUsb.kt`, and `Transmit.kt` for desktop KAT's transmit sequence), RTL-SDR over USB
   (`RtlSdrUsb.kt`), the Flipper Zero's console over USB CDC (`FlipperUsb.kt`), the radio service,
   storage, import and export, and the tests.
-- `native/src/` — KAT 1.34.4's code: its receive pipeline, decoders, encoders and transmit waveform
-  (`radio/tx.rs`). 223 files are KAT's unchanged; the other four leave out what the app does not
-  have (key recovery, the user's key files, the vulnerability database). `lib.rs`, `mobile_rx.rs`,
-  `mobile_tx.rs` and `mobile_rtlsdr.rs` are the JNI layer (`mobile_tx.rs` does what desktop KAT's
-  app does around its encoders), `rtlsdr/` is the embedded MPL-2.0 RTL2832U + R820T/R820T2/R828D
+- `native/src/` — KAT 1.54.0's code: its receive pipeline, decoders, encoders and transmit waveform
+  (`radio/tx.rs`), and PSA's key search. Three files leave out what the app does not have (the
+  other key recovery, the user's key files, the vulnerability database), a few carry small edits
+  for the app, and the recordings
+  named in comments and tests keep their older paths. `lib.rs`, `mobile_rx.rs`,
+  `mobile_tx.rs`, `mobile_rtlsdr.rs`, `mobile_flipper.rs` and `mobile_ble.rs` are the JNI layer
+  (`mobile_tx.rs` does what desktop KAT's app does around its encoders; `mobile_ble.rs` reads the
+  KAT Pocket Remote's pulse stream and packs its transmissions), `rtlsdr/` is the embedded MPL-2.0 RTL2832U + R820T/R820T2/R828D
   control driver adapted from desktop KAT's `rtl-sdr-rs`, and `interop_fob.rs` is KAT's `.fob`
   reader.
 - `tools/sync-kat-core.sh` brings a KAT release into `native/src`: `tools/sync-kat-core.sh ../KAT
@@ -151,7 +197,7 @@ device). Test a transmission on air with a receiver you own (KAT with an RTL-SDR
 
 ## Credits
 
-- **CooKie** — the Android app and its adaptation of KAT's core.
+- **AcidCooKie** ([@viruskrew](https://github.com/viruskrew)) — the Android app and its adaptation of KAT's core.
 - **KAT** — [github.com/KaraZajac/KAT](https://github.com/KaraZajac/KAT), whose decoders follow
   ProtoPirate, Flipper-ARF, doctor-firmware, Momentum, RogueMaster, FoxFW and rtl_433 (see KAT's
   credits).

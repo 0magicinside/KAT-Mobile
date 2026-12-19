@@ -30,7 +30,9 @@ pub mod gate_buttons;
 pub mod info;
 pub mod keeloq_common;
 mod keeloq;
-// Key recovery excluded from Android RX.
+pub mod keeloq_bf;
+/// What a long key search (HiTag2, KeeLoq) runs on, for its progress line.
+pub mod key_search;
 mod keeloq_barriers;
 pub use keeloq_barriers::is_keeloq_non_car;
 mod keeloq_generic;
@@ -51,6 +53,7 @@ mod subaru_v2;
 mod ford_v0;
 mod ford_v1;
 pub(crate) mod jlr;
+mod jlr_v2;
 mod ford_v2;
 mod ford_v3;
 mod honda_static;
@@ -90,8 +93,8 @@ mod vag;
 mod fiat_v0;
 mod fiat_marelli;
 mod fiat_v1;
-mod hitag2;
-// Key recovery excluded from Android RX.
+pub(crate) mod hitag2;
+pub mod hitag2_hell;
 pub mod hitag2_keys;
 pub mod remote_tags;
 mod scher_khan;
@@ -139,10 +142,11 @@ mod sheriff_cfm;
 // [gate-mods: G5 KeeLoq family]
 mod g5_common;
 mod belkorn;
+mod ppa;
 mod beninca_arc;
 mod kinggates_stylo_4k;
 mod jarolift;
-mod faac_slh;
+pub mod faac_slh;
 // [gate-mods: G4 Security+ / Somfy]
 mod g4_common;
 mod secplus_v2;
@@ -192,6 +196,7 @@ mod megacode;
 mod chamberlain_code;
 mod gate_tx;
 mod holtek_ht12x;
+mod ht680;
 mod came;
 mod nice_flo;
 mod linear;
@@ -307,7 +312,7 @@ mod mazda_infinity;
 pub use common::DecodedSignal;
 pub use rtl433::{is_keeloq_chip, redecode_keeloq_chip};
 pub use flipper_key::FlipperKey;
-pub use tx_copies::transmission;
+pub use tx_copies::{repeated, transmission, transmission_native};
 pub(crate) use tx_copies::base_te;
 pub(crate) use fiat_v1::saved_key_any_epoch as fiat_v1_saved_key_any_epoch;
 pub use stream_locator::{LocatedFrame, StreamLocator};
@@ -322,9 +327,10 @@ pub use psa::{
     SEARCH_LABEL_ALL as PSA_SEARCH_LABEL_ALL, UNCHECKED_NAME as PSA_UNCHECKED_NAME,
 };
 
-/// Whether KAT already sends fresh frames of this HITAG2 capture (Fiat V1, Renault V1, Fiat V2: a
+/// Whether KAT knows the key of this HITAG2 capture (Fiat V1, Renault V1, Fiat V2, Hitag2: a
 /// known, saved or serial-derived key reproduces its hop), so "Recover key (HiTag2)" has nothing
-/// left to find. False for other protocols.
+/// left to find. False for other protocols. Whether KAT sends fresh frames of it is
+/// [`hitag2_replay_only`].
 pub fn hitag2_key_known(protocol: &str, signal: &DecodedSignal) -> bool {
     match protocol {
         "Fiat V1" => fiat_v1::FiatV1Decoder::has_key(signal),
@@ -333,6 +339,35 @@ pub fn hitag2_key_known(protocol: &str, signal: &DecodedSignal) -> bool {
         "Hitag2" => hitag2_rke::Hitag2RkeDecoder::has_key(signal),
         _ => false,
     }
+}
+
+/// Whether KAT's encoder can only replay this HITAG2 capture: it cannot build the remote's next
+/// frame, so it sends the captured frame unchanged whatever button is asked (Flipper-ARF's and
+/// doctor-firmware's replay), while the capture still counts as encoder-capable. Fiat V1 and
+/// Renault V1 without a known, saved or serial-derived key; Fiat V2 without one, or in the FCA
+/// fobs' or the Maserati keys' layout, which KAT never recomputes; Renault V1 (ARF) always. A car
+/// command or "Send next code" would send the captured press, not what it says, so the apps offer
+/// Replay (and "Recover key (HiTag2)") for these instead. False for other protocols.
+pub fn hitag2_replay_only(protocol: &str, signal: &DecodedSignal) -> bool {
+    match protocol {
+        "Fiat V1" => !fiat_v1::FiatV1Decoder::has_key(signal),
+        "Renault V1" => !renault_v1::RenaultV1Decoder::has_key(signal),
+        "Fiat V2" => !fiat_v2::FiatV2Decoder::recomputes(signal),
+        // Its decodes are named "Renault V1 (ARF) [<frame type>]".
+        _ => protocol.starts_with("Renault V1 (ARF)"),
+    }
+}
+
+/// Test support: a Fiat V1 decode, its key known or not ([`fiat_v1::FiatV1Decoder::test_signal`]).
+#[cfg(test)]
+pub(crate) fn fiat_v1_test_signal(uid: u32, button: u8, control: u16, known: bool) -> DecodedSignal {
+    fiat_v1::FiatV1Decoder::test_signal(uid, button, control, known)
+}
+
+/// Test support: the Fiat V1 frames read in `signal`.
+#[cfg(test)]
+pub(crate) fn fiat_v1_test_decode(signal: &[LevelDuration]) -> Vec<DecodedSignal> {
+    fiat_v1::FiatV1Decoder::test_decode(signal)
 }
 
 use crate::capture::Capture;
@@ -428,6 +463,26 @@ pub trait ProtocolDecoder: Send + Sync {
     /// Encode a signal with the given button command
     fn encode(&self, decoded: &DecodedSignal, button: u8) -> Option<Vec<LevelDuration>>;
 
+    /// Encode the next code of a chosen **native** button — the codes `gate_buttons::tx_buttons`
+    /// lists for the "Send button…" menu, not [`encode`]'s generic KAT command code (0x01 Lock /
+    /// 0x02 Unlock / 0x04 Trunk / 0x08 Panic). Default: [`encode`], which is right for gate/garage
+    /// encoders (their `encode` already takes native codes) and for car encoders whose generic →
+    /// native map is the identity (Renault V1). A car encoder whose map is not the identity (Fiat
+    /// V1: native 0x1 Close / 0x2 Trunk / 0x4 Lock / 0x8 Unlock) overrides this to sign the native
+    /// button straight, so every button — Close, which no generic command reaches — can be sent.
+    fn encode_button(&self, decoded: &DecodedSignal, native: u8) -> Option<Vec<LevelDuration>> {
+        self.encode(decoded, native)
+    }
+
+    /// Replay the captured press unchanged — its own rolling counter, not the next — for a key
+    /// file with no recorded pulses (the app's `replay_from_fields`, Mobile's `rebuilt_replay`). By
+    /// default None: Replay then needs recorded pulses, or the HiTag2 replay-only path. A rolling
+    /// encoder that can rebuild the captured press overrides it (Nice FloR-S / Nice One re-emit the
+    /// captured counter's whole airframe), so a saved capture can be re-sent as well as advanced.
+    fn encode_captured(&self, _decoded: &DecodedSignal) -> Option<Vec<LevelDuration>> {
+        None
+    }
+
     /// The next code of the captured button ("Send next code"). By default `encode` with the
     /// captured button; an encoder whose own button codes overlap KAT's generic ones (0x01 Lock,
     /// 0x02 Unlock, 0x04 Trunk, 0x08 Panic), and so cannot tell the captured button from a request
@@ -436,10 +491,42 @@ pub trait ProtocolDecoder: Send + Sync {
         self.encode(decoded, decoded.button.unwrap_or(0))
     }
 
+    /// How far the rolling counter of the remote that sent `decoded` moves per button press.
+    /// `encode`/`encode_next` advance by this. Default 1; VAG's A3-family (Type 3) fobs step by 3.
+    fn counter_step(&self, _decoded: &DecodedSignal) -> u32 {
+        1
+    }
+
     /// The decode of the frame `encode(decoded, button)` sends, for an encoder whose upload its
     /// own decoder cannot always read back. After a transmission the app keeps the frame sent on
     /// the capture (`app/tx.rs`); None: the app decodes the upload instead.
     fn sent_signal(&self, _decoded: &DecodedSignal, _button: u8) -> Option<DecodedSignal> {
+        None
+    }
+
+    /// [ProtocolDecoder::sent_signal] for "Send next code" ([ProtocolDecoder::encode_next]): by
+    /// default `sent_signal` with the captured button. An encoder that overrides `encode_next`
+    /// because its button codes overlap KAT's generic ones overrides this the same way, or the
+    /// frame recorded as sent is another button's.
+    fn sent_signal_next(&self, decoded: &DecodedSignal) -> Option<DecodedSignal> {
+        self.sent_signal(decoded, decoded.button.unwrap_or(0))
+    }
+
+    /// The bit clock (TE, µs) to transmit `decoded` at, measured from the pulses of the capture it
+    /// was decoded from: by default that capture's fundamental pulse width ([base_te]). PSA
+    /// measures it off the frame's own preamble, as its decoder does — in a noisy FSK capture the
+    /// smallest well-populated pulses are noise.
+    fn tx_clock(&self, _decoded: &DecodedSignal, pulses: &[LevelDuration]) -> Option<f32> {
+        base_te(pulses.iter().map(|p| p.duration_us))
+    }
+
+    /// The whole transmission for `decoded` at the bit clock `te_us` ([ProtocolDecoder::tx_clock]),
+    /// for an encoder whose remotes come in timing families too far apart to re-time (the
+    /// transmit step re-times an upload by a few percent at most): PSA's ~125 and 250 µs half
+    /// bits. `button`: None for the next code of the captured button
+    /// ([ProtocolDecoder::encode_next]), else a command as for [ProtocolDecoder::encode]. None
+    /// (the default): `encode` / `encode_next` at the nominal timing, which the caller re-times.
+    fn encode_at_clock(&self, _decoded: &DecodedSignal, _button: Option<u8>, _te_us: f32) -> Option<Vec<LevelDuration>> {
         None
     }
 
@@ -553,6 +640,16 @@ fn decodes_any<T>(frames: &[(String, DecodedSignal, T)]) -> bool {
     frames.iter().any(|(name, _, _)| name != PSA_UNCHECKED_NAME)
 }
 
+/// The PSA frame (key1, 16-bit validation word) an Opel-Mokka capture carries: rtl_433's Opel-Mokka
+/// row is a fast PSA remote's message when its first preamble is 88 pairs (`opel_mokka` module
+/// doc). With `autobf` PSA's decoder reads the same frame as an unchecked one, which waits for its
+/// key search; when the key is found, the app makes the Opel-Mokka capture of the same frame that
+/// PSA capture (`app/auto_bf.rs`), else it stays: a real Opel Mokka fob's frame decrypts under no
+/// PSA key. None: not an Opel-Mokka decode.
+pub fn opel_mokka_psa_frame(protocol: &str, data: u64, extra: Option<u64>, bits: usize) -> Option<(u64, u16)> {
+    opel_mokka::psa_frame(protocol, data, extra, bits)
+}
+
 /// A stream decode with where its pulses lie in the input (`start..end`; segments can overlap:
 /// an `autobf` unchecked PSA frame lies inside the next frame's segment).
 pub type LocatedDecode = (String, DecodedSignal, std::ops::Range<usize>);
@@ -650,6 +747,10 @@ impl ProtocolRegistry {
             // Ford V1: distinct 65/130µs Manchester (vs V0 250/500, V2 200/400, V3 240/480) and
             // CRC16-gated, so placement in the Ford group is safe (won't steal V0/V2/V3 captures).
             Box::new(ford_v1::FordV1Decoder::new()),
+            // JLR V2 (KAT's own; the 2023 Land Rover Defender's fob): Ford V1's 65/130µs Manchester
+            // with an 18-byte frame, gated on its 40-bit header D3 74 54 0E 27 and its CRC-16, so it
+            // takes no Ford V1 frame (sync D3 95, 17 bytes) and Ford V1 takes none of it.
+            Box::new(jlr_v2::JlrV2Decoder::new()),
             // Ford V3: EU 240/480µs Manchester path (≥30-short preamble, 104 bits, ungated as in
             // the C) + US half-bit-cell path gated on 0xFF header / sane serial / button 1|2|6|7
             // (the C's flag-bit-7 and 1|2-only checks are dropped: real 2022 Escape frames fail
@@ -997,6 +1098,11 @@ impl ProtocolRegistry {
             // reported only with its sync 0x801 and a one-hot button. No other decoder's frame is
             // 118 alternating 481/962 µs pulses with that sync (its uploads decode as BelKorn alone).
             Box::new(belkorn::BelKornDecoder::new()),
+            // PPA (Unleashed, 2026-12-11; registered after BelKorn there): 28-bit PWM words (LOW then
+            // HIGH, 500 / 1000 µs, or 250 / 500 µs for a rolling press's FAST words) behind a pilot,
+            // counted only with their 0x5 / 0x8 marker, a static code only at its 7th identical
+            // frame or at the press end after 5. Its uploads decode as PPA alone.
+            Box::new(ppa::PpaDecoder::new()),
             // Home / sensor / key-finder remotes (Flipper-ARF's garage app registers X10, Doorbell32,
             // KeyFinder, KeyFinder2 and Nord ICE; doctor-firmware, Momentum, RogueMaster and FoxFW the
             // stock Honeywell, Honeywell Sec, Magellan, Legrand, Intertechno V3, Feron and Treadmill37
@@ -1088,6 +1194,10 @@ impl ProtocolRegistry {
             // the same in two bursts.
             Box::new(isuzu_rolling::IsuzuRollingDecoder::new()),
             Box::new(isuzu_static::IsuzuStaticDecoder::new()),
+            // HT680 (KAT's own, decode-only; rtl_433's ht680.c): Holtek HT680 PWM OOK fixed code —
+            // 41 symbols = 5-bit sync (10101) + 18 tri-state positions. Strict sync + fixed-open
+            // bits, so its order is not load-bearing; no stock fixed code reads its 41-symbol frame.
+            Box::new(ht680::Ht680Decoder::new()),
             // KAT's own decoders with a check, and encoders. Suzuki TS002: 257 µs OOK pulse width behind
             // a 1028/1028 µs sync, 72 bits and 72 ones; the code repeats the counter and the ID.
             // Opel Rolling: OOK periods of 600 or 900 µs behind a 300/600/600 µs sync, 60 bits with a
@@ -1736,10 +1846,17 @@ impl ProtocolRegistry {
     /// search without being asked ([psa::auto_key_search]; the app runs it in the background, `kat
     /// --decode` in line), and the decoders report the frames that only count once their key is
     /// found ([ProtocolDecoder::set_report_unchecked]) instead of dropping them. Off by default.
-    pub fn set_auto_key_search(&mut self, on: bool) { self.auto_key_search = false; for d in self.decoders.iter_mut().chain(&mut self.probe) { d.set_report_unchecked(false); } }
+    pub fn set_auto_key_search(&mut self, on: bool) {
+        self.auto_key_search = on;
+        for d in self.decoders.iter_mut().chain(&mut self.probe) {
+            d.set_report_unchecked(on);
+        }
+    }
 
     /// Whether [Self::set_auto_key_search] is on.
-    pub fn auto_key_search(&self) -> bool { false }
+    pub fn auto_key_search(&self) -> bool {
+        self.auto_key_search
+    }
 
     /// List all protocol names
     pub fn list_protocols(&self) -> Vec<&'static str> {
@@ -1772,12 +1889,13 @@ pub fn native_button_name(protocol: &str, code: u8) -> Option<&'static str> {
 }
 
 /// The label of a capture's button code: [native_button_name], but for PSA, whose two frame types
-/// number their buttons differently (`psa::button_name`), so its label is read with the frame; and
-/// for an Audi V3 frame of the BCM2 key's layout, whose button byte also says which key sent it
-/// (`audi_v3::capture_button_name`).
-pub fn capture_button_name(protocol: &str, code: u8, data: u64, extra: Option<u64>) -> Option<&'static str> {
+/// number their buttons differently (`psa::button_name`), and so does a TEA remote of the second
+/// key range (`psa::bf2_button_name`, told by the frame and its recovered `serial`), so its label is
+/// read with the frame; and for an Audi V3 frame of the BCM2 key's layout, whose button byte also
+/// says which key sent it (`audi_v3::capture_button_name`).
+pub fn capture_button_name(protocol: &str, code: u8, data: u64, extra: Option<u64>, serial: Option<u32>) -> Option<&'static str> {
     if info::lookup(protocol).is_some_and(|i| i.decoder == "PSA") {
-        return Some(psa::capture_button_name(data, extra, code));
+        return Some(psa::capture_button_name(data, extra, serial, code));
     }
     if info::lookup(protocol).is_some_and(|i| i.decoder == "Audi V3") {
         if let Some(name) = audi_v3::capture_button_name(code, extra) {
@@ -1807,6 +1925,17 @@ pub fn psa_older_code(protocol: &str, serial: Option<u32>, data: u64) -> Option<
     Some((psa::older_code_type(data)?, psa::older_code_remote(data)))
 }
 
+/// A fixed-code DIP remote's switches as marked on it, one character per switch from switch 1, and
+/// the symbol sent after them that is not a switch: so far a tri-state Chamberlain / LiftMaster frame,
+/// switches 1–9 as `+`, `0` or `-` (a two-position switch's on is `+`, off `0`) and its 10th symbol
+/// ([`chamberlain_code::tristate_dip_switches`]). None for the others.
+pub fn dip_switches(protocol: &str, data: u64, bits: usize) -> Option<(String, char)> {
+    if protocol == chamberlain_code::TRISTATE_NAME && bits == 10 {
+        return chamberlain_code::tristate_dip_switches(data);
+    }
+    None
+}
+
 /// Helper macro for duration comparison (matches protopirate's DURATION_DIFF)
 #[macro_export]
 macro_rules! duration_diff {
@@ -1825,6 +1954,30 @@ mod tests {
     use crate::export::flipper::import_sub_raw;
     use crate::radio::LevelDuration;
     use std::path::Path;
+
+    /// Renault V1 (ARF)'s encoder only replays, under each name its decodes carry; other
+    /// protocols are not replay-only here (Fiat V1, Renault V1 and Fiat V2 are tested with their
+    /// keys in their own modules).
+    #[test]
+    fn hitag2_replay_only_by_name() {
+        let frame = DecodedSignal {
+            serial: Some(0x1234_5678),
+            button: Some(1),
+            counter: Some(1),
+            crc_valid: true,
+            data: 0x1234_5678_9ABC,
+            data_count_bit: 82,
+            encoder_capable: true,
+            extra: None,
+            protocol_display_name: None,
+        };
+        for name in ["Renault V1 (ARF)", "Renault V1 (ARF) [0x04]", "Renault V1 (ARF) [Dynamic 0x2A]"] {
+            assert!(hitag2_replay_only(name, &frame), "{name}");
+        }
+        for name in ["KeeLoq", "Hitag2", "Kia V5", "Renault V0"] {
+            assert!(!hitag2_replay_only(name, &frame), "{name}");
+        }
+    }
 
     #[test]
     fn ford_v0_decodes_imports_ford_unlock_sub() {
@@ -1873,7 +2026,7 @@ mod tests {
                 let (name, again) = reg.process_signal(segment, freq).expect("a stored frame decodes again");
                 assert_eq!((name.as_str(), again.data, again.extra), ("LDV V0", d.data, d.extra), "{file}");
                 // The button names follow the recordings' names (ldv_v0.rs `buttons`).
-                assert_eq!(capture_button_name("LDV V0", d.button.unwrap(), d.data, d.extra), Some(button), "{file}");
+                assert_eq!(capture_button_name("LDV V0", d.button.unwrap(), d.data, d.extra, d.serial), Some(button), "{file}");
             }
             // Ford V3 on its own still reads the frames (its EU path is unchanged).
             let mut ford = ford_v3::FordV3Decoder::new();
@@ -2716,7 +2869,7 @@ mod tests {
             // pulse widths, less than the frame's block.
             let foxfw = ["LDV V0", "Lexus V0", "Mazda V1", "Nissan V0", "Honda V6"].contains(&name);
             // KAT's own decoders from recordings write none either: no firmware has a key format for them.
-            let own = ["Kia Mobis", "Kia Denso", "Kia Forte", "GM RFA", "Isuzu Rolling", "Isuzu Static", "Suzuki TS002", "Opel Rolling", "Renault 1-Button", "Volvo S40", "Lexus UX", "PSA 2-Button", "VW-1", "BMW FZV"].contains(&name);
+            let own = ["Kia Mobis", "Kia Denso", "Kia Forte", "GM RFA", "Isuzu Rolling", "Isuzu Static", "Suzuki TS002", "Opel Rolling", "Renault 1-Button", "Volvo S40", "Lexus UX", "PSA 2-Button", "VW-1", "BMW FZV", "Subaru V2", "HT680", "JLR V2"].contains(&name);
             let listed = written.iter().any(|&(_, dec)| dec == name) || name == "Renault V1 (ARF)" || name == "Toyota (FoxFW)" || name == "HondaV2&V3" || foxfw || own;
             assert!(listed, "{name}: no key-file name listed");
         }

@@ -8,3 +8,6 @@ native/catalog.json
 dist/
 local.properties
 *.log
+
+# Local uFBT compilation database contains workstation paths.
+/companion/*/source/kat_pocket_remote/.vscode/compile_commands.json

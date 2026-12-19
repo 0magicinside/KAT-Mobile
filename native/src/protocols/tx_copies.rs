@@ -14,7 +14,9 @@
 //! doctor-firmware's copies of the same encoders send 3. KAT sends 3; a key file's `Repeat: 10` gives
 //! ProtoPirate's full count. Ford V1 is the exception: its `encode` is the remote's whole press, the
 //! three sends whose flags bytes ProtoPirate's burst table holds but never sends (`ford_v1.rs`), so
-//! KAT sends it once, and `Repeat: n` n times. Every other count is the module's reference's: Honda
+//! KAT sends it once, and `Repeat: n` n times. So is Fiat V2's: a wake-up burst and five frames
+//! 125 ms apart, as the remotes and their FCC filings send them (`fiat_v2.rs`), where
+//! doctor-firmware sends 6 frames 2 ms apart. Every other count is the module's reference's: Honda
 //! Static / Kia V7 3, Kia V5 6 (ProtoPirate and doctor-firmware), Mazda Siemens 4 and GM 5
 //! (Flipper-ARF).
 //! Chrysler V0 and the Kia V0 family are not listed: their `encode` is the remote's whole press,
@@ -68,14 +70,14 @@ const TABLE: &[(&[&str], TxCopies)] = &[
     ),
     // Ford V1: `encode` is the remote's press, three sends with flags 00, 08, 10 (ProtoPirate sends
     // its burst 0, flags 08, 10 times); `Repeat: n` sends the press n times.
-    (&["Ford V1"], copies(1, 1, true)),
+    (&["Ford V1", "Fiat V2"], copies(1, 1, true)),
     (&["VAG"], copies(1, 3, false)),
     (&["Mazda Siemens"], copies(1, 4, true)),
     (&["GM"], copies(1, 5, true)),
     (&["Kia V5"], copies(1, 6, true)),
     // Encoders whose `encode` holds the reference's copies.
     (
-        &["CAME Atomo", "Hormann HSM", "Hormann BiSecur", "Honda V1", "Mercedes V0", "Renault V0", "Renault V1", "Datsun Lada"],
+        &["CAME Atomo", "Hormann HSM", "Hormann BiSecur", "Honda V1", "Mercedes V0", "Renault V0", "Renault V1", "Datsun Lada", "PPA"],
         copies(1, 1, true),
     ),
     (
@@ -94,7 +96,7 @@ const TABLE: &[(&[&str], TxCopies)] = &[
     ),
     (&["Ditec GOL4", "Mercedes V1"], copies(4, 4, true)),
     (&["Allstar Firefly", "KeyFinder", "KeyFinder2", "Tesla Charge"], copies(5, 5, true)),
-    (&["Fiat V1", "Fiat V2"], copies(6, 6, true)),
+    (&["Fiat V1"], copies(6, 6, true)),
     (&["Scher-Khan"], copies(7, 7, true)),
     (&["Proteco"], copies(10, 10, true)),
     (&["Star Line"], copies(40, 40, true)),
@@ -173,8 +175,11 @@ fn scale_to_clock(upload: &mut [LevelDuration], measured_te: f32) {
 /// [ProtocolDecoder::encode_next]): the encoder's upload sent [TxCopies::default] times, or `repeat`
 /// times (a key file's `Repeat` line) where the reference reads that line. None when the encoder has
 /// nothing to send, or for `Repeat: 0`, with which a Flipper sends nothing. `measured_te_us` is the
-/// capture's own bit clock ([`base_te`]); the upload is scaled to it when it stays within a few
-/// percent of nominal ([`scale_to_clock`]), so KAT re-emits at the remote's timing, not the preset's.
+/// capture's own bit clock ([`ProtocolDecoder::tx_clock`]). An encoder that builds its own
+/// transmission at that clock ([`ProtocolDecoder::encode_at_clock`]: PSA's fast remotes, at about
+/// half its nominal half bit) sends that, whole; otherwise the nominal upload is scaled to the clock
+/// when it stays within a few percent of nominal ([`scale_to_clock`]), so KAT re-emits at the
+/// remote's timing, not the preset's.
 pub fn transmission(
     p: &dyn ProtocolDecoder,
     decoded: &DecodedSignal,
@@ -182,6 +187,9 @@ pub fn transmission(
     repeat: Option<u32>,
     measured_te_us: Option<f32>,
 ) -> Option<Vec<LevelDuration>> {
+    if let Some(out) = measured_te_us.and_then(|te| p.encode_at_clock(decoded, button, te)) {
+        return Some(out);
+    }
     let mut out = match button {
         Some(b) => p.encode(decoded, b)?,
         None => p.encode_next(decoded)?,
@@ -189,7 +197,32 @@ pub fn transmission(
     if let Some(te) = measured_te_us {
         scale_to_clock(&mut out, te);
     }
-    let c = tx_copies(p.name());
+    repeated(p.name(), out, repeat)
+}
+
+/// [transmission] for a chosen **native** button (the "Send button…" menu): the encoder's
+/// [`super::ProtocolDecoder::encode_button`], so a car encoder signs the native button instead of
+/// reading it as a generic command code. Clock-scaled and copied like [transmission]. (Native
+/// encoders do not override `encode_at_clock`, so the clock is applied by `scale_to_clock` here.)
+pub fn transmission_native(
+    p: &dyn ProtocolDecoder,
+    decoded: &DecodedSignal,
+    native: u8,
+    repeat: Option<u32>,
+    measured_te_us: Option<f32>,
+) -> Option<Vec<LevelDuration>> {
+    let mut out = p.encode_button(decoded, native)?;
+    if let Some(te) = measured_te_us {
+        scale_to_clock(&mut out, te);
+    }
+    repeated(p.name(), out, repeat)
+}
+
+/// The encoder `name`'s upload `out` as [transmission] sends it: [TxCopies::default] copies, or
+/// `repeat` (a key file's `Repeat` line) where the reference reads that line; None for `Repeat: 0`.
+/// `kat --emit-next` writes this, so its file carries what "Send next code" transmits.
+pub fn repeated(name: &str, out: Vec<LevelDuration>, repeat: Option<u32>) -> Option<Vec<LevelDuration>> {
+    let c = tx_copies(name);
     let n = match repeat {
         Some(n) if c.repeat_line => n,
         _ => c.default,

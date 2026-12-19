@@ -91,6 +91,7 @@ pub static ALL: &[&ProtocolInfo] = &[
     &super::vag::INFO,
     &super::ford_v0::INFO,
     &super::ford_v1::INFO,
+    &super::jlr_v2::INFO,
     &super::ford_v3::INFO,
     &super::ford_v2::INFO,
     &super::honda_v5::INFO,
@@ -130,6 +131,7 @@ pub static ALL: &[&ProtocolInfo] = &[
     // its entries directly below its own anchor line.
     // [gate-info: G5 KeeLoq family]
     &super::belkorn::INFO,
+    &super::ppa::INFO,
     &super::beninca_arc::INFO,
     &super::kinggates_stylo_4k::INFO,
     &super::jarolift::INFO,
@@ -173,8 +175,10 @@ pub static ALL: &[&ProtocolInfo] = &[
     &super::came_twee::INFO,
     &super::megacode::INFO,
     &super::chamberlain_code::INFO,
+    &super::chamberlain_code::INFO_TRISTATE,
     &super::gate_tx::INFO,
     &super::holtek_ht12x::INFO,
+    &super::ht680::INFO,
     &super::came::INFO,
     &super::prastel::INFO,
     &super::nice_flo::INFO,
@@ -325,7 +329,7 @@ pub(super) const NO_CHECKSUM: &[&str] = &[
     "Doitrand", "Dooya", "Elplast", "GateTX", "Holtek", "Holtek_HT12X", "Hormann HSM", "Linear",
     "LinearDelta3", "Marantec24", "Mastercode", "MegaCode", "Nero Radio", "Nero Sketch", "Nice FLO",
     "Princeton", "Revers_RB2", "Roger", "SMC5326", "Telcoma/Cardin EDGE", "Urmet", "Freezer", "Faac TM",
-    "Proteco",
+    "Proteco", "PPA",
     // Home / key-finder remotes without a check (Magellan has a CRC-8, X10 complement bytes).
     "Legrand", "Doorbell32", "Intertechno_V3", "KeyFinder", "Feron", "KeyFinder2", "Treadmill37", "Nord ICE",
     // Rolling codes the references decode without a check.
@@ -345,6 +349,7 @@ pub(super) const NO_CHECKSUM: &[&str] = &[
     "VAG Polo", "Chevrolet V0",
     // KAT's own decoders whose frames carry no check (structural gates decide emission).
     "Kia Mobis", "Kia Denso", "Kia Forte", "GM RFA", "Isuzu Rolling", "Isuzu Static", "PSA 2-Button", "VW-1",
+    "HT680", "BMW FZV",
 ];
 
 /// Whether a decode shown as `name`, with `bits` bits and `extra`, had a check at all.
@@ -569,7 +574,12 @@ mod tests {
         ("Kia V7", "buttons", "0=Other,1=Lock,2=Unlock,3=Trunk,4-7=Other,8=Trunk,9-255=Other"),
         // 2026-11: Kia V5's 1 is Lock and 2 is Unlock, as doctor-firmware's `kia_v5.c` ("Close",
         // "Open"); KAT 1.4 had Flipper-ARF's names, the two the other way round (kia_v5.rs).
-        ("Kia V5", "buttons", "0=Other,1=Lock,2=Unlock,3=Other,4=Trunk,5-7=Other,8=Horn,9-255=Other"),
+        // 2026-12 (GitHub issue #11): a Hyundai i40's remote sends 5 for its trunk; doctor-firmware
+        // names 3 "Boot", Flipper-ARF 4 "Trunk".
+        ("Kia V5", "buttons", "0=Other,1=Lock,2=Unlock,3-5=Trunk,6-7=Other,8=Horn,9-255=Other"),
+        // 2026-12 (GitHub issue #12): Hyundai's Kia V2 remotes send 9 for the trunk (five i30 "GD"
+        // remotes, and the library's own Hyundai key), as Hyundai's below does (kia_v2.rs).
+        ("Kia V2", "buttons", "0=Other,1=Lock,2=Unlock,3=Trunk,4=Panic,5-8=Other,9=Trunk,10-255=Other"),
         ("Fiat V1", "rf", "AM/FM"),
         // Flipper-ARF and FoxFW flag Subaru AM + FM (ProtoPirate AM; November 2026).
         ("Subaru", "rf", "AM/FM"),

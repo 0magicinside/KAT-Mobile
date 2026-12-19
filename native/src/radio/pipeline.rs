@@ -186,6 +186,8 @@ pub struct Burst {
     pub fm: Option<Vec<LevelDuration>>,
     /// Input sample index where the burst starts (for files: position in the recording).
     pub start_sample: u64,
+    /// Exclusive end of the sliced IQ region in input sample pairs.
+    pub end_sample: u64,
     /// Length from the first to the last carrier-present block (µs).
     pub duration_us: u64,
     /// Carrier level over the noise floor (dB, in the channel).
@@ -1338,6 +1340,7 @@ impl RxPipeline {
             am: s.am,
             fm: s.fm,
             start_sample: region_start * self.wide_decim as u64,
+            end_sample: region_end * self.wide_decim as u64,
             duration_us: ((b.last_present_end - b.first_present) as f64 * 1e6 / self.fs_w) as u64,
             snr_db: s.snr_db,
             offset_hz: (carrier - self.target_w() + s.offset_hz as f64) as f32,

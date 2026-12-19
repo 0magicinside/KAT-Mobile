@@ -11,9 +11,23 @@ enum class RadioKind(val label:String,val supportsTx:Boolean) {
 }
 
 /** Raw interleaved 8-bit IQ sample format delivered by a USB SDR. */
-enum class IqFormat(val extension:String,val label:String,val unsigned:Boolean) {
-    CS8("cs8","CS8",false),
-    CU8("cu8","CU8",true)
+enum class IqFormat(val extension:String,val label:String,val bytesPerPair:Int,val nativeId:Int) {
+    CS8("cs8","CS8",2,0),
+    CU8("cu8","CU8",2,1),
+    CS16("cs16","CS16",4,2),
+    CF32("cf32","CF32",8,3);
+
+    val unsigned get() = this == CU8
+
+    companion object {
+        fun fromName(name:String):IqFormat? = when(name.substringAfterLast('.', "").lowercase()) {
+            "cs8", "c8" -> CS8
+            "cu8" -> CU8
+            "cs16", "c16" -> CS16
+            "cf32" -> CF32
+            else -> null
+        }
+    }
 }
 
 /** Common receive interface for USB OTG SDRs (HackRF and RTL-SDR) over Android's USB Host API. */

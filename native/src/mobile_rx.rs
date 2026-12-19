@@ -6,7 +6,7 @@ use jni::{JNIEnv,objects::{JClass,JByteArray},sys::{jstring,jlong,jint,jboolean,
 
 pub struct ReceiveSession {pipeline:RxPipeline,format:IqFormat}
 #[derive(Serialize)]
-pub struct ReceiveBurst {pub modulation:String,pub pulses:Vec<i32>,pub snr_db:f32,pub offset_hz:f32}
+pub struct ReceiveBurst {pub start_sample:u64,pub end_sample:u64,pub modulation:String,pub pulses:Vec<i32>,pub snr_db:f32,pub offset_hz:f32}
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct ReceiveOutput {pub active:bool,pub power_db:f32,pub bursts:Vec<ReceiveBurst>}
@@ -24,7 +24,7 @@ impl ReceiveSession {
                 if let Some(pairs)=pairs {
                     if pairs.len()>32768{continue}
                     let pulses=pairs.into_iter().map(|p|if p.level{p.duration_us.min(i32::MAX as u32) as i32}else{-(p.duration_us.min(i32::MAX as u32) as i32)}).collect();
-                    out.push(ReceiveBurst{modulation:mode.into(),pulses,snr_db:b.snr_db,offset_hz:b.offset_hz});
+                    out.push(ReceiveBurst{start_sample:b.start_sample,end_sample:b.end_sample,modulation:mode.into(),pulses,snr_db:b.snr_db,offset_hz:b.offset_hz});
                 }
             }
         }
@@ -35,13 +35,16 @@ static SESSIONS:OnceLock<Mutex<HashMap<i64,ReceiveSession>>>=OnceLock::new();
 static NEXT:AtomicI64=AtomicI64::new(1);
 fn sessions()->&'static Mutex<HashMap<i64,ReceiveSession>>{SESSIONS.get_or_init(||Mutex::new(HashMap::new()))}
 #[no_mangle]
-pub extern "system" fn Java_app_katmobile_NativeRx_nativeCreate(mut env:JNIEnv,_class:JClass,rate:jint,frequency:jlong,offset:jdouble,unsigned:jboolean)->jlong{
+pub extern "system" fn Java_app_katmobile_NativeRx_nativeCreate(mut env:JNIEnv,_class:JClass,rate:jint,frequency:jlong,offset:jdouble,format_id:jint)->jlong{
     let result=std::panic::catch_unwind(||{
         if !(250_000..=20_000_000).contains(&rate)||frequency<=0||!offset.is_finite()||offset.abs()>rate as f64/2.0{return Err("Invalid RX settings")}
         let mut map=sessions().lock().unwrap_or_else(|e|e.into_inner());
         if map.len()>=16{return Err("Too many RX sessions")}
         let id=NEXT.fetch_add(1,Ordering::Relaxed);
-        let format=if unsigned!=0{IqFormat::Cu8}else{IqFormat::Cs8};
+        let format=match format_id {
+            0 => IqFormat::Cs8, 1 => IqFormat::Cu8, 2 => IqFormat::Cs16, 3 => IqFormat::Cf32,
+            _ => return Err("Invalid IQ format"),
+        };
         map.insert(id,ReceiveSession::with_format(rate as u32,frequency.min(u32::MAX as i64) as u32,offset,format));Ok(id)
     });
     match result{Ok(Ok(id))=>id,_=>{let _=env.throw_new("java/lang/IllegalStateException","KAT RX initialization failed");0}}

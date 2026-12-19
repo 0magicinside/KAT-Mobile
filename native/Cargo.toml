@@ -1,6 +1,6 @@
 [package]
 name = "kat-mobile-rx-core"
-version = "1.34.4"
+version = "1.60.1"
 edition = "2021"
 license = "BSD-3-Clause"
 autobins = false
@@ -21,6 +21,21 @@ chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
 num-complex = "0.4"
 anyhow = "1"
+# GPU key recovery (cargo feature `gpu`, on by default): the compute backend KAT uses, over
+# wgpu (Vulkan on Android), shaders compiled in-process by naga. The CPU search is always the
+# fallback; build with --no-default-features for a wgpu-free core.
+wgpu = { version = "0.20", optional = true }
+pollster = { version = "0.3", optional = true }
+bytemuck = { version = "1", optional = true, features = ["derive"] }
+# OpenCL for the HiTag2 search (cargo feature `opencl`, on by default): the GPU vendor's own compute
+# API, loaded at run time from the phone's libOpenCL.so (a phone without one keeps Vulkan or the
+# CPU). Tried first on a Qualcomm Adreno, whose Vulkan path stalled partway (KAT-Mobile #15).
+libloading = { version = "0.8", optional = true }
+
+[features]
+default = ["gpu", "opencl"]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+opencl = ["gpu", "dep:libloading"]
 
 [profile.release]
 opt-level = 3

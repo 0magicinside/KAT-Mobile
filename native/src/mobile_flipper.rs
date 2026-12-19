@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{anyhow, Result};
-use jni::objects::{GlobalRef, JClass, JIntArray, JObject, JValue};
+use jni::objects::{GlobalRef, JClass, JIntArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use serde::Serialize;
@@ -38,11 +38,34 @@ pub struct FlipperBurst {
     pub end_us: u64,
 }
 
+impl FlipperBurst {
+    /// A burst the stream cut out (`RxStream`'s capture), as the app gets it.
+    pub(crate) fn of(c: Capture) -> Self {
+        Self {
+            pulses: c
+                .raw_pairs
+                .iter()
+                .map(|p| {
+                    let d = p.duration_us.min(i32::MAX as u32) as i32;
+                    if p.level {
+                        d
+                    } else {
+                        -d
+                    }
+                })
+                .collect(),
+            start_us: c.on_air.map_or(0, |t| t.start_us),
+            end_us: c.on_air.map_or(0, |t| t.end_us),
+        }
+    }
+}
+
 /// What one [FlipperSession::pump] (or stop) gives the app.
 #[derive(Debug, Default, Serialize)]
 pub struct PumpOutput {
     /// Bursts completed since the last call.
     pub bursts: Vec<FlipperBurst>,
+    pub pulse_count: u32,
     /// Why receiving ended, when it did (the Flipper ended `rx_raw`, or the console closed), or why
     /// it did not start again after a transmission.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -55,10 +78,21 @@ pub struct PumpOutput {
 /// (0 built-in, 1 external), a line on them, and the probe's lines when one ran.
 #[derive(Debug, Default, Serialize)]
 pub struct RadioReport {
+    pub external_found: Option<bool>,
     pub rx: u8,
     pub tx: u8,
     pub summary: String,
     pub report: Vec<String>,
+}
+
+/// How [FlipperSession::start_rx] receives: the preset `rx_raw` was given (None: the firmware's own
+/// AM), whether that preset is 2-FSK, and why the preset asked for is not in use, when it is not.
+#[derive(Debug, Default, Serialize)]
+pub struct RxStart {
+    pub preset: Option<String>,
+    pub fm: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 /// A session on a Flipper Zero's command line.
@@ -73,6 +107,10 @@ pub struct FlipperSession {
     restart_error: Option<String>,
     /// The radio asked for (the app's Flipper setting).
     radio: RadioChoice,
+    /// Whether the firmware's `rx_raw` takes a preset (doctor-firmware's), once asked.
+    rx_presets: Option<bool>,
+    /// The preset `rx_raw` runs with, kept for its restarts (after a transmission, a probe).
+    preset: Option<String>,
 }
 
 impl FlipperSession {
@@ -86,6 +124,8 @@ impl FlipperSession {
             session: 0,
             restart_error: None,
             radio: RadioChoice::Internal,
+            rx_presets: None,
+            preset: None,
         })
     }
 
@@ -111,6 +151,7 @@ impl FlipperSession {
         RadioReport {
             rx,
             tx,
+            external_found: probe.and_then(|p| p.external_found),
             summary: probe.map_or_else(|| "built-in radio".to_string(), |p| p.summary(self.radio)),
             report: probe.map(FlipperProbe::report).unwrap_or_default(),
         }
@@ -125,33 +166,59 @@ impl FlipperSession {
         });
         let result = if self.console.broken { Err(anyhow!("the Flipper's console is closed")) } else { f(&mut self.console) };
         if let Some(f) = resume {
-            if let Err(e) = self.start_rx(f) {
+            let preset = self.preset.clone();
+            if let Err(e) = self.start_rx(f, preset.as_deref()) {
                 self.restart_error = Some(format!("{e:#}"));
             }
         }
         result
     }
 
-    /// Receive at `frequency` (the firmware's own OOK preset), stopping a running `rx_raw` first.
-    /// Err: the Flipper's refusal, in words (an app open on it, no `subghz` command, …).
-    pub fn start_rx(&mut self, frequency: u32) -> Result<()> {
+    /// Receive at `frequency` with `preset` (KAT's name, which doctor-firmware's `rx_raw` takes:
+    /// "F4", "FM476", …; None: the firmware's own AM), stopping a running `rx_raw` first, as desktop
+    /// KAT's `flipper_preset` does. The other firmwares' `rx_raw` takes no preset: they receive with
+    /// their own AM, and [RxStart::notice] says so when an FM preset was asked for. Err: the
+    /// Flipper's refusal, in words (an app open on it, no `subghz` command, a preset it lacks, …).
+    pub fn start_rx(&mut self, frequency: u32, preset: Option<&str>) -> Result<RxStart> {
         if let Some(r) = self.rx.take() {
             let _ = r.stop(&mut self.console);
         }
         if self.console.broken {
             return Err(anyhow!("the Flipper's console is closed"));
         }
+        let mut start = RxStart::default();
+        if let Some(p) = preset {
+            let fm = crate::mobile_ble::rx_preset_is_fm(p).map_err(|e| anyhow!(e))?;
+            let takes = match self.rx_presets {
+                Some(takes) => takes,
+                None => *self.rx_presets.insert(self.console.rx_presets_supported()?),
+            };
+            if takes {
+                start.preset = Some(p.to_string());
+                start.fm = fm;
+            } else {
+                // KAT Pocket Remote is built for Unleashed 095 and doctor-firmware 006 only.
+                start.notice = Some(format!(
+                    "Receiving with this firmware's own AM, not {p}: its rx_raw takes no preset. Over USB only doctor-firmware's \
+                     does; over Bluetooth, KAT Pocket Remote 0.14 receives with any preset on Unleashed and doctor-firmware."
+                ));
+            }
+        }
+        self.preset = start.preset.clone();
         self.session += 1;
         let sink = Arc::clone(&self.bursts);
+        // Frames only PSA's key search can confirm are cut out too (desktop KAT's `autobf`, on by
+        // default): a fast PSA remote's are no other decoder's. The app drops them when its key
+        // search is off (Hub).
         let stream = RxStream::new(
             frequency,
-            RfModulation::AM,
-            false,
+            if start.fm { RfModulation::FM } else { RfModulation::AM },
+            true,
             self.session,
             Box::new(move |capture| sink.lock().unwrap_or_else(|e| e.into_inner()).push(capture)),
         );
-        self.rx = Some(Receiving::start(&mut self.console, frequency, None, stream)?);
-        Ok(())
+        self.rx = Some(Receiving::start(&mut self.console, frequency, start.preset.as_deref(), stream)?);
+        Ok(start)
     }
 
     /// The frequency `rx_raw` runs at, if it does.
@@ -206,7 +273,8 @@ impl FlipperSession {
             self.console.transmit(&tx_sub_text(&signal, frequency, modulation), air_us)
         };
         if let Some(f) = resume {
-            if let Err(e) = self.start_rx(f) {
+            let preset = self.preset.clone();
+            if let Err(e) = self.start_rx(f, preset.as_deref()) {
                 self.restart_error = Some(format!("{e:#}"));
             }
         }
@@ -220,26 +288,9 @@ impl FlipperSession {
 
     fn output(&mut self, error: Option<String>) -> PumpOutput {
         let captures = std::mem::take(&mut *self.bursts.lock().unwrap_or_else(|e| e.into_inner()));
-        let bursts = captures
-            .into_iter()
-            .map(|c| FlipperBurst {
-                pulses: c
-                    .raw_pairs
-                    .iter()
-                    .map(|p| {
-                        let d = p.duration_us.min(i32::MAX as u32) as i32;
-                        if p.level {
-                            d
-                        } else {
-                            -d
-                        }
-                    })
-                    .collect(),
-                start_us: c.on_air.map_or(0, |t| t.start_us),
-                end_us: c.on_air.map_or(0, |t| t.end_us),
-            })
-            .collect();
-        PumpOutput { bursts, error, closed: self.console.broken }
+        let bursts = captures.into_iter().map(FlipperBurst::of).collect();
+        let pulse_count = self.rx.as_mut().map_or(0, |r| std::mem::take(&mut r.pending_pulse_count));
+        PumpOutput { bursts, pulse_count, error, closed: self.console.broken }
     }
 }
 
@@ -340,11 +391,11 @@ fn session(handle: jlong) -> Option<Shared> {
 }
 
 /// Run `f`; a panic becomes an error, never an unwind across JNI.
-fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("the KAT core failed".to_string()))
 }
 
-fn jstr(env: &mut JNIEnv, text: &str) -> jstring {
+pub(crate) fn jstr(env: &mut JNIEnv, text: &str) -> jstring {
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
@@ -372,16 +423,30 @@ pub extern "system" fn Java_app_katmobile_NativeFlipper_nativeOpen(mut env: JNIE
     jstr(&mut env, &out.to_string())
 }
 
-/// Start `rx_raw` at `frequency`: "" once the Flipper listens, else why not.
+/// Start `rx_raw` at `frequency` with `preset` ("": the firmware's own AM): [RxStart] as JSON once
+/// the Flipper listens, else `{"error": "…"}`.
 #[no_mangle]
-pub extern "system" fn Java_app_katmobile_NativeFlipper_nativeStartRx(mut env: JNIEnv, _class: JClass, handle: jlong, frequency: jlong) -> jstring {
-    let result = guarded(|| {
-        let s = session(handle).ok_or("the Flipper session is closed")?;
-        let frequency = u32::try_from(frequency).map_err(|_| "frequency out of range".to_string())?;
-        let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
-        s.start_rx(frequency).map_err(|e| format!("{e:#}"))
+pub extern "system" fn Java_app_katmobile_NativeFlipper_nativeStartRx(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    frequency: jlong,
+    preset: JString,
+) -> jstring {
+    let preset: Result<String, String> = env.get_string(&preset).map(String::from).map_err(|e| e.to_string());
+    let result = preset.and_then(|preset| {
+        guarded(|| {
+            let s = session(handle).ok_or("the Flipper session is closed")?;
+            let frequency = u32::try_from(frequency).map_err(|_| "frequency out of range".to_string())?;
+            let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
+            s.start_rx(frequency, Some(preset.as_str()).filter(|p| !p.is_empty())).map_err(|e| format!("{e:#}"))
+        })
     });
-    jstr(&mut env, result.err().as_deref().unwrap_or(""))
+    let out = match result {
+        Ok(start) => json(&start),
+        Err(e) => serde_json::json!({ "error": e }).to_string(),
+    };
+    jstr(&mut env, &out)
 }
 
 /// One read of the stream: [PumpOutput] as JSON.

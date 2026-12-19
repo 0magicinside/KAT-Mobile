@@ -34,19 +34,49 @@ class AppTest {
             received.forEach{(at,_)->assertTrue("Timer interval ${at-previous} ms",at-previous in 900..1800);previous=at}
         }finally{timer.cancelAndJoin();events.close()}
     }
+    @Test fun deletingLatestFlipperBurstDuringRxWaitsForAnotherBurst() {
+        compose.onNodeWithContentDescription("Flipper",useUnmergedTree=true).performClick()
+        val older=Capture(protocol="Earlier",source=RadioKind.FLIPPER.label,pulses=listOf(Pulse(true,500),Pulse(false,500)))
+        val latest=older.copy(id="second",protocol="Princeton",frequency=315000000,time=older.time+1000)
+        try {
+            compose.runOnIdle {
+                Hub.status.value=RadioStatus(running=true,radioKind=RadioKind.FLIPPER)
+                Hub.add(older)
+                Hub.add(latest)
+            }
+            compose.onNodeWithTag("flipper-feed").performScrollToNode(hasText("Delete"))
+            compose.onNodeWithText("Delete").performClick()
+            compose.onNodeWithText("Waiting for a new signal…").assertExists()
+            compose.runOnIdle {
+                assertTrue(Hub.status.value.running)
+                assertNull(Hub.lastFlipperBurst.value)
+                assertTrue(Hub.captures.value.any{it.id==older.id})
+                assertFalse(Hub.captures.value.any{it.id==latest.id})
+                Hub.add(latest.copy(id="next"))
+            }
+            compose.onNodeWithText("Princeton").assertExists()
+        } finally {
+            compose.runOnIdle { Hub.status.value=RadioStatus() }
+        }
+    }
     @Test fun monitoringUpdatesAcrossTabsAndIncludesDuplicates(){
         val first=Capture(protocol="Monitor A",pulses=listOf(Pulse(true,400),Pulse(false,800)))
         compose.runOnIdle{Hub.add(first)}
-        compose.onNodeWithTag("latest-reception").onChildren().filterToOne(hasText("Monitor A",substring=true)).assertExists()
+        compose.onNodeWithTag("receiver-feed").performScrollToNode(hasTestTag("latest-reception"))
+        val latest = compose.onNodeWithTag("latest-reception")
+        // The clickable recognition row also includes the protocol in its merged text.
+        latest.onChildren().filterToOne(hasTextExactly("Monitor A")).assertExists()
+        latest.onChildren().filterToOne(hasText("LAST RECOGNIZED")).assert(hasText("Monitor A"))
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
         val second=Capture(protocol="Monitor B",pulses=listOf(Pulse(true,600),Pulse(false,1200)))
         compose.runOnIdle{Hub.add(second)}
-        compose.onNodeWithTag("protocol-group-Monitor B").assertExists()
+        compose.waitUntil(5000){compose.onAllNodesWithTag("protocol-group-Monitor B").fetchSemanticsNodes().isNotEmpty()}
         val duplicate=second.copy(id="monitor-duplicate",time=second.time+1000)
         // The latest reception is the entry the repeat joined (a send from it advances that entry; the
         // repeat's own copy is in no list).
-        compose.runOnIdle{Hub.add(duplicate);assertEquals(2,Hub.captures.value.size);assertEquals(2,Hub.captures.value.last().repeats);assertEquals(Hub.captures.value.last(),Hub.latestReception.value);assertEquals(second.pulses,Hub.captures.value.last().pulses)}
-        compose.onNodeWithText("Receive",useUnmergedTree=true).performClick()
+        compose.runOnIdle{Hub.add(duplicate);assertEquals(2,Hub.captures.value.size);assertEquals(2,Hub.captures.value.last().repeats);assertEquals(Hub.captures.value.last().id,Hub.latestReception.value?.id);assertEquals(duplicate.time,Hub.latestReception.value?.time);assertEquals(second.pulses,Hub.captures.value.last().pulses)}
+        compose.onNodeWithText("HackRF",useUnmergedTree=true).performClick()
+        compose.onNodeWithTag("receiver-feed").performScrollToNode(hasTestTag("latest-reception"))
         compose.onNodeWithTag("latest-reception").assertIsDisplayed()
         compose.onNodeWithText("Details",useUnmergedTree=true).performClick()
         compose.onNodeWithText("Monitor B · HackRF",substring=true).assertExists()
@@ -54,12 +84,13 @@ class AppTest {
         capture("07-monitoring")
     }
     @Test fun englishAboutShowsKaraThanksAndReleaseNotes(){
-        compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
-        compose.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("kara-thanks"))
+        compose.onNodeWithContentDescription("About",useUnmergedTree=true).performClick()
+        compose.onNodeWithTag("about-list").performScrollToNode(hasTestTag("kara-thanks"))
         compose.onNodeWithTag("kara-thanks").assertIsDisplayed()
         capture("08-kara-thanks")
-        compose.onNodeWithTag("settings-list").performScrollToNode(hasText("What's new"))
-        compose.onNodeWithText("What's new").performClick()
+        compose.onNodeWithTag("about-list").performScrollToNode(hasText("Changes"))
+        compose.onNodeWithText("GitHub").assertHasClickAction()
+        compose.onNodeWithText("Changes").performClick()
         compose.onNodeWithText("What's new · ${BuildConfig.VERSION_NAME}").assertExists()
         compose.onNodeWithText("English edition").assertExists()
         compose.onNodeWithText("KAT ${BuildConfig.KAT_CORE} receive core").assertExists()
@@ -69,14 +100,20 @@ class AppTest {
     @Test fun navigationAndSettingsAreUsable(){
         compose.onNodeWithText("Start RX").assertIsDisplayed();capture("01-receiver")
         compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
-        capture("02-settings");compose.onNodeWithText("Frequency (MHz)").assertExists()
+        capture("02-settings");compose.onNodeWithTag("settings-list").performScrollToNode(hasText("Frequency (MHz)"))
         compose.onNodeWithTag("settings-list").performScrollToNode(hasText("TX power: 47 dB + amp"));compose.onNodeWithText("TX power: 47 dB + amp").assertExists()
-        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Signals (0)").assertExists()
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("No matching recordings").assertExists()
         compose.onNodeWithText("Archive",useUnmergedTree=true).performClick();compose.onNodeWithText("IQ archive").assertExists()
     }
+    private fun assumeRadiosDisconnected() {
+        val usb = compose.activity.getSystemService(android.hardware.usb.UsbManager::class.java)
+        Assume.assumeTrue("This test needs an empty USB bus and no Bluetooth session",
+            usb.deviceList.isEmpty() && !PocketBle.active.value && !PocketBle.ready.value)
+    }
     @Test fun noUsbDeviceCannotBecomeFakeLiveReception(){
+        assumeRadiosDisconnected()
         compose.onNodeWithText("Start RX").performClick()
-        compose.onNodeWithText("No HackRF, RTL-SDR or Flipper Zero found.",substring=true).assertExists()
+        compose.onNodeWithText("No HackRF or RTL-SDR found.",substring=true).assertExists()
         assertFalse(Hub.status.value.running)
         compose.onNodeWithText("OK").performClick()
     }
@@ -86,6 +123,137 @@ class AppTest {
         val restored=Vault(compose.activity).load();assertEquals("171",restored.captures.single().counter);assertEquals(2,restored.captures.single().pulses.size)
         val file=File(compose.activity.filesDir,"session.enc");assertFalse(String(file.readBytes()).contains("Test signal"))
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Test signal").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick();compose.onNodeWithText("Counter: 171",substring=true).assertExists();capture("03-signal")
+    }
+    @Test fun detectionSwitchesUpdateTheSharedPreferences(){
+        compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
+        val context = compose.activity
+        fun checkSwitch(label:String, read:(Appearance)->Boolean) {
+            val before = read(ConnectedRx.appearance(context))
+            compose.onNodeWithTag("settings-list").performScrollToNode(hasText(label))
+            val toggle = compose.onNodeWithTag("toggle-$label")
+            toggle.performScrollTo().performClick()
+            compose.waitUntil(5000){read(ConnectedRx.appearance(context))!=before}
+            toggle.performClick()
+            compose.waitUntil(5000){read(ConnectedRx.appearance(context))==before}
+        }
+        checkSwitch("Detection sound"){it.sound}
+        checkSwitch("Detection vibration"){it.vibration}
+        checkSwitch("New protocols only"){it.unique}
+        checkSwitch("HackRF alerts"){!it.silenceHackRF}
+        checkSwitch("Flipper alerts · USB & Bluetooth"){!it.silenceFlipper}
+    }
+    @Test fun olderPageOnlyRemovesTheSelectedTimestamp(){
+        val sample=Capture(protocol="Nexus",source=RadioKind.HACKRF.label,pulses=listOf(Pulse(true,430)))
+        compose.runOnIdle { repeat(13){Hub.add(sample.copy(id="older-$it",time=1000L+it*100L))} }
+        val db=requireNotNull(Hub.library)
+        val id=Hub.captures.value.single().id
+        val firstPage=db.receptionPage(id,Long.MAX_VALUE)
+        val older=db.receptionPage(id,firstPage[9].first)
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        fun waitTag(tag:String){
+            compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        }
+        waitTag("protocol-group-Nexus")
+        compose.onNodeWithTag("protocol-group-Nexus").performClick()
+        waitTag("capture-row")
+        compose.onNodeWithTag("capture-row").performClick()
+        compose.onNodeWithText("Show receptions · ×13").performScrollTo().performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Older").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("Older").performScrollTo().performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithTag("reception-row").fetchSemanticsNodes().size==3}
+        compose.onAllNodesWithTag("reception-row")[1].performScrollTo().performTouchInput{longClick()}
+        compose.onNodeWithText("Delete reception").performClick()
+        compose.waitUntil(10000){Hub.captures.value.single().repeats==12}
+        assertEquals(older.filterIndexed{i,_->i!=1},db.receptionPage(id,firstPage[9].first))
+        assertEquals(2200L,Hub.lastHeard.value[id])
+        compose.onNodeWithText("Hide receptions").performScrollTo().performClick()
+        compose.onNodeWithText("Show receptions · ×12").assertExists()
+    }
+
+    @Test fun groupDeletionLeavesOtherProtocolsAndRestoresAllMembers(){
+        val sample=Capture(protocol="Nexus",pulses=listOf(Pulse(true,500)))
+        compose.runOnIdle {
+            Hub.importCapture(sample.copy(id="a"))
+            Hub.importCapture(sample.copy(id="b",repeats=51))
+            Hub.importCapture(sample.copy(id="other",protocol="Other"))
+        }
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        val tag="protocol-group-Nexus"
+        compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag(tag).performTouchInput{longClick()}
+        compose.onNodeWithText("Delete group").performClick()
+        compose.waitForIdle()
+        assertEquals("other",Hub.captures.value.single().id)
+        compose.onNodeWithContentDescription("Undo deletion").performClick()
+        compose.waitForIdle()
+        assertEquals(mapOf("a" to 1L,"b" to 51L),Hub.library!!.liveGroup("Nexus"))
+        assertEquals(3,Hub.captures.value.size)
+    }
+
+    @Test fun nexusGroupAndSingleReceptionAreIndependent(){
+        val first=Capture(protocol="Nexus",source=RadioKind.HACKRF.label,time=1000L,pulses=listOf(Pulse(true,410),Pulse(false,810)))
+        compose.runOnIdle {
+            repeat(52){Hub.add(first.copy(id="sample-$it",time=1000L+it*100L))}
+        }
+        val db=requireNotNull(Hub.library)
+        val id=Hub.captures.value.single().id
+        val newest=db.receptionPage(id,Long.MAX_VALUE).first().first
+        assertEquals(52,db.get(id)!!.repeats)
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        fun waitTag(tag:String){
+            compose.waitUntil(10000){compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}
+        }
+        val tag="protocol-group-Nexus"
+        waitTag(tag)
+        compose.onNodeWithTag(tag).performClick()
+        waitTag("capture-row")
+        compose.onNodeWithTag("capture-row").performClick()
+        compose.onNodeWithText("Show receptions · ×52").performScrollTo().performClick()
+        waitTag("reception-row")
+        compose.onAllNodesWithTag("reception-row").onFirst().performScrollTo().performTouchInput{longClick()}
+        compose.onNodeWithText("Delete reception").performClick()
+        compose.waitUntil(10000){Hub.captures.value.single().repeats==51}
+        assertNull(db.receipt(id,newest))
+        assertEquals(6000L,Hub.lastHeard.value[id])
+        assertEquals(51,db.get(id)!!.repeats)
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("All protocols").performClick()
+        waitTag(tag)
+        compose.onNodeWithTag(tag).performTouchInput{longClick()}
+        compose.onNodeWithText("Delete group").performClick()
+        compose.waitForIdle()
+        assertFalse(db.hasProtocol("NEXUS"))
+        compose.onNodeWithContentDescription("Undo deletion").performClick()
+        compose.waitForIdle()
+        assertEquals(51,db.get(id)!!.repeats)
+        assertTrue(db.hasProtocol("nexus"))
+        assertNull(db.receipt(id,newest))
+    }
+
+    @Test fun longPressDeletesOnlyTheChosenEntryAndUndoRestoresIt(){
+        val older = Capture(protocol="Test history",time=1000,pulses=listOf(Pulse(true,400)))
+        val newer = older.copy(id="newer",time=2000)
+        compose.runOnIdle { Hub.importCapture(older); Hub.importCapture(newer) }
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithTag("protocol-group-Test history").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("protocol-group-Test history").performClick()
+        val rows = compose.onAllNodesWithTag("capture-row")
+        compose.waitUntil(10000){rows.fetchSemanticsNodes().size==2}
+        rows.onFirst().performTouchInput { longClick() }
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(2,Hub.captures.value.size)
+        rows.onFirst().performTouchInput { longClick() }
+        compose.onNodeWithText("Delete signal").performClick()
+        compose.waitUntil(10000){rows.fetchSemanticsNodes().size==1}
+        assertEquals(older.id,Hub.captures.value.single().id)
+        compose.onNodeWithText("Delete this signal?").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Undo deletion").performClick()
+        compose.waitForIdle()
+        assertEquals(2, Hub.captures.value.size)
+        assertNotNull(Hub.library!!.get(newer.id))
+        // Undo inserts a new semantics node. Query again instead of retaining the original IDs.
+        compose.waitUntil(10000){compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().size==2}
+        assertEquals(setOf(older.id,newer.id),Hub.captures.value.map{it.id}.toSet())
     }
     @Test fun clearHistoryHasConfirmationAndUndo(){
         compose.runOnIdle{Hub.importCapture(Capture(protocol="Test history",pulses=listOf(Pulse(true,400))))}
@@ -102,6 +270,35 @@ class AppTest {
             compose.onNodeWithText("LIVE CAPTURES").assertExists();compose.onNodeWithText("Start RX").assertExists();Thread.sleep(1500);capture("04-landscape")
         }finally{compose.runOnIdle{compose.activity.requestedOrientation=original}}
     }
+    @Test fun archiveDecodesTheSameRecordingInThreeFormats() {
+        val context=compose.activity
+        val samples=princetonIq(80000.0)
+        var reference:List<Pair<String,Long>>?=null
+        for(ext in listOf("cs8","C16","cf32")) {
+            val format=requireNotNull(IqFormat.fromName("test.$ext"))
+            val file=File(context.filesDir,"kat_433920000Hz_2000000sps_compare.$ext")
+            val uri=android.net.Uri.fromFile(file)
+            try {
+                val data=java.nio.ByteBuffer.allocate(samples.size / 2 * format.bytesPerPair)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                for(value in samples) when(format) {
+                    IqFormat.CS16 -> data.putShort((value.toInt()*256).toShort())
+                    IqFormat.CF32 -> data.putFloat(value/128f)
+                    else -> data.put(value)
+                }
+                file.writeBytes(data.array())
+                compose.runOnIdle { Hub.configure(RadioSettings()); Hub.analyze(context,uri) }
+                compose.waitUntil(15000) { !Hub.offlineBusy.value }
+                val result=requireNotNull(AnalysisHistory.read(context,uri))
+                assertEquals(file.length(),result.bytes)
+                assertEquals(samples.size/4_000_000.0,result.durationSeconds,0.0000001)
+                val rows=Hub.library!!.timeline(requireNotNull(result.collection),0)
+                    .map { it.protocol to it.heard }
+                assertTrue(rows.any { "Princeton" in it.first })
+                if(reference==null) reference=rows else assertEquals(reference,rows)
+            } finally { AnalysisHistory.remove(context,uri);file.delete() }
+        }
+    }
     @Test fun offlineIqUsesActualSamplesAndDoesNotClaimUsbReception(){
         val file=File(compose.activity.filesDir,"kat_433920000Hz_2000000sps_test.cs8")
         file.writeBytes(princetonIq(80000.0))
@@ -110,17 +307,26 @@ class AppTest {
             compose.waitUntil(10000){!Hub.offlineBusy.value&&Hub.captures.value.isNotEmpty()}
             assertFalse(Hub.status.value.running);assertTrue(Hub.captures.value.all{it.source=="IQ file"})
             assertTrue(Hub.captures.value.any{it.modulation=="AM"&&it.pulses.size>=30&&it.protocol.split(" + ").contains("Princeton")})
+            val result=requireNotNull(AnalysisHistory.read(compose.activity,android.net.Uri.fromFile(file)))
+            val batch=requireNotNull(result.collection)
+            val rows=Hub.library!!.rows(batch,"Princeton",null,false,20)
+            assertTrue(rows.isNotEmpty())
+            val frame=Hub.library!!.get(rows.first().id,batch)!!
+            assertTrue(StateFormat.rawSub(frame).contains("RAW_Data:"))
             compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();capture("06-iq-recognized")
         }finally{file.delete()}
     }
     @Test fun nativeCatalogContainsTheWholeDesktopRegistry(){
         assertTrue("Native KAT core unavailable: ${NativeDecoder.loadProblem}",NativeDecoder.available)
-        assertEquals(169,NativeDecoder.protocols.size)
+        assertEquals(172,NativeDecoder.protocols.size)
         assertTrue(NativeDecoder.protocols.any{it.name=="VAG"})
         assertTrue(NativeDecoder.protocols.any{it.name=="Princeton"})
+        assertTrue(NativeDecoder.protocols.any{it.name=="HT680"})
+        assertTrue(NativeDecoder.protocols.any{it.name=="PPA"})
         compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
+        compose.onNodeWithTag("settings-list").performScrollToNode(hasText("View supported protocols"))
         compose.onNodeWithText("View supported protocols").performClick()
-        capture("05-protocols");compose.onNodeWithText("KAT RX · 169").assertExists()
+        capture("05-protocols");compose.onNodeWithText("KAT RX · 172").assertExists()
     }
     @Test fun nativeCoreRecognizesSyntheticIqInsteadOfOnlyListingProtocols(){
         assertTrue(NativeDecoder.available)
@@ -184,13 +390,120 @@ class AppTest {
         val button=NativeTx.plan(Hub.captures.value.single{it.id==remote.id},"button",actions.buttons.first().code)
         assertEquals(actions.buttons.first().code,button.button)
     }
+    /** On the device: the GPU-enabled native core loads, and the "Recover key" offer follows the
+     * remote — one unknown KeeLoq press asks for more, two offer the search over both captures, and
+     * a remote whose key is known is not offered. (The search itself, a 2^32 sweep, is not run.) */
+    @Test fun recoverKeyOfferFollowsTheRemoteOnDevice(){
+        assertTrue("the native core (with the GPU backend) must load",NativeDecoder.available)
+        fun unknownKeeloq(id:String,data:String,button:Int)=Capture(id=id,protocol="KeeLoq (Unknown)",frequency=433_920_000,modulation="AM",source="Test")
+            .withDecode("""{"protocol":"KeeLoq (Unknown)","serial":2655750,"button":$button,"data":"$data","bits":64,"crc_valid":false,"encoder_capable":false}""")
+        val p1=unknownKeeloq("kr1","DF7BFFA867C11404",2)
+        val p2=unknownKeeloq("kr2","08733BB167C11402",4)
+        // One press: not enough — the details ask for another.
+        assertTrue(KeyRecovery.offer(p1,listOf(p1)) is KeyRecovery.Offer.NeedMore)
+        // Two distinct presses of the same remote: the search is offered over both captures.
+        val offer=KeyRecovery.offer(p1,listOf(p1,p2))
+        assertTrue("$offer",offer is KeyRecovery.Offer.Ready)
+        offer as KeyRecovery.Offer.Ready
+        assertEquals("keeloq",offer.candidate.kind)
+        assertEquals(setOf("kr1","kr2"),offer.candidate.captureIds)
+        assertEquals(2,offer.candidate.frames.size)
+        // A remote whose key is known (encoder-capable) is not offered.
+        val known=Capture(protocol="KeeLoq",frequency=433_920_000,source="Test").withDecode(doorhan)
+        assertTrue(KeyRecovery.offer(known,listOf(known)) is KeyRecovery.Offer.None)
+    }
+    /** A HiTag2 remote whose key KAT does not know (two presses of a synthetic Fiat V1 remote): its decode is
+     * encoder-capable, since KAT's encoder can replay it, yet the details offer "Recover key" and Replay, not the car
+     * commands. 1.45.0 and 1.46.0 never offered the search for Fiat V1, Fiat V2 or Renault V1. The same remote signed
+     * with a key embedded in KAT gets the car commands and no offer. */
+    @Test fun aHitag2RemoteWithoutItsKeyIsOfferedRecovery(){
+        assertTrue("the native core must load",NativeDecoder.available)
+        fun fiatV1(id:String,serial:Int,counter:Int,data:String,extra:String)=Capture(id=id,protocol="Fiat V1",frequency=433_920_000,modulation="AM",source="Test")
+            .withDecode("""{"protocol":"Fiat V1","serial":$serial,"button":8,"counter":$counter,"data":"$data","bits":104,"crc_valid":true,"encoder_capable":true,"extra":"$extra"}""")
+        val p1=fiatV1("hv1",0x5EED0F51,0x101,"15EED0F518407","7AB6FBBEE7")
+        val p2=fiatV1("hv2",0x5EED0F51,0x102,"15EED0F51840B","7AB6FBBEEB")
+        assertTrue(KeyRecovery.offer(p1,listOf(p1)) is KeyRecovery.Offer.NeedMore)
+        val offer=KeyRecovery.offer(p1,listOf(p1,p2))
+        assertTrue("$offer",offer is KeyRecovery.Offer.Ready)
+        offer as KeyRecovery.Offer.Ready
+        assertEquals("hitag2",offer.candidate.kind)
+        assertEquals(setOf("hv1","hv2"),offer.candidate.captureIds)
+        val tx=NativeTx.actions(p1.decode)
+        assertTrue("$tx",!tx.encodes&&tx.buttons.isEmpty()&&!tx.key_known&&tx.rebuilds_replay)
+        val known=fiatV1("hv3",0x5EED0F52,0x101,"15EED0F528406","4BFB62A21C")
+        assertTrue(KeyRecovery.offer(known,listOf(known)) is KeyRecovery.Offer.None)
+        val sendable=NativeTx.actions(known.decode)
+        assertTrue("$sendable",sendable.encodes&&sendable.key_known&&sendable.buttons.size==4)
+    }
+    /** A key recovery the app's last process did not finish (a phone's GPU driver can close the app
+     * where desktop GPUs do not) is reported at the next start; if the GPU was searching, key searches
+     * move to the CPU until Settings turn it back on. Reported once. */
+    @Test fun aKeyRecoveryTheAppDidNotFinishIsReported(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=ctx.getSharedPreferences("key_recovery",android.content.Context.MODE_PRIVATE)
+        fun plant(kind:String,label:String,serial:String,engine:String,gpu:String)=prefs.edit().putString("running",
+            """{"kind":"$kind","label":"$label","serial":"$serial","engine":"$engine","gpu":"$gpu","started":${System.currentTimeMillis()-1000}}""").commit()
+        try{
+            plant("hitag2","HiTag2 key","5EED0F51","GPU","Test GPU (Vulkan)")
+            compose.runOnIdle{KeyRecovery.checkLastRun(ctx)}
+            assertTrue(Hub.notice.value,Hub.notice.value.contains("HiTag2 key recovery of remote 5EED0F51 on the GPU (Test GPU (Vulkan))"))
+            assertTrue(Hub.notice.value,Hub.notice.value.contains("now runs on the CPU"))
+            assertFalse(KeyRecovery.gpuAllowed(ctx))
+            assertTrue(KeyRecovery.gpuNote(ctx),KeyRecovery.gpuNote(ctx).startsWith("Off since a key recovery on the GPU closed the app"))
+            compose.runOnIdle{Hub.notice.value="";KeyRecovery.checkLastRun(ctx)}
+            assertEquals("reported once","",Hub.notice.value)
+            // On the CPU: reported, and the GPU setting is left as it is.
+            KeyRecovery.setGpuAllowed(ctx,true)
+            plant("jlr","JLR car key","ABCD","CPU","")
+            compose.runOnIdle{KeyRecovery.checkLastRun(ctx)}
+            assertTrue(Hub.notice.value,Hub.notice.value.contains("closed during the JLR car key recovery of remote ABCD:"))
+            assertTrue(KeyRecovery.gpuAllowed(ctx))
+        }finally{prefs.edit().clear().commit();compose.runOnIdle{Hub.notice.value=""}}
+    }
+    /** A search the user cancels ends without a notice, leaves nothing running in the core (another
+     * can start) and nothing for the next start to report. */
+    @Test fun aCancelledKeyRecoveryEndsQuietly(){
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs=ctx.getSharedPreferences("key_recovery",android.content.Context.MODE_PRIVATE)
+        val frames=listOf("0123456711111111","0123456722222222","0123456733333333").map{NativeRecover.Frame("FAAC SLH",it,null,64)}
+        val candidate=KeyRecovery.Candidate("faac","FAAC SLH seed","0123456",emptySet(),frames)
+        try{
+            var error:String?="not started"
+            compose.runOnIdle{error=KeyRecovery.start(ctx,candidate)}
+            assertNull(error)
+            assertNotNull("kept while it runs",prefs.getString("running",null))
+            compose.waitUntil(10000){KeyRecovery.running.value?.progressLine?.contains("%  ·  CPU")==true}
+            KeyRecovery.cancel()
+            compose.waitUntil(30000){KeyRecovery.running.value==null}
+            assertEquals("",Hub.notice.value)
+            assertNull(prefs.getString("running",null))
+            assertTrue(Hub.logs.value.last(),Hub.logs.value.last().endsWith("Seed recovery cancelled."))
+            // The core is free for the next search (once the cancelled one has stopped).
+            var again:String?="not started"
+            val until=System.currentTimeMillis()+10000
+            while(System.currentTimeMillis()<until){compose.runOnIdle{again=KeyRecovery.start(ctx,candidate)};if(again==null)break;Thread.sleep(200)}
+            assertNull(again)
+            KeyRecovery.cancel()
+            compose.waitUntil(30000){KeyRecovery.running.value==null}
+        }finally{KeyRecovery.cancel();prefs.edit().clear().commit();compose.runOnIdle{Hub.notice.value=""}}
+    }
     @Test fun transmitControlsFollowTheRemoteAndNeedAHackRf(){
+        // Library groups and their individual rows load asynchronously on Dispatchers.IO.
+        fun openFirstRecording(protocol: String) {
+            val group = "protocol-group-$protocol"
+            compose.waitUntil(5000) { compose.onAllNodesWithTag(group).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag(group).assert(hasText(protocol)).performClick()
+            compose.waitUntil(5000) { compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        }
         val gate=Capture(protocol="KeeLoq",frequency=433_920_000,modulation="AM",source="Test",pulses=listOf(Pulse(true,400),Pulse(false,800))).withDecode(doorhan)
         compose.runOnIdle{Hub.importCapture(gate)}
-        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("KeeLoq").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        openFirstRecording("KeeLoq")
         compose.onNodeWithText("Serial: 0001234",substring=true).assertExists()
         compose.onNodeWithText("Replay").assertExists();compose.onNodeWithText("Send next code").assertExists();compose.onNodeWithText("Send button…").assertExists()
         capture("10-transmit")
+        assumeRadiosDisconnected()
         compose.onNodeWithText("Send next code").performScrollTo().performClick()
         compose.waitUntil(5000){Hub.notice.value.isNotBlank()}
         compose.onNodeWithText("No HackRF or Flipper Zero to transmit with.",substring=true).assertExists()
@@ -200,7 +513,8 @@ class AppTest {
         // A car remote gets the car commands (desktop KAT's TX Lock … Panic).
         val car=Capture(protocol="Ford V0",frequency=315_000_000,modulation="FM",source="Test").withDecode("""{"protocol":"Ford V0","serial":1193046,"button":1,"counter":5,"crc_valid":true,"data":"0","bits":80,"encoder_capable":true}""")
         compose.runOnIdle{Hub.importCapture(car)}
-        compose.onNodeWithText("All protocols").performClick();compose.onNodeWithText("Ford V0").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.onNodeWithText("All protocols").performClick()
+        openFirstRecording("Ford V0")
         for(command in listOf("TX Lock","TX Unlock","TX Trunk","TX Panic"))compose.onNodeWithText(command).assertExists()
         compose.onNodeWithText("Send next code").assertDoesNotExist()
         compose.onNodeWithText("Close").performClick()
@@ -236,7 +550,13 @@ class AppTest {
         assertEquals(c.pulses.size,root["capture"].asJsonObject["raw_pair_count"].asInt)
         assertTrue(c.pulses.size>=190)
         compose.runOnIdle{Hub.importCapture(c)}
-        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Princeton").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        // The library reads group headers and entries asynchronously on Dispatchers.IO.
+        compose.waitUntil(10_000){compose.onAllNodesWithTag("protocol-group-Princeton").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithTag("protocol-group-Princeton").performClick()
+        compose.waitUntil(10_000){compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().isNotEmpty()}
+        compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        compose.waitUntil(10_000){compose.onAllNodesWithText("KAT FOB").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("KAT FOB").assertExists();capture("07-fob-export")
     }
     @Test fun protocolsGroupManySignalsAndKeepDateAndExportAccessible(){
@@ -247,12 +567,11 @@ class AppTest {
             Hub.importCapture(Capture(time=stamp,protocol="Unknown",pulses=listOf(Pulse(true,230),Pulse(false,450))))
         }
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
-        compose.onNodeWithText("Signals (82)").assertExists()
+        compose.onNodeWithText("80 captures",substring=true).assertExists()
         compose.onNodeWithTag("protocol-group-Nexus / TFA TH").assertExists()
         compose.onNodeWithTag("protocol-group-Princeton").assertExists();capture("08-protocol-groups")
         compose.onNodeWithTag("protocol-group-Nexus / TFA TH").performClick()
-        compose.onNodeWithText("80 captures",substring=true).assertExists()
-        compose.onNodeWithText("Nexus / TFA TH").assertExists()
+        compose.onAllNodesWithTag("capture-row").onFirst().assertExists()
         compose.onNodeWithText("Princeton").assertDoesNotExist()
         capture("09-group-records")
         compose.onAllNodesWithTag("capture-row").onFirst().performClick()
@@ -274,7 +593,7 @@ class AppTest {
         compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
         compose.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("flipper-settings"))
         compose.onNodeWithTag("flipper-settings").assertIsDisplayed()
-        compose.onNodeWithText("External CC1101 module, if fitted").assertExists()
+        compose.onNodeWithText("Prefer external CC1101 over USB").assertExists()
         compose.onNodeWithText("Probe the Flipper").assertExists()
     }
     @Test fun nativeCoreRecognizesUnsignedCu8IqForRtlSdr(){

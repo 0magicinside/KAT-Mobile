@@ -2,7 +2,9 @@
 //! through the receive pipeline. Synthetic signals and KAT's "Add manually" remotes only: no
 //! recording of a real remote.
 
-use kat_rx::mobile_tx::{decode, embedded_keys_loaded, manual_remotes, plan, tx_actions, tx_iq, Decode, TxRequest};
+use kat_rx::mobile_tx::{
+    decode, embedded_keys_loaded, export_preset, manual_remotes, plan, tx_actions, tx_iq, Decode, PresetRequest, TxRequest,
+};
 use kat_rx::ReceiveSession;
 
 const F433: u32 = 433_920_000;
@@ -27,6 +29,7 @@ fn request(action: &str, decode: Option<&Decode>, button: Option<u8>) -> TxReque
         pulses: Vec::new(),
         frequency: F433,
         received: Some("AM".into()),
+        preset: None,
     }
 }
 
@@ -93,6 +96,8 @@ fn the_car_menu_and_the_gate_menu_are_desktops() {
         bits: 80,
         encoder_capable: true,
         extra: None,
+        key_search: false,
+        unchecked: false,
     };
     let actions = tx_actions(&car);
     assert!(actions.encodes && !actions.gate, "{actions:?}");
@@ -103,6 +108,88 @@ fn the_car_menu_and_the_gate_menu_are_desktops() {
     let actions = tx_actions(&locked);
     assert!(!actions.encodes && actions.buttons.is_empty(), "no encoder without the key: {actions:?}");
     assert!(plan(&request("next", Some(&locked), None)).is_err());
+}
+
+/// Hyundai's trunk codes, from desktop KAT's core (KAT issues #11 and #12): TX Trunk from a Lock press
+/// sends what the remotes send for their boot button, Kia V2's 0x9 and Kia V5's 0x5 (ProtoPirate's
+/// 3 and Flipper-ARF's 0x4 before), and "Send next code" of a trunk press says Trunk ("Other" before).
+#[test]
+fn hyundai_remotes_send_and_name_their_trunk() {
+    // A Kia V2 serial's top bit is 1, as in real remotes' (the frame's first bit sent is the sync).
+    for (protocol, bits, serial, trunk) in [("Kia V2", 53, 0x8123_4567u32, 0x9u8), ("Kia V5", 67, 0x0123_4567, 0x5)] {
+        let lock = Decode {
+            protocol: protocol.into(),
+            serial: Some(serial),
+            button: Some(1),
+            counter: Some(0x120),
+            crc_valid: true,
+            data: "0".into(),
+            bits,
+            encoder_capable: true,
+            extra: None,
+            key_search: false,
+            unchecked: false,
+        };
+        let p = plan(&request("button", Some(&lock), Some(4))).unwrap();
+        let sent = p.sent.expect("a rolling code's next frame");
+        assert_eq!((p.button, sent.button, sent.serial), (Some(trunk), Some(trunk), Some(serial)), "{protocol}");
+        let next = plan(&request("next", Some(&sent), None)).unwrap();
+        assert_eq!((next.button, next.button_label.as_deref()), (Some(trunk), Some("Trunk")), "{protocol}");
+    }
+}
+
+/// A Fiat V1 decode of a synthetic remote, as KAT's core decodes one (`data`: the 13-byte frame's
+/// first 8 bytes, `extra`: its last 5): encoder-capable, as every Fiat V1 decode is.
+fn fiat_v1(serial: u32, counter: u16, data: &str, extra: &str) -> Decode {
+    Decode {
+        protocol: "Fiat V1".into(),
+        serial: Some(serial),
+        button: Some(0x8),
+        counter: Some(counter),
+        crc_valid: true,
+        data: data.into(),
+        bits: 104,
+        encoder_capable: true,
+        extra: Some(extra.into()),
+        key_search: false,
+        unchecked: false,
+    }
+}
+
+/// A HiTag2 remote whose key KAT does not know (desktop KAT 1.44.2): its encoder replays the
+/// captured frame whatever button is asked, so it gets no car commands, only Replay (rebuilt by the
+/// encoder when the app has no pulses), and its key is not known ("Recover key"). Signed with a key
+/// embedded in KAT, the same remote gets the car commands, and TX Lock sends a fresh code.
+#[test]
+fn a_hitag2_remote_without_its_key_is_replayed_only() {
+    let unknown = fiat_v1(0x5EED_0F51, 0x101, "15EED0F518407", "7AB6FBBEE7");
+    let actions = tx_actions(&unknown);
+    assert!(!actions.encodes && actions.buttons.is_empty() && !actions.key_known && actions.rebuilds_replay, "{actions:?}");
+    for (action, button) in [("button", Some(0x01)), ("next", None)] {
+        let err = plan(&request(action, Some(&unknown), button)).unwrap_err();
+        assert!(err.contains("can only replay"), "{action}: {err}");
+    }
+    // No pulses: the encoder's rebuild, which reads back as the captured frame.
+    let replay = plan(&request("replay", Some(&unknown), None)).unwrap();
+    assert!(replay.sent.is_none() && replay.button.is_none());
+    let heard = decode(&replay.pulses, u64::from(F433), false, false).unwrap();
+    let back = &heard.iter().find(|d| d.name == "Fiat V1").expect("the replay decodes").decode;
+    assert_eq!((back.data.as_str(), back.extra.as_deref()), (unknown.data.as_str(), unknown.extra.as_deref()));
+
+    let known = fiat_v1(0x5EED_0F52, 0x101, "15EED0F528406", "4BFB62A21C");
+    let actions = tx_actions(&known);
+    assert!(actions.encodes && actions.key_known && !actions.rebuilds_replay, "{actions:?}");
+    // Fiat V1 now lists its native buttons, so Close (0x1) — unreachable through the generic car
+    // commands — is offered and named.
+    assert_eq!(actions.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Close", "Trunk", "Lock", "Unlock"]);
+    let close = plan(&request("button", Some(&known), Some(0x1))).unwrap();
+    assert_eq!(close.button_label.as_deref(), Some("Close"));
+    let sent = close.sent.expect("a fresh code");
+    assert_eq!((sent.serial, sent.button, sent.counter), (Some(0x5EED_0F52), Some(0x1), Some(0x102)));
+    // A native Lock (0x4) signs the same way; the generic 0x01 no longer stands in for it.
+    let lock = plan(&request("button", Some(&known), Some(0x4))).unwrap();
+    assert_eq!(lock.sent.and_then(|s| s.button), Some(0x4));
+    assert!(plan(&request("replay", Some(&known), None)).is_err(), "no pulses, and KAT builds its codes");
 }
 
 /// Every remote KAT can create with its embedded keys ("Add manually": KeeLoq manufacturers,
@@ -234,4 +321,129 @@ fn absent_fields_are_left_out_of_the_json() {
     for absent in ["sent", "button", "button_label"] {
         assert!(!fields.contains_key(absent), "{absent} in {json}");
     }
+}
+
+/// A decode of `protocol` as the app keeps it (only the protocol matters for the preset).
+fn decode_of(protocol: &str) -> Decode {
+    Decode {
+        protocol: protocol.into(),
+        serial: None,
+        button: None,
+        counter: None,
+        crc_valid: true,
+        data: "0".into(),
+        bits: 64,
+        encoder_capable: false,
+        extra: None,
+        key_search: false,
+        unchecked: false,
+    }
+}
+
+const OOK650: &str = "Preset: FuriHalSubGhzPresetOok650Async";
+const HONDA1: &str = "Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: 02 0D 0B 06 08 32 07 04 14 00 13 02 12 04 11 36 10 69 15 32 18 18 19 16 1D 91 1C 00 1B 07 20 FB 22 10 21 56 00 00 C0 00 00 00 00 00 00 00";
+
+/// An FM-only protocol (Ford V1: F4, Kia V5: FM476) received through the AM path — a Flipper's
+/// OOK `rx_raw` — or recorded with an OOK preset goes out 2-FSK, as the car's receiver hears it.
+#[test]
+fn an_fm_only_protocol_never_goes_out_ook() {
+    let mut req = request("replay", Some(&decode_of("Ford V1")), None);
+    req.pulses = princeton();
+    let p = plan(&req).unwrap();
+    assert!(p.fsk, "{p:?}");
+    assert_eq!(p.preset, "F4");
+    req.preset = Some(OOK650.into());
+    let p = plan(&req).unwrap();
+    assert!(p.fsk && p.preset == "F4", "an OOK recording of it too: {p:?}");
+    // An AM/FM protocol keeps the path's (or the file's) OOK, and an AM one stays OOK.
+    let mut am = request("replay", Some(&decode_of("Fiat V1")), None);
+    am.pulses = princeton();
+    assert!(!plan(&am).unwrap().fsk);
+    am.decode = Some(decode_of("Princeton"));
+    assert!(!plan(&am).unwrap().fsk);
+}
+
+/// The capture's own preset is sent as desktop KAT sends it: an imported Honda1 file keeps ±15.87 kHz.
+#[test]
+fn an_imported_files_own_preset_is_sent() {
+    let mut req = request("replay", Some(&decode_of("Honda Static")), None);
+    req.pulses = princeton();
+    req.received = Some("FM".into());
+    req.preset = Some(HONDA1.into());
+    let p = plan(&req).unwrap();
+    assert_eq!(p.preset, "Honda1");
+    assert!((p.deviation_hz - 15869.14).abs() < 0.01, "{p:?}");
+}
+
+/// The preset the app's `.sub` / `.fob` export writes ([export_preset]).
+#[test]
+fn exports_write_the_preset_kat_sends_never_ook_for_an_fm_protocol() {
+    let ask = |preset: Option<&str>, protocol: Option<&str>, received: Option<&str>| {
+        export_preset(&PresetRequest {
+            preset: preset.map(str::to_string),
+            protocol: protocol.map(str::to_string),
+            received: received.map(str::to_string),
+        })
+    };
+    // A Flipper's AM reception of an FM-only remote (Kia V5) is written FM476, not OOK650.
+    let r = ask(None, Some("Kia V5"), Some("AM"));
+    assert_eq!((r.lines.as_str(), r.label.as_str(), r.rf.as_deref()), ("Preset: FuriHalSubGhzPreset2FSKDev476Async", "FM476", Some("FM")));
+    // ... and so is one recorded with OOK650.
+    assert_eq!(ask(Some(OOK650), Some("Kia V5"), None).label, "FM476");
+    // A custom 2-FSK preset of its own is written back verbatim (registers and all).
+    let r = ask(Some(HONDA1), Some("Honda Static"), Some("FM"));
+    assert_eq!((r.lines.as_str(), r.rf.as_deref()), (HONDA1, Some("FM")));
+    // A protocol with OOK remotes keeps the OOK it was received with; FM goes out FSK.
+    assert_eq!(ask(None, Some("Fiat V1"), Some("AM")).lines, OOK650);
+    assert_eq!(ask(None, Some("Fiat V1"), Some("FM")).label, "FM476");
+    assert_eq!(ask(Some(OOK650), Some("Princeton"), None).lines, OOK650);
+    // FM-only Ford V1 without a preset: its own F4, as custom registers any firmware loads.
+    let r = ask(None, Some("Ford V1"), Some("FM"));
+    assert!(r.lines.starts_with("Preset: FuriHalSubGhzPresetCustom\nCustom_preset_module: CC1101\nCustom_preset_data: "), "{r:?}");
+    assert_eq!(r.label, "F4");
+    // AM/FM protocols whose recordings are all FSK put it first: Mazda V2, Audi V3.
+    assert_eq!(ask(None, Some("Mazda V2"), None).label, "FM476");
+    assert_eq!(ask(None, Some("Audi V3"), None).label, "FM476");
+    // Unknown signal: by its path.
+    assert_eq!(ask(None, None, Some("FM")).label, "FM476");
+    assert_eq!(ask(None, None, Some("AM")).lines, OOK650);
+}
+
+/// JLR V2 (2023 Land Rover Defender): a car remote whose next code is pure arithmetic — no key, no
+/// secret. It uses KAT's generic car commands, so the Mobile TX layer offers Lock/Unlock/Trunk and
+/// builds the next counter; a read-only "release" frame is replay-only.
+#[test]
+fn a_jlr_v2_defender_remote_builds_its_next_code() {
+    // A Lock press of a (made-up) key 8A31C6E5 at press 12488 — the example in docs/jlr_v2.md.
+    let lock = Decode {
+        protocol: "JLR V2".into(),
+        serial: Some(0x8A31_C6E5),
+        button: Some(0x01),
+        counter: Some(12_488),
+        crc_valid: true,
+        data: "8B35A7758A31C6E5".into(),
+        bits: 144,
+        encoder_capable: true,
+        extra: Some("27404CD4D2E3".into()),
+        key_search: false,
+        unchecked: false,
+    };
+    let actions = tx_actions(&lock);
+    assert!(actions.encodes && !actions.rebuilds_replay, "{actions:?}");
+    // Generic car commands (not a native-button picker): Lock/Unlock/Trunk/Panic.
+    assert_eq!(actions.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Lock", "Unlock", "Trunk", "Panic"]);
+    // Build Unlock: the counter advances one press and the sent frame reads back as Unlock.
+    let sent = plan(&request("button", Some(&lock), Some(0x02))).unwrap();
+    assert_eq!(sent.button_label.as_deref(), Some("Unlock"));
+    let heard = decode(&sent.pulses, u64::from(F433), true, false).unwrap();
+    let back = &heard.iter().find(|d| d.name == "JLR V2").expect("the built code decodes").decode;
+    assert_eq!((back.serial, back.button, back.counter), (Some(0x8A31_C6E5), Some(0x02), Some(12_489)));
+    // "Send next code" keeps the captured button (Lock) and still advances.
+    let next = plan(&request("next", Some(&lock), None)).unwrap();
+    let heard = decode(&next.pulses, u64::from(F433), true, false).unwrap();
+    let back = &heard.iter().find(|d| d.name == "JLR V2").expect("decodes").decode;
+    assert_eq!((back.button, back.counter), (Some(0x01), Some(12_489)));
+    // A release frame (button 0) is read-only: Mobile offers replay only, not a built code.
+    let release = Decode { button: Some(0), encoder_capable: false, ..lock.clone() };
+    assert!(!tx_actions(&release).encodes, "a release frame is not encodable");
 }

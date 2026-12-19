@@ -5,12 +5,12 @@
 //! its decoder only reports exactly-67-bit frames, a subset of ProtoPirate's ≥64 (C oracle on
 //! IMPORTS: 117 vs 119 frames), so KAT follows ProtoPirate.
 //!
-//! **Buttons**: 0x1 Lock, 0x2 Unlock as doctor-firmware's `kia_v5.c` ("Close", "Open"); 0x4 Trunk
-//! and 0x8 Horn as Flipper-ARF's. ProtoPirate names none. (Until 1.16 KAT had Flipper-ARF's
-//! 0x1 Unlock, 0x2 Lock.) doctor-firmware also names 0x3 "Boot", which KAT does not take: the
-//! frame is laid out like Microchip's HCS360 code word, where the four button bits are four
-//! inputs and one button is 1, 2, 4 or 8. No recording in IMPORTS says which button was pressed
-//! (they hold 0x1 and 0x2), so Trunk and Horn are not checked against a remote.
+//! **Buttons**: 0x1 Lock, 0x2 Unlock as doctor-firmware's `kia_v5.c` ("Close", "Open") and a
+//! Hyundai i40's remote; the trunk 0x5 as that remote sends it (GitHub issue #11), 0x3 as
+//! doctor-firmware names it ("Boot") and 0x4 as Flipper-ARF does; 0x8 Horn as Flipper-ARF's.
+//! ProtoPirate names none. (Until 1.16 KAT had Flipper-ARF's 0x1 Unlock, 0x2 Lock.) The frame is
+//! laid out like Microchip's HCS360 code word, whose four button bits are four inputs: the i40
+//! remote's third button sets two of them (0x4 and 0x1). Horn has one source only.
 //!
 //! Air format (315 / 433.92 MHz, FM): Manchester, te_short 400µs / te_long 800µs (te_delta 150).
 //! Preamble of short pairs (>40 counted), a long HIGH sync, then the frame: 64 data bits and a 3-bit
@@ -32,23 +32,26 @@
 //! key 0x5555555555555555 (serial 0xAAAAAAA, button 0xA), whose CRC field comes out right. Honda
 //! V6's preamble is such a wave (about 200 cells of 800 µs), and ProtoPirate, doctor-firmware,
 //! Flipper-ARF and FoxFW all list "Kia V5" frames with that key in the Honda captures of IMPORTS
-//! (`honda/more/HondaH1_OEM2_300*.sub`: nine in the three recordings, six of them in one). KAT
+//! (`honda/more/hondah1_oem2_300*.sub`: nine in the three recordings, six of them in one). KAT
 //! drops a key of alternating bits (either phase): no fob has that key, and its decode would
 //! reset the registry in the middle of a Honda V6 frame.
 //!
 //! Encoder (`kia_protocol_encoder_v5_deserialize` + `get_upload`): hop = `mixer_encode(serial,
 //! counter, button)`, key = reverse(yek), CRC recomputed; 200 × (HIGH 400, LOW 400), LOW 400,
 //! HIGH 800, LOW 400, HIGH 400, the 64 key bits + `0` + 2 CRC bits as Manchester (1 → LOW, HIGH;
-//! 0 → HIGH, LOW, 400µs halves), closing LOW 400 + HIGH 400; adjacent equal levels merged. One
+//! 0 → HIGH, LOW, 400µs halves), closing LOW 400 + HIGH 4000 (the C's closing HIGH is 400; KAT
+//! sends the real remote's ~4 ms carrier between frames, [`CLOSING_CARRIER_US`]); adjacent equal
+//! levels merged. One
 //! upload per call, which KAT sends 6 times as the C's TX loop does (`tx_copies.rs`). Each press sends counter + 1, as both
 //! references do; KAT's generic button maps to the codes above: Lock → 0x1, Unlock → 0x2,
-//! Trunk → 0x4, Panic → 0x8 ("Horn"); anything else keeps the captured button.
+//! Trunk → the captured trunk code (0x3, 0x4 or 0x5) or else 0x5, Panic → 0x8 ("Horn"); anything
+//! else keeps the captured button. (Up to 1.44.0 Trunk sent 0x4, a code no remote was seen sending.)
 //!
 //! Key files: ProtoPirate's `kia_protocol_decoder_v5_serialize` — "Kia V5", Bit 64..67, Key, Serial,
 //! Btn, Cnt, CRC (the received CRC-field bits = `extra`), DataHi, DataLo, YekHi, YekLo. Loading
 //! takes Bit 64..=67 + Key + CRC (ProtoPirate's decoder deserialize, which wants exactly 64, cannot
-//! read its own 67-bit files); Flipper-ARF's "KIA/HYU V5" files (`IMPORTS/KIA/KIA V5 N3.sub`,
-//! `HYUNDAI/test_new_kia_hyu.sub`: Bit 67, Key, CRC 3) load the same way, with `crc_valid` false as
+//! read its own 67-bit files); Flipper-ARF's "KIA/HYU V5" files (`IMPORTS/kia-hyundai/kia_v5_n3.sub`,
+//! `kia-hyundai/test_new_kia_hyu.sub`: Bit 67, Key, CRC 3) load the same way, with `crc_valid` false as
 //! the CRC field matches neither key (ARF's own display says the same). Edited Serial/Btn/Cnt
 //! rebuild the frame as ProtoPirate's encoder sends it.
 
@@ -75,17 +78,25 @@ pub(super) const INFO: ProtocolInfo = ProtocolInfo {
     presets: &[&FM476],
 };
 
-/// Lock and Unlock as doctor-firmware's kia_v5.c ("Close", "Open"), Trunk and Horn as
-/// Flipper-ARF's (see the module docs).
+/// Lock and Unlock as doctor-firmware's kia_v5.c ("Close", "Open") and a Hyundai i40's remote; the
+/// trunk as that remote sends it ([`TRUNK`]), as doctor-firmware names it (0x3 "Boot") and as
+/// Flipper-ARF does (0x4); Horn as Flipper-ARF's (see the module docs).
 fn native_buttons(_name: &str, code: u8) -> Option<&'static str> {
     Some(match code {
         0x1 => "Lock",
         0x2 => "Unlock",
-        0x4 => "Trunk",
+        c if TRUNK_CODES.contains(&c) => "Trunk",
         0x8 => "Horn",
         _ => "Other",
     })
 }
+
+/// The trunk's codes ([`native_buttons`]): a remote's own is kept by TX Trunk.
+const TRUNK_CODES: [u8; 3] = [0x3, 0x4, 0x5];
+/// TX Trunk from a capture of another button: the code of the one remote seen sending its trunk, a
+/// Hyundai i40's (95430-3Z522, Daedong 433-EU-VF-TP-T; GitHub issue #11). Its third button sets two
+/// of the HCS360-style frame's four button inputs, 0x4 and 0x1.
+const TRUNK: u8 = 0x5;
 
 const TE_SHORT: u32 = 400;
 const TE_LONG: u32 = 800;
@@ -380,7 +391,9 @@ impl ProtocolDecoder for KiaV5Decoder {
         let button = match button {
             0x01 => 0x1,
             0x02 => 0x2,
-            0x04 => 0x4,
+            // The remote's own trunk code when the capture is a trunk press.
+            0x04 if TRUNK_CODES.contains(&captured) => captured,
+            0x04 => TRUNK,
             0x08 => 0x8,
             _ => captured,
         };
@@ -490,9 +503,16 @@ fn build_upload(key: u64) -> Vec<LevelDuration> {
     push_bit(&mut out, crc & 2 != 0);
     push_bit(&mut out, crc & 1 != 0);
     push(&mut out, false, TE_SHORT);
-    push(&mut out, true, TE_SHORT);
+    push(&mut out, true, CLOSING_CARRIER_US);
     out
 }
+
+/// The carrier that closes a frame. The C closes with HIGH 400, so its copies run into each other:
+/// the next preamble follows the frame's last bit at once and a receiver (KAT's decoder too) never
+/// sees the frame end. A real remote holds the carrier ~4 ms between the frames of a press
+/// (`IMPORTS/kia-hyundai/kia_v5_n2_raw.sub`: `-414, +4396, -406, +406…`, the 4.4 ms being this
+/// carrier and the next preamble's first HIGH), which ends the frame; KAT sends the same.
+const CLOSING_CARRIER_US: u32 = 4000;
 
 #[cfg(test)]
 mod tests {
@@ -506,7 +526,7 @@ mod tests {
             .collect()
     }
 
-    /// Real `IMPORTS/KIA/KIA V5 N1 RAW.sub` / `KIA V5 N2 RAW.sub` frames as the C (`kia_v5.c` on the
+    /// Real `IMPORTS/kia-hyundai/kia_v5_x20.sub` / `KIA V5 N2 RAW.sub` frames as the C (`kia_v5.c` on the
     /// host, KIA V5 key) decodes them: key, serial, button, counter, CRC field.
     const C_CAPTURE: &[(u64, u32, u8, u16, u64)] = &[
         (0x9CAF_491D_6803_0228, 0x0440_C016, 0x1, 0x5360, 1),
@@ -555,7 +575,35 @@ mod tests {
         }
     }
 
-    /// Real fob data: the IMPORTS key files `KIA/KIA V5 N3.sub` and `HYUNDAI/test_new_kia_hyu.sub`
+    /// The trunk: 0x5 as a Hyundai i40's remote sends it (GitHub issue #11; it showed as "Other"),
+    /// 0x3 and 0x4 as the references name it. TX Trunk keeps a remote's own trunk code, and from a
+    /// capture of another button sends 0x5.
+    #[test]
+    fn the_trunk_is_named_and_sent_as_the_remote_sends_it() {
+        keys::load_keystore_from_embedded();
+        for code in [0x3, 0x4, 0x5] {
+            assert_eq!(native_buttons("Kia V5", code), Some("Trunk"), "{code:#x}");
+        }
+        assert_eq!(native_buttons("Kia V5", 0x6), Some("Other"));
+        let (key, serial, _, counter, _) = C_CAPTURE[0];
+        for (captured, want) in [(0x1u8, 0x5u8), (0x2, 0x5), (0x8, 0x5), (0x3, 0x3), (0x4, 0x4), (0x5, 0x5)] {
+            let src = DecodedSignal {
+                serial: Some(serial),
+                button: Some(captured),
+                counter: Some(counter),
+                crc_valid: true,
+                data: key,
+                data_count_bit: 67,
+                encoder_capable: true,
+                extra: Some(1),
+                protocol_display_name: None,
+            };
+            let got = feed_all(&KiaV5Decoder::new().encode(&src, 0x04).unwrap());
+            assert_eq!((got[0].button, got[0].crc_valid), (Some(want), true), "captured {captured:#x}");
+        }
+    }
+
+    /// Real fob data: the IMPORTS key files `kia-hyundai/kia_v5_n3.sub` and `kia-hyundai/test_new_kia_hyu.sub`
     /// (Flipper-ARF "KIA/HYU V5"): the encoder rebuilds each key exactly from its fields. (Their
     /// saved "CRC: 3" matches neither key's CRC; the RAW captures' CRC fields all match.)
     #[test]
@@ -593,7 +641,7 @@ mod tests {
         // A frame cut after the 64 key bits (no CRC field): Bit 64, CRC 0, no `extra`.
         let short = frame_signal(C_CAPTURE[1].0, 64, 0);
         assert!(assert_round_trip(&dec, &short).contains("\nBit: 64\n"));
-        // IMPORTS/KIA/KIA V5 N3.sub and HYUNDAI/test_new_kia_hyu.sub.
+        // IMPORTS/kia-hyundai/kia_v5_n3.sub and kia-hyundai/test_new_kia_hyu.sub.
         for k in ["4C D2 BB 72 AF 95 1B 84", "7A A3 11 42 AF 95 1B 84"] {
             let file = format!(
                 "Filetype: Flipper SubGhz Key File\nVersion: 1\nFrequency: 433920000\n\

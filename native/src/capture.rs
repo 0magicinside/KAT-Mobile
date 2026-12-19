@@ -36,6 +36,43 @@ pub struct StoredLevelDuration {
     pub duration_us: u32,
 }
 
+/// Where a signal was heard: a GPS fix recorded with the capture. Set on a phone with location
+/// tagging turned on, or read from an IQ recording's sidecar (`latitude`/`longitude`); None
+/// otherwise. This is local to the save file only — KAT never sends it anywhere.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GpsFix {
+    pub latitude: f64,
+    pub longitude: f64,
+    /// Metres above sea level, when the source gives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub altitude_m: Option<f64>,
+    /// Horizontal accuracy in metres, when the source gives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy_m: Option<f32>,
+    /// When the fix was taken (it can differ slightly from the capture time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_time: Option<DateTime<Utc>>,
+    /// How it was obtained: "android" (a phone's fused location), "sidecar" (an IQ recording's
+    /// metadata), or "manual".
+    pub source: String,
+}
+
+/// The raw IQ of the burst a capture was decoded from, kept so the exact signal can be re-examined
+/// or re-transmitted. Only for captures from an SDR or an IQ recording — a Flipper reports pulses,
+/// not IQ. Large, so it is held in memory and embedded in the `.fob` (Base64), not written to
+/// session state ([Capture::iq] is `#[serde(skip)]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BurstIq {
+    /// Sample format, as the device delivers it: "cs8", "cu8" or "cf32".
+    pub format: String,
+    /// Samples per second of these samples (the device or recording rate, before KAT's decimation).
+    pub sample_rate: u32,
+    /// Centre frequency the samples were taken at (Hz).
+    pub center_frequency: u32,
+    /// The raw bytes, exactly as the device delivers them (so they rewrite a faithful recording).
+    pub samples: Vec<u8>,
+}
+
 /// A captured keyfob signal
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Capture {
@@ -113,6 +150,13 @@ pub struct Capture {
     /// IQ file); None for a file of pulses and for a Flipper, which reports pulses only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured: Option<RfMeasurement>,
+    /// Where the signal was heard (a phone's GPS or an IQ recording's sidecar). Saved in the `.fob`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<GpsFix>,
+    /// The burst's raw IQ (SDR / IQ-file captures only). Held in memory and embedded in the `.fob`;
+    /// deliberately kept out of session state, which stores only the decoded pulses (it is large).
+    #[serde(skip)]
+    pub iq: Option<BurstIq>,
 }
 
 /// The RF side of a received burst, as KAT's receive pipeline measured it (`radio::pipeline`). The
@@ -259,6 +303,8 @@ impl Capture {
             radio: None,
             own_tx: None,
             measured: None,
+            location: None,
+            iq: None,
         }
     }
 
@@ -361,7 +407,7 @@ impl Capture {
             if let Some(name) = self.remote_tag().and_then(|tag| tag.button_name(code)) {
                 return name;
             }
-            if let Some(name) = crate::protocols::capture_button_name(self.protocol_name(), code, self.data, self.data_extra) {
+            if let Some(name) = crate::protocols::capture_button_name(self.protocol_name(), code, self.data, self.data_extra, self.serial) {
                 return name;
             }
             if crate::protocols::gate_buttons::is_gate(self.protocol_name()) {
@@ -404,6 +450,12 @@ impl Capture {
     /// part numbers when known ([crate::protocols::psa_older_code]).
     pub fn psa_older_code(&self) -> Option<(u16, Option<(&'static str, &'static str)>)> {
         crate::protocols::psa_older_code(self.protocol_name(), self.serial, self.data)
+    }
+
+    /// A DIP-switch remote's switches as marked on it (`+`, `0`, `-`), from switch 1, and the symbol
+    /// it sends after them ([crate::protocols::dip_switches]).
+    pub fn dip_switches(&self) -> Option<(String, char)> {
+        crate::protocols::dip_switches(self.protocol_name(), self.data, self.data_count_bit)
     }
 
     /// The protocol's metadata (line coding, RF, encryption, make, buttons, TX presets), resolved
@@ -453,9 +505,15 @@ impl Capture {
     }
 
     /// Preset written on export (`.sub` `Preset:`, `.fob` `preset`): the capture's own preset
-    /// verbatim when it has one, else the one KAT transmits with.
+    /// verbatim when it has one, unless KAT transmits it with another (an FM-only protocol recorded
+    /// with an OOK preset goes out FSK); else the one KAT transmits with
+    /// ([crate::radio::preset::choose_export_preset]).
     pub fn export_preset(&self) -> crate::radio::preset::RfPreset {
-        self.rf_preset.clone().unwrap_or_else(|| self.tx_preset().0)
+        crate::radio::preset::choose_export_preset(
+            self.rf_preset.as_ref(),
+            self.received_rf,
+            self.protocol_info().map(|i| i.presets),
+        )
     }
 
     /// Get the counter as a formatted string
@@ -490,12 +548,22 @@ impl Capture {
         !self.raw_pairs.is_empty()
     }
 
-    /// This capture's own bit clock (base TE, µs), measured from its recorded pulses, for
-    /// transmitting at the remote's timing rather than the encoder's nominal preset
-    /// ([crate::protocols::transmission]). None for a capture with no stored pulses (a key file
-    /// loaded without a recording), so the upload then goes out at nominal.
-    pub fn tx_clock_te(&self) -> Option<f32> {
-        crate::protocols::base_te(self.raw_pairs.iter().map(|p| p.duration_us))
+    /// This capture's own bit clock (TE, µs) as `protocol` measures it from the recorded pulses
+    /// ([crate::protocols::ProtocolDecoder::tx_clock]: the fundamental pulse width, or PSA's
+    /// preamble timing), for transmitting `decoded` at the remote's timing rather than the
+    /// encoder's nominal preset ([crate::protocols::transmission]). None for a capture with no
+    /// stored pulses (a key file loaded without a recording), so the upload then goes out at
+    /// nominal.
+    pub fn tx_clock(&self, protocol: &dyn crate::protocols::ProtocolDecoder, decoded: &crate::protocols::DecodedSignal) -> Option<f32> {
+        if self.raw_pairs.is_empty() {
+            return None;
+        }
+        let pulses: Vec<crate::radio::demodulator::LevelDuration> = self
+            .raw_pairs
+            .iter()
+            .map(|p| crate::radio::demodulator::LevelDuration::new(p.level, p.duration_us))
+            .collect();
+        protocol.tx_clock(decoded, &pulses)
     }
 
     /// The decode this capture holds, as the protocols take it (`encode`, `to_flipper_key`): the

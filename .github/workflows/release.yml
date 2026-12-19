@@ -92,8 +92,7 @@ jobs:
           echo "$badging" | head -1
           echo "$badging" | grep -q "versionName='${TAG#v}'" || { echo "::error::versionName is not ${TAG#v}"; exit 1; }
           if echo "$badging" | grep -q "uses-permission: name='android.permission.INTERNET'"; then
-            echo "::error::The APK asks for the internet permission"
-            exit 1
+            echo "::warning::The APK requests the INTERNET permission. As of 1.40.2 this is intentional: Long Range Remote RX relays reception to the phone over your own MQTT broker (TLS), and since 1.44.0 a check for updates asks GitHub for the newest release (when you check, or turn on the check at startup). Every other feature stays offline."
           fi
           unzip -l "$apk" | grep -q 'lib/arm64-v8a/libkat_rx.so' || { echo "::error::The native core is missing"; exit 1; }
 

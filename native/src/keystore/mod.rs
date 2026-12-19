@@ -86,7 +86,33 @@ pub fn parse_user_keystore(text: &str) -> Result<ParsedUserKeystore, String> {
 
 /// Load `<config dir>/keeloq_mfcodes_user` if it exists (once, at startup, before any decode).
 /// Returns a status line for the user when a file was found.
-pub fn load_user_keystore(config_dir: &std::path::Path) -> Option<String> { None }
+pub fn load_user_keystore(config_dir: &std::path::Path) -> Option<String> {
+    // The keystore is one per process, and the tests share theirs. One that got here (through
+    // `headless::run`) put the developer's own keys into it for all of them: decodes changed with
+    // what the file held, and a key of a doctor-firmware learning type in it can keep
+    // `keeloq_doctor_learning_types` from ever ending.
+    if cfg!(test) {
+        panic!("a test must not load the user's keystore: the tests share one process");
+    }
+    let path = config_dir.join(USER_KEYSTORE_FILE);
+    // Lossily, as every key file here: one byte that is not UTF-8 (a Latin-1 name in a comment)
+    // made the whole file be ignored, without a word.
+    let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
+    let msg = match parse_user_keystore(&text) {
+        Ok((entries, errors)) => {
+            let n = entries.len();
+            let _ = USER_ENTRIES.set(entries);
+            let loaded = format!("Loaded {n} user KeeLoq key{} from {}", plural(n), path.display());
+            if errors.is_empty() {
+                loaded
+            } else {
+                format!("{loaded} ({} bad line{}, first: line {})", errors.len(), plural(errors.len()), errors[0].0)
+            }
+        }
+        Err(e) => format!("{}: {e}", path.display()),
+    };
+    Some(msg)
+}
 
 /// File name of the user's JLR car keys in KAT's config folder. One car's 16-byte key per line:
 /// 32 hex digits (spaces and dashes are ignored), an optional `:name` after them; `#` starts a
@@ -160,7 +186,24 @@ fn open_key_file_append(path: &std::path::Path) -> std::io::Result<std::fs::File
 /// Append a key to `<config dir>/keeloq_mfcodes_user` (`KEY:TYPE:NAME`, as the Flipper's user
 /// keystore), creating the file with the Flipper header when it doesn't exist. Returns the path; an
 /// identical line already in the file is not written again.
-pub fn append_user_key(config_dir: &std::path::Path, name: &str, learning: u32, key: u64) -> std::io::Result<std::path::PathBuf> { panic!("RX core does not write keys") }
+pub fn append_user_key(config_dir: &std::path::Path, name: &str, learning: u32, key: u64) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let path = config_dir.join(USER_KEYSTORE_FILE);
+    let line = format!("{key:016X}:{learning}:{name}");
+    let existing = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    if existing.lines().any(|l| l.trim() == line) {
+        return Ok(path);
+    }
+    std::fs::create_dir_all(config_dir)?;
+    let mut f = open_key_file_append(&path)?;
+    if existing.is_empty() {
+        writeln!(f, "Filetype: Flipper SubGhz Keystore File\nVersion: 0\nEncryption: 0")?;
+    } else if !existing.ends_with('\n') {
+        writeln!(f)?;
+    }
+    writeln!(f, "{line}")?;
+    Ok(path)
+}
 
 /// Append a recovered JLR car key to `<config dir>/jlr_keys` (`KEYHEX:NAME`, 32 hex digits). Creates
 /// the file with a header comment when it does not exist; an identical line is not written again.
@@ -177,6 +220,78 @@ pub fn append_jlr_key(config_dir: &std::path::Path, name: &str, key: &[u8; 16]) 
     let mut f = open_key_file_append(&path)?;
     if existing.is_empty() {
         writeln!(f, "# JLR car keys (32 hex digits, optional :name). KAT ships none.")?;
+    } else if !existing.ends_with('\n') {
+        writeln!(f)?;
+    }
+    writeln!(f, "{line}")?;
+    Ok(path)
+}
+
+/// File name of the user's recovered FAAC SLH **seeds** in KAT's config folder. One remote per
+/// line: `<serial-hex>:<seed-hex>[:name]` (serial up to 7 hex digits, seed up to 8), `#` comments.
+/// KAT ships none; each seed is recovered from >=3 captures (`kat --faac-seed-bf ... --save`) and
+/// lets KAT decode and re-encode that remote's rolling code without re-running the 2^32 search.
+pub const FAAC_SLH_SEEDS_FILE: &str = "faac_slh_seeds";
+
+/// Parse a FAAC SLH seeds file: the entries (serial, seed) and the 1-based line errors.
+pub fn parse_faac_slh_seeds(text: &str) -> (Vec<(u32, u32)>, Vec<(usize, String)>) {
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    for (i, raw) in strip_bom(text).lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.splitn(3, ':');
+        let parsed = match (parts.next(), parts.next()) {
+            (Some(s), Some(k)) => u32::from_str_radix(s.trim(), 16).ok().zip(u32::from_str_radix(k.trim(), 16).ok()),
+            _ => None,
+        };
+        match parsed {
+            Some((serial, seed)) => out.push((serial, seed)),
+            None => errors.push((i + 1, raw.to_string())),
+        }
+    }
+    (out, errors)
+}
+
+/// Load `<config dir>/faac_slh_seeds` if present (once, at startup). Returns a status line when found.
+pub fn load_faac_slh_seeds(config_dir: &std::path::Path) -> Option<String> {
+    if cfg!(test) {
+        panic!("a test must not load the user's FAAC SLH seeds: the tests share one process");
+    }
+    let path = config_dir.join(FAAC_SLH_SEEDS_FILE);
+    let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
+    let (seeds, errors) = parse_faac_slh_seeds(&text);
+    let n = seeds.len();
+    crate::protocols::keys::get_keystore_mut().load_faac_slh_seeds(seeds);
+    let loaded = format!("Loaded {n} FAAC SLH seed{} from {}", plural(n), path.display());
+    Some(if errors.is_empty() {
+        loaded
+    } else {
+        format!("{loaded} ({} bad line{}, first: line {})", errors.len(), plural(errors.len()), errors[0].0)
+    })
+}
+
+/// Append a recovered seed to `<config dir>/faac_slh_seeds` (`SERIAL:SEED[:name]`, hex), owner-only.
+/// An identical line is not written twice; a new seed for a serial already present is simply added
+/// (the loader keeps the last line for a serial).
+pub fn append_faac_slh_seed(config_dir: &std::path::Path, serial: u32, seed: u32, name: &str) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let path = config_dir.join(FAAC_SLH_SEEDS_FILE);
+    let line = if name.is_empty() {
+        format!("{serial:07X}:{seed:08X}")
+    } else {
+        format!("{serial:07X}:{seed:08X}:{name}")
+    };
+    let existing = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    if existing.lines().any(|l| l.trim() == line) {
+        return Ok(path);
+    }
+    std::fs::create_dir_all(config_dir)?;
+    let mut f = open_key_file_append(&path)?;
+    if existing.is_empty() {
+        writeln!(f, "# FAAC SLH recovered seeds: SERIAL:SEED[:name] (hex). KAT ships none.")?;
     } else if !existing.ends_with('\n') {
         writeln!(f)?;
     }

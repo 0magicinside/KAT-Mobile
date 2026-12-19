@@ -13,6 +13,9 @@ class ProtocolRecognizer {
     private fun close(value:Int,target:Double,tolerance:Double=.25)=abs(value-target)<=target*tolerance
     fun identify(pulses:List<Pulse>,modulation:String,frequency:Long=433_920_000,receiverPath:Boolean=false):Recognition? {
         NativeDecoder.identify(pulses,frequency,modulation,receiverPath)?.let{return it}
+        return identifyTiming(pulses,modulation)
+    }
+    fun identifyTiming(pulses:List<Pulse>,modulation:String):Recognition? {
         if(modulation!="AM")return null
         val frames=mutableListOf<List<Pulse>>();var frame=mutableListOf<Pulse>()
         for(p in pulses){
@@ -79,4 +82,18 @@ class ProtocolRecognizer {
         for(b in bytes){crc=crc xor b;repeat(8){crc=if(crc and 128!=0)((crc shl 1)xor 0x31)and 255 else (crc shl 1)and 255}}
         return crc
     }
+}
+
+/** Common Android receive decision for complete AM/OOK frames from either Flipper transport. */
+internal fun ProtocolRecognizer.flipperReception(pulses:List<Pulse>,frequency:Long,source:String,
+    showUnknown:Boolean,transportNote:String,ledButton:Int?=null,peakDbm:Int?=null,modulation:String="AM"):Capture? {
+    if(pulses.isEmpty() || pulses.any { it.duration_us<=0 }) return null
+    val match=identify(pulses,modulation,frequency,receiverPath=true)
+    val name=match?.name ?: if(ledButton!=null) "Princeton" else "Unknown"
+    if(name=="Unknown" && !showUnknown) return null
+    return Capture(frequency=frequency,modulation=modulation,protocol=name,source=source,pulses=pulses,
+        serial=if(ledButton!=null) "0073150" else "",
+        button=ledButton?.let{"0x%02X".format(it)}.orEmpty(),
+        recognition=if(ledButton!=null) transportNote else listOfNotNull(match?.evidence,transportNote).joinToString(" · "),
+        recentPeakDbm=peakDbm).withDecode(match?.decode.orEmpty())
 }
