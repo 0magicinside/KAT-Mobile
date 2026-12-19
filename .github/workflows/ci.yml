@@ -117,7 +117,9 @@ jobs:
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell pm grant io.karazajac.katmobile.qa android.permission.POST_NOTIFICATIONS
-            adb shell am instrument -w -e class app.katmobile.AppTest,app.katmobile.FlipperDeviceTest,app.katmobile.StudioUiTest,app.katmobile.BleSessionUiTest,app.katmobile.RemoteJournalTest,app.katmobile.FlipperReportDeviceTest io.karazajac.katmobile.qa.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.txt
+            # ParallelHardwareTest and ParallelHopTest need a real HackRF (opt in with
+            # -e parallelHardware yes on a QA phone); the emulator has none.
+            adb shell am instrument -w -e class app.katmobile.AppTest,app.katmobile.FlipperDeviceTest,app.katmobile.StudioUiTest,app.katmobile.BleSessionUiTest,app.katmobile.RemoteJournalTest,app.katmobile.FlipperReportDeviceTest,app.katmobile.IqStudioUiTest,app.katmobile.IqPersistenceUiTest,app.katmobile.IqPlayerUiTest,app.katmobile.LabUiTest,app.katmobile.ParallelRxTest,app.katmobile.ParallelUiTest io.karazajac.katmobile.qa.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.txt
             adb exec-out run-as io.karazajac.katmobile.qa tar -cf - files/qa > screenshots.tar || true
             # Keep logcat (native tombstones, the foreground-service deadline) so a failure here is
             # diagnosable from the uploaded artifact without a re-run.

@@ -95,6 +95,8 @@ jobs:
             echo "::warning::The APK requests the INTERNET permission. As of 1.40.2 this is intentional: Long Range Remote RX relays reception to the phone over your own MQTT broker (TLS), and since 1.44.0 a check for updates asks GitHub for the newest release (when you check, or turn on the check at startup). Every other feature stays offline."
           fi
           unzip -l "$apk" | grep -q 'lib/arm64-v8a/libkat_rx.so' || { echo "::error::The native core is missing"; exit 1; }
+          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libkat_fir.so' || { echo "::error::The Dual / Triple RX channelizer (libkat_fir.so) is missing"; exit 1; }
+          unzip -l "$apk" | grep -q 'assets/COPYING' || { echo "::error::The GPL text (assets/COPYING) is missing"; exit 1; }
 
       - name: Attach it to the release
         run: |
