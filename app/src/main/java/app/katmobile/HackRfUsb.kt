@@ -44,8 +44,7 @@ class HackRfUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
     override fun isCurrentGeneration(generation:Long)=generation==tuneGeneration
     override fun read(hopping:Boolean,consume:(ByteArray,Int,Long)->Unit){
         val buffers=ArrayList<ByteBuffer>()
-        // Short queues keep a hop from spending its dwell on old-frequency samples.
-        val capacity=if(!hopping&&android.os.Build.VERSION.SDK_INT>=28)262144 else 16384
+        val capacity=transferSize(hopping)
         val generations=HashMap<UsbRequest,Long>()
         try{
             repeat(8){val request=UsbRequest();check(request.initialize(connection,endpoint)){"Could not open the USB RX queue"};val buffer=ByteBuffer.allocateDirect(capacity);request.clientData=buffer;buffers.add(buffer);queued.add(request);generations[request]=tuneGeneration;check(request.queue(buffer)){"The USB buffer was rejected"}}
@@ -97,6 +96,9 @@ class HackRfUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
         companion object{const val DEPTH=4}
     }
     companion object {
+        /** Bytes per USB read: 256 KiB on Android 9+, 16 KiB below (the platform's limit). Short
+         * queues keep a hop from spending its dwell on old-frequency samples. */
+        fun transferSize(hopping:Boolean)=if(!hopping&&android.os.Build.VERSION.SDK_INT>=28)262144 else 16384
         fun supported(d:UsbDevice)=d.vendorId==0x1d50&&d.productId in listOf(0x6089,0x604b,0xcc15)
         fun devices(manager:UsbManager)=manager.deviceList.values.filter(::supported).sortedBy{it.deviceName}
     }

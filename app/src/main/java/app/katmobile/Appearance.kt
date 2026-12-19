@@ -103,7 +103,8 @@ data class Detection(val source:String, val newProtocol:Boolean) {
 internal fun Appearance.allowsDetection(event:Detection) =
     !muted && (!unique || event.newProtocol) && when {
         event.flipper -> !silenceFlipper
-        event.source == RadioKind.HACKRF.label -> !silenceHackRF
+        // Dual / Triple RX lanes report "HackRF · channel A/B/C".
+        event.source == RadioKind.HACKRF.label || event.source.startsWith(RadioKind.HACKRF.label + " · ") -> !silenceHackRF
         else -> true
     }
 

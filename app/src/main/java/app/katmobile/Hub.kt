@@ -132,7 +132,7 @@ object Hub {
     }
     @Synchronized fun rememberPocketFrequency(hz:Long){settings.value=settings.value.copy(frequency=hz);persist()}
     @Synchronized fun configure(s:RadioSettings){check(!loading.value){"The saved session is still opening"};check(!status.value.running&&!offlineBusy.value){"Stop reception or analysis before changing settings"};s.validate();settings.value=s;persist()}
-    @Synchronized fun add(incoming:Capture){
+    @Synchronized fun add(incoming:Capture, keySearch:Boolean=true){
         // Tag a live reception with where it was heard, when location tagging is on (Settings).
         // Imports keep the location from their file; rf-peak previews are not stamped.
         val c=if(incoming.location==null && !incoming.source.contains("import",ignoreCase=true) && incoming.rfPeak==null && incoming.edgePreview==null)
@@ -144,7 +144,7 @@ object Hub {
         // counter's epoch if it has drifted past a wrap, so it resolves without "Recover key" ([KeyRecovery.autoRefit]).
         val need=KeySearch.need(c.decode)?:return run{ addListed(c); KeyRecovery.autoRefit(c, captures.value) }
         fun undecrypted(why:String)=c.copy(recognition=c.recognition.replace("Key search pending",why))
-        if(!settings.value.psaKeySearch)return if(need.unchecked)Unit else addListed(undecrypted("key search off"))
+        if(!keySearch||!settings.value.psaKeySearch)return if(need.unchecked)Unit else addListed(undecrypted(if(keySearch)"key search off" else "no key search in Dual / Triple RX"))
         when(val known=KeySearch.known(need)){
             is KeySearch.Outcome.Recovered->return add(c.withKey(known))
             is KeySearch.Outcome.NotFound->return if(need.unchecked)Unit else addListed(c.withoutKey(known))
@@ -161,8 +161,12 @@ object Hub {
         // Too many frames wait already (a burst of noise): an unchecked one is dropped, a listed one joins undecrypted.
         if(!queued&&!need.unchecked)addListed(undecrypted("key search skipped: too many waiting"))
     }
+    /** A capture from Dual / Triple RX: as [add] — location tag, PSA noise filtering, the Fiat V1
+     * epoch re-fit — but without PSA's key search, which runs on every core for seconds and would
+     * starve the parallel decoders; a frame that needs one is handled as with the search off. */
+    @Synchronized internal fun addParallel(c:Capture) = add(c, keySearch=false)
+
     /** [c] into the list ([add] once PSA's key search, if any, has ended). */
-    @Synchronized internal fun addParallel(c:Capture) = addListed(c)
 
     @Synchronized private fun addListed(c:Capture){
         val name=c.protocol.trim()

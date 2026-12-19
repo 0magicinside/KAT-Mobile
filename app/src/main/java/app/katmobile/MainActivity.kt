@@ -780,17 +780,21 @@ class MainActivity:ComponentActivity(){
                             }else{
                                 "${s.sampleRate/1_000_000} MS/s   LNA ${s.lna}   VGA ${s.vga}   AMP ${if(s.amp)"ON"else"OFF"}"
                             }
+                            // HackRF-only controls (its gain bar, Dual / Triple RX) are for a HackRF, or a radio not
+                            // opened yet; HOP for anything but a Flipper, which does not hop. A Flipper keeps its
+                            // own summary line ("SUB-GHZ COMMAND LINE · … · NO IQ, NO HOPPING").
+                            val hackrfCard=status.radioKind==null||status.radioKind==RadioKind.HACKRF
                             Frame(radioTitle,action={
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
                                     LabButton(enabled = !status.running && !status.transmitting && !offline && !pocketActive) { lab = true }
-                                    if(!pocketActive && parallelHomeEnabled()) ParallelEntry(!status.running && !offline && !status.transmitting,
+                                    if(!pocketActive && hackrfCard && parallelHomeEnabled()) ParallelEntry(!status.running && !offline && !status.transmitting,
                                         startHop=start){selected=it}
                                 }
                             }){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.testTag("radio-frequency").clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
-                            if(!status.running && !pocketActive && !offline && status.radioKind!=RadioKind.RTLSDR){
+                            if(!status.running && !pocketActive && !offline && hackrfCard){
                                 GainBar(s,if(s.hopping)s.frequencies() else emptyList(),!status.transmitting){Hub.configure(it)}
                             }else Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+(if(status.radioKind==RadioKind.FLIPPER) size(usbRate)+"/s" else flowRate(usbRate)) else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
-                            if(!status.running && !pocketActive && !offline){
+                            if(!status.running && !pocketActive && !offline && status.radioKind!=RadioKind.FLIPPER){
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                     FilterChip(!s.hopping,{Hub.configure(s.copy(hopping=false))},{Text("Single RX")},Modifier.weight(1f),enabled=!status.transmitting)
                                     FilterChip(s.hopping,{Hub.configure(s.copy(hopping=true))},{Text("HOP")},Modifier.weight(1f),enabled=!status.transmitting && s.hopFrequencies.isNotBlank())

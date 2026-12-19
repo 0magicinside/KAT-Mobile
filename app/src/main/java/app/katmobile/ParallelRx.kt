@@ -183,6 +183,8 @@ internal class ParallelDecoder(val plan: ParallelPlan, settings: RadioSettings,
 
 internal object ParallelRx {
     private val owned=AtomicBoolean()
+    /** Dual / Triple RX holds the HackRF (RadioService refuses to start meanwhile). */
+    val active:Boolean get()=owned.get()
     suspend fun run(usb: UsbManager, device: UsbDevice, plan: ParallelPlan, base: RadioSettings,
                     reset: AtomicBoolean=AtomicBoolean(), update: (ParallelFrame)->Unit) = withContext(Dispatchers.IO) {
         check(owned.compareAndSet(false,true)) { "Previous receiver is stopping" }
@@ -190,9 +192,14 @@ internal object ParallelRx {
             check(!Hub.status.value.running && !Hub.status.value.transmitting &&
                 !Hub.offlineBusy.value && !PocketBle.active.value) { "Stop the other receiver first" }
             val config=base.forParallel(plan)
-            val pool=ArrayBlockingQueue<ByteArray>(32)
-            repeat(32){pool.add(ByteArray(RX_BLOCK))}
-            val queue=ArrayBlockingQueue<Pair<ByteArray,Int>>(32)
+            // One pool slot per USB read, sized to it: below Android 9 a read is 16 KiB, so 32
+            // RX_BLOCK slots held ~32 ms and a GC pause ended the run with "RX queue full". Keep the
+            // same ~0.5 s of samples on every version (the decoder re-blocks them to RX_BLOCK).
+            val transfer=HackRfUsb.transferSize(false)
+            val slots=32*RX_BLOCK/transfer
+            val pool=ArrayBlockingQueue<ByteArray>(slots)
+            repeat(slots){pool.add(ByteArray(transfer))}
+            val queue=ArrayBlockingQueue<Pair<ByteArray,Int>>(slots)
             ParallelDecoder(plan,config){_,capture->Hub.addParallel(capture)}.use { decoder ->
                 HackRfUsb(usb,device).use { radio ->
                     radio.configure(config,plan.center)

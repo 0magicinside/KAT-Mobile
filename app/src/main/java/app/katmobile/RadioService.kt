@@ -50,8 +50,9 @@ class RadioService:Service() {
             // service stops, even when the device turns out to be gone (it crashed the app).
             try{startForeground(8,notification())}catch(e:Exception){Hub.notice.value=e.message?:"Reception did not start";if(action=="TX")Hub.pendingTx.set(null);stopIfIdle();return START_NOT_STICKY}
             // Not before the saved session is in: its settings (frequency, gains) and captures are what is used.
-            if (LabReceiver.active.get()) {
-                Hub.notice.value = "Stop RF Lab before using the radio"
+            // RF Lab and Dual / Triple RX each drive the HackRF in their own USB session.
+            if (LabReceiver.active.get() || ParallelRx.active) {
+                Hub.notice.value = if (LabReceiver.active.get()) "Stop RF Lab before using the radio" else "Stop Dual / Triple RX before using the radio"
                 if (action == "TX") Hub.pendingTx.set(null)
                 stopIfIdle()
                 return START_NOT_STICKY
