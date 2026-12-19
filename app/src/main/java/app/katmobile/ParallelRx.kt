@@ -68,7 +68,7 @@ internal class ParallelFir(plan: ParallelPlan) {
 }
 
 internal data class ChannelStats(val hz: Long, val db: Int, val count: Int,
-    val protocol: String, val lastMs: Long, val trace: List<Int>, val known:Int=0)
+    val protocol: String, val lastMs: Long, val trace: List<Int>, val known:Int=0, val modes:ModulationCounts=ModulationCounts())
 internal data class ChannelEvent(val index: Int, val elapsed: Long, val capture: Capture)
 internal data class ParallelFrame(val channels: List<ChannelStats>, val events: List<ChannelEvent>,
     val elapsed: Long, val mbps: Double, val clipped: Boolean, val spectrum: List<Float> = emptyList())
@@ -122,7 +122,7 @@ internal class ParallelDecoder(val plan: ParallelPlan, settings: RadioSettings,
                     // Noise outside the wanted passband is not a second reception.
                     val now = SystemClock.elapsedRealtime()-started
                     if(events.add(i,now,c)){
-                        stats[i]=stats[i].copy(count=stats[i].count+1,protocol=c.protocol,lastMs=now,
+                        stats[i]=stats[i].copy(modes=stats[i].modes.add(c.modulation),count=stats[i].count+1,protocol=c.protocol,lastMs=now,
                             known=stats[i].known + if(c.protocol=="Unknown") 0 else 1)
                         onCapture(i,c)
                     }
@@ -165,7 +165,7 @@ internal class ParallelDecoder(val plan: ParallelPlan, settings: RadioSettings,
     }
     fun clearHits(){
         events.clear()
-        stats.indices.forEach { i -> stats[i]=stats[i].copy(count=0,known=0,protocol="",lastMs=0) }
+        stats.indices.forEach { i -> stats[i]=stats[i].copy(modes=ModulationCounts(),count=0,known=0,protocol="",lastMs=0) }
     }
     fun frame(): ParallelFrame {
         val now=SystemClock.elapsedRealtime()

@@ -81,7 +81,7 @@ internal fun RadioStatus.hopReady()=spectrumCenter==Wire.liveCenter(frequency,ac
                     val matching=hits.filter{it.frequency==hz}
                     Text(matching.firstOrNull()?.protocol ?: "No hits",color=color,fontSize=11.sp,
                         modifier=Modifier.width(80.dp),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    Text("${matching.size} / 60",color=Dim,fontSize=10.sp)
+                    Text((matching.firstOrNull()?.modulation?.plus(" · ") ?: "") + "${matching.size} / 60",color=Dim,fontSize=10.sp)
                 }
             }
         }

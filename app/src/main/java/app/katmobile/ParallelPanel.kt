@@ -115,9 +115,9 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
         }}}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             if(!view.protocols)Spacer(Modifier.weight(1f)) else if(event==null) Text("No packets",Modifier.weight(1f),color=Dim,fontSize=12.sp)
-            else Text(event.capture.protocol+"  ›",Modifier.weight(1f).clickable{inspect(event)}.padding(vertical=6.dp),color=tint,fontWeight=FontWeight.Bold)
+            else Text(event.capture.modulation+" · "+event.capture.protocol+"  ›",Modifier.weight(1f).clickable{inspect(event)}.padding(vertical=6.dp),color=tint,fontWeight=FontWeight.Bold)
             if(state.trace.isNotEmpty())Text("Peak ${state.trace.max()} dBFS",color=Dim,fontSize=12.sp)
-            Text(if(state.count==1)"1 hit" else "${state.count} hits",color=tint,fontSize=12.sp)
+            Text("AM ${state.modes.am}  FM ${state.modes.fm}",color=tint,fontSize=12.sp)
         }
         if(selected) Text(if(state.count>0)"Last hit  "+clockText(state.lastMs)+"  ·  "+
             ((elapsed-state.lastMs)/1000)+" s before snapshot" else "Listening for packets",
@@ -130,7 +130,7 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
         "1   Choose a receiver" to "Connect one HackRF over USB. Stop ordinary RX, Bluetooth and IQ analysis. Tap the main frequency and choose Tune & start RX for one frequency. Tune alone selects Single RX without starting. Both preserve your HOP list. Tap HOP to return to that list. Open Dual / Triple at the top of the radio card or below Frequency Hopping in Settings. Show on HackRF home controls the shortcut immediately and survives restarts. You can always open this monitor from Settings. Opening the monitor keeps your HOP list and timing unchanged.",
         "2   Set up the channels" to "Choose Dual or Triple. Enter MHz using a dot or comma, up to six decimal places. For example, try 433.92 and 433.42, then add 434.42. Use main frequency for A copies the saved receiver frequency without replacing B or C. Use different frequencies at least 0.400 MHz apart. A shared center must fit them within ±1.4 MHz and avoid the center spike. For distant bands such as 433 and 868 MHz, use Hop.",
         "Switch to HOP" to "Around A shows the outer limits for another channel. The full set must fit 2.8 MHz with a valid center. Compatible means simultaneous receive. For valid, distinct channels that cannot fit together, choose Switch to HOP. For example 101.3, 433 and 2412 MHz run in that order, one at a time. Confirm to replace the HOP list. Cancel keeps the old list. From Settings, save the form if auto-save is off. From HackRF, confirm to save the list and begin scanning automatically. The LIVE label follows the active frequency automatically. Other readings show their age. Spectrum, peak hold and waterfall follow the tuner and keep separate traces per frequency. Waterfall rows represent visits to that frequency, with gaps while the receiver listens elsewhere. Display Power Saver hides charts. All channels share modulation. Gain follows the default unless a frequency has a HOP profile. Set time per frequency in Switch to HOP or Settings → Frequency Hopping (250–30000 ms). A shorter interval returns sooner but leaves less time to receive a complete packet. With 1000 ms dwell, three channels take about three seconds per cycle. Short bursts may be missed. This does not decode broadcast audio or Wi-Fi traffic. Disable Hop in Settings for fixed tuning.",
-        "3   Start reception" to "Use the same modulation for all lanes. Save AM or FM in Settings first. Adjust LNA (0–40 dB) and VGA (0–62 dB) before Start. Use saved gains restores your normal values. Changes here last only until you close the monitor. This monitor uses 8 MS/s and a 3.5 MHz filter. AMP starts from Settings. Switch it off for strong signals. Nearby sets LNA 24 dB, VGA 16 dB and AMP off. If weak packets disappear, increase gain in small steps before trying AMP. All lanes share the antenna and analog gain. Allow USB access if asked. The last started channel list is remembered locally. Stop after 2 minutes is optional and leaves the review open. Without it RX continues until you stop or leave the app.",
+        "3   Start reception" to "All lanes share the mode on the radio card. AUTO accepts AM and FM independently on each lane. Choose AM or FM to filter all lanes. Adjust LNA (0–40 dB) and VGA (0–62 dB) before Start. Use saved gains restores your normal values. Changes here last only until you close the monitor. This monitor uses 8 MS/s and a 3.5 MHz filter. AMP starts from Settings. Switch it off for strong signals. Nearby sets LNA 24 dB, VGA 16 dB and AMP off. If weak packets disappear, increase gain in small steps before trying AMP. All lanes share the antenna and analog gain. Allow USB access if asked. The last started channel list is remembered locally. Stop after 2 minutes is optional and leaves the review open. Without it RX continues until you stop or leave the app.",
         "Gain and profiles" to "Stop RX to edit gain. Tap LNA / VGA below the main frequency to apply defaults. Settings uses the same controls and its normal save policy. In HOP pick an MHz chip to override gain for that frequency. A dot marks an override. Use default removes it. Removing a frequency from the saved list drops its profile. Dual and Triple share one physical gain. Save as default updates Settings. Starting HOP from here saves the selected gain as default.",
         "View and lists" to "View hides meters, trends, protocol labels or frequency cards without stopping reception. Show all restores the view. Use Cards or Display Power Saver for the main spectrum and waterfall. HOP Hits freezes the latest 60 packets for review. Filter by frequency, tap for signal details or refresh. Clear hits only empties this view. The next HOP run starts fresh. Clear frequencies removes frequencies and overrides and turns off HOP. Neither deletes Signals or recordings.",
         "4   Read the meters" to "Each lane shows peak short-window power in dBFS and about ten seconds of recent levels. Peak is the highest reading on that graph. Tap a lane to enlarge it and filter the event list. All brings every lane back. Each hit is a received packet. Show unknown signals, Merge duplicates and Keep screen on follow the saved Settings. Unknown means the decoder could not name the protocol. Repeats of the same signal on one channel share an entry when merging is on. KAT also groups rapid repeats within 500 ms. The channel count includes repeats. The stopped summary counts named and unknown packets over the full run, even when older rows leave Hits. Several repeats can belong to one device. The meter can move even when nothing decodes.",
@@ -347,8 +347,9 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
                                 frame.channels.forEachIndexed{i,c->
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                                         Text("${'A'+i}   "+mhzText(c.hz),color=Green,fontSize=13.sp)
-                                        Text("${c.known} known   ·   ${c.count-c.known} unknown",fontSize=13.sp)
+                                        Text("AM ${c.modes.am}   ·   FM ${c.modes.fm}",fontSize=13.sp,color=Cyan)
                                     }
+                                    Text("${c.known} known   ·   ${c.count-c.known} unknown",fontSize=12.sp,color=Dim)
                                 }
                             }
                         }
@@ -390,7 +391,7 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                                 Text("${'A'+event.index}",color=Green,fontWeight=FontWeight.Bold)
                                 Column(Modifier.weight(1f)){
-                                    Text(event.capture.protocol+"  ×"+event.capture.repeats,fontWeight=FontWeight.Bold)
+                                    Text(event.capture.modulation+" · "+event.capture.protocol+"  ×"+event.capture.repeats,fontWeight=FontWeight.Bold)
                                     Text(mhzText(event.capture.heardFrequency)+" MHz",color=Dim,fontSize=12.sp)
                                 }
                                 Text(clockText(event.elapsed)+"  ›",color=Cyan)
@@ -695,7 +696,7 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
                             Text("${'A'+e.index}",color=Green,fontWeight=FontWeight.Bold)
                             Column(Modifier.weight(1f)){
                                 Text(e.capture.protocol+(if(e.capture.repeats>1)"  ×${e.capture.repeats}" else ""),fontWeight=FontWeight.Bold)
-                                Text(mhzText(e.capture.heardFrequency)+" MHz",color=Dim,fontSize=12.sp)
+                                Text(e.capture.modulation+"  ·  "+mhzText(e.capture.heardFrequency)+" MHz",color=Dim,fontSize=12.sp)
                             }
                             Text(clockText(e.elapsed)+" ›",color=Cyan,fontSize=12.sp)
                         }

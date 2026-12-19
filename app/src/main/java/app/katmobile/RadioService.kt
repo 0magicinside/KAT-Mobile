@@ -315,12 +315,15 @@ class RadioService:Service() {
                     val center=Wire.liveCenter(lastFrequency,usbRate)
                     usb.configure(s.withGain(applied),center)
                     if(s.hopping)HopLog.clear()
+                    var counts = ModulationCounts()
                     fun received(c:Capture){
+                        counts = counts.add(c.modulation)
+                        Hub.status.update { it.copy(modulationCounts = counts) }
                         Hub.add(c)
                         if(s.hopping)HopLog.add(c)
                     }
                     engine=ReceivePipeline(s.copy(sampleRate=usbRate,frequency=lastFrequency),(lastFrequency-center).toDouble(),iqFormat,usb.kind.label,::received)
-                    Hub.status.value=Hub.status.value.copy(radioKind=usb.kind,usbRxStartedMs=SystemClock.elapsedRealtime(),activeSampleRate=usbRate,firmware=usb.description,frequency=lastFrequency,hopIndex=if(s.hopping)1 else 0,hopTotal=hopFrequencies.size,appliedRxGain=if(usb is HackRfUsb)applied else null,hopSwitches=0,message="Reception is active")
+                    Hub.status.value=Hub.status.value.copy(modulationCounts=counts,radioKind=usb.kind,usbRxStartedMs=SystemClock.elapsedRealtime(),activeSampleRate=usbRate,firmware=usb.description,frequency=lastFrequency,hopIndex=if(s.hopping)1 else 0,hopTotal=hopFrequencies.size,appliedRxGain=if(usb is HackRfUsb)applied else null,hopSwitches=0,message="Reception is active")
                     Hub.log("${usb.kind.label} USB RX opened · ${usb.description} · $usbRate S/s · ${iqFormat.label} · KAT LO $center Hz")
                     bytes=0L;var intervalBytes=0L;var refresh=SystemClock.elapsedRealtime()
                     val pendingFrequency=java.util.concurrent.atomic.AtomicReference<Long?>(null)
