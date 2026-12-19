@@ -10,6 +10,7 @@ use super::device::{
 };
 use super::error::{Result, RtlsdrError};
 use super::error::RtlsdrError::RtlsdrErr;
+use super::tuners::e4k::{E4k, E4000_TUNER_INFO};
 use super::tuners::r82xx::{
     R82xx, R820T_TUNER_ID, R820T_TUNER_INFO, R828D_TUNER_ID, R828D_TUNER_INFO, R828D_XTAL_FREQ,
     R82XX_IF_FREQ,
@@ -96,6 +97,7 @@ impl RtlSdrCore {
         let tuner: Box<dyn Tuner> = match kind {
             TunerKind::R820T => Box::new(R82xx::new_r820t()),
             TunerKind::R828D => Box::new(R82xx::new_r828d(is_blog_v4)),
+            TunerKind::E4000 => Box::new(E4k::new()),
         };
 
         self.tuner_xtal = match (kind, is_blog_v4) {
@@ -476,6 +478,7 @@ impl RtlSdrCore {
 pub(crate) enum TunerKind {
     R820T,
     R828D,
+    E4000,
 }
 
 impl TunerKind {
@@ -517,6 +520,9 @@ pub(crate) fn probe_tuner(bus: &dyn TunerBus) -> Option<TunerKind> {
     }
     if found(&R828D_TUNER_INFO, 0xff) {
         return Some(TunerKind::R828D);
+    }
+    if found(&E4000_TUNER_INFO, 0xff) {
+        return Some(TunerKind::E4000);
     }
     None
 }

@@ -46,7 +46,7 @@ internal class RtlControlBridge(
     }
 }
 
-/** JNI bindings to native/src/mobile_rtlsdr.rs (RTL2832U + R820T/R820T2/R828D, incl. RTL-SDR Blog V3/V4). */
+/** JNI bindings to native/src/mobile_rtlsdr.rs (RTL2832U + R820T/R820T2/R828D or Elonics E4000, incl. RTL-SDR Blog V3/V4). */
 internal object NativeRtlSdr {
     fun open(bridge:RtlUsbControl,manufacturer:String,product:String,serial:String):Long {
         check(NativeDecoder.available){"The native KAT RTL-SDR driver is unavailable"}
@@ -71,9 +71,9 @@ internal object NativeRtlSdr {
 
 /**
  * Receive-only RTL-SDR driver over Android's USB Host API (no root, no external driver app).
- * Control transfers (RTL2832U demodulator + Rafael Micro R820T/R820T2/R828D tuner) run through
- * KAT's embedded MPL-2.0 Rust driver (`NativeRtlSdr`); high-throughput bulk IN (0x81) CU8 IQ
- * streaming uses Android's asynchronous `UsbRequest` queue.
+ * Control transfers (RTL2832U demodulator + Rafael Micro R820T/R820T2/R828D or Elonics E4000
+ * tuner, auto-probed over I2C) run through KAT's embedded MPL-2.0 Rust driver (`NativeRtlSdr`);
+ * high-throughput bulk IN (0x81) CU8 IQ streaming uses Android's asynchronous `UsbRequest` queue.
  */
 class RtlSdrUsb(private val manager:UsbManager,private val device:UsbDevice):SdrUsb {
     override val kind=RadioKind.RTLSDR
@@ -230,6 +230,18 @@ class RtlSdrUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
             0,9,14,27,37,77,87,125,144,157,166,197,207,229,254,
             280,297,328,338,364,372,386,402,421,434,439,445,480,496
         )
+
+        /** Discrete Elonics E4000 tuner gain steps in tenths of dB (mirrors native/src/rtlsdr/tuners/e4k.rs `E4K_GAINS`). */
+        val E4K_GAINS_TENTHS_DB=listOf(
+            -10,15,40,65,90,115,140,165,190,215,240,290,340,420
+        )
+
+        /** Gain steps for the currently connected tuner, read from [Hub]'s last-seen tuner name; R82XX when no RTL-SDR has been opened yet this session. */
+        fun gainsFor(tunerDescription:String?):List<Int> =
+            if(tunerDescription?.contains("E4000",ignoreCase=true)==true) E4K_GAINS_TENTHS_DB else R82XX_GAINS_TENTHS_DB
+
+        /** Every gain step valid on any supported RTL-SDR tuner — used to validate persisted settings, which may outlive any particular connected dongle. */
+        val ALL_GAINS_TENTHS_DB=(R82XX_GAINS_TENTHS_DB+E4K_GAINS_TENTHS_DB).distinct().sorted()
 
         /** ~4 ms of CU8 IQ discarded after a retune (16 KiB at 2 MS/s, matching desktop KAT's RETUNE_FLUSH_LEN). */
         fun retuneFlushBytes(sampleRate:Int):Int=((sampleRate.toLong()*2L*4L)/1000L).toInt().coerceAtLeast(8192) and -2
