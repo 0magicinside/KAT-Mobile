@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.File
@@ -35,21 +36,44 @@ private data class SettingsProfile(val format:String, val version:Int, val name:
 private val gson get() = StateFormat.gson
 private val localOnly = setOf("txVga", "txAmp", "psaKeySearch", "rtlBiasTee")
 
-private fun portableRadio(settings:RadioSettings) = gson.toJsonTree(settings).asJsonObject.apply {
+internal fun portableRadio(settings:RadioSettings) = gson.toJsonTree(settings).asJsonObject.apply {
     localOnly.forEach(::remove)
 }
 
-private fun SettingsProfile.radioFor(current:RadioSettings):RadioSettings {
+private fun SettingsProfile.radioFor(current:RadioSettings) = mergeRadio(radio, current)
+
+/**
+ * [current] with a profile's portable radio settings. A profile is untrusted input (it can be
+ * imported from a file), so each setting must be one [current] has, of the same JSON type: a
+ * primitive, or — the one list, HOP's per-frequency gains ([HopGain]) — an array of
+ * `{"hz":…, "gain":{"lna":…, "vga":…, "amp":…}}`; and the result must [RadioSettings.validate].
+ */
+internal fun mergeRadio(radio:JsonObject, current:RadioSettings):RadioSettings {
     val allowed = portableRadio(current)
     val merged = gson.toJsonTree(current).asJsonObject
     for ((key,value) in radio.entrySet()) {
-        require(allowed.has(key) && value.isJsonPrimitive) { "Unsupported radio setting: $key" }
-        val expected = allowed[key].asJsonPrimitive
-        val actual = value.asJsonPrimitive
-        require(actual.isBoolean == expected.isBoolean && actual.isNumber == expected.isNumber)
+        val expected = allowed[key]
+        require(expected != null) { "Unsupported radio setting: $key" }
+        if (expected.isJsonArray) {
+            require(key == "hopGains" && value.isJsonArray && value.asJsonArray.all(::isHopGain)) { "Unsupported radio setting: $key" }
+        } else {
+            require(expected.isJsonPrimitive && value.isJsonPrimitive) { "Unsupported radio setting: $key" }
+            val actual = value.asJsonPrimitive
+            require(actual.isBoolean == expected.asJsonPrimitive.isBoolean && actual.isNumber == expected.asJsonPrimitive.isNumber)
+        }
         merged.add(key,value)
     }
     return gson.fromJson(merged,RadioSettings::class.java).also { it.validate(); requireNotNull(it.iqRecordingFormat) }
+}
+
+private fun JsonElement?.isNumberValue() = this != null && isJsonPrimitive && asJsonPrimitive.isNumber
+private fun JsonElement?.isBooleanValue() = this != null && isJsonPrimitive && asJsonPrimitive.isBoolean
+private fun isHopGain(e:JsonElement):Boolean {
+    val hop = e.takeIf { it.isJsonObject }?.asJsonObject ?: return false
+    val gain = hop["gain"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return false
+    return hop.keySet() == setOf("hz", "gain") && hop["hz"].isNumberValue() &&
+        gain.keySet() == setOf("lna", "vga", "amp") && gain["lna"].isNumberValue() &&
+        gain["vga"].isNumberValue() && gain["amp"].isBooleanValue()
 }
 
 private fun parseProfile(json:String):SettingsProfile {
