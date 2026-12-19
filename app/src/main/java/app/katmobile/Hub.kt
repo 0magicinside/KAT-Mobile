@@ -287,7 +287,7 @@ object Hub {
     @Synchronized fun restore(state:Saved){check(!status.value.running&&!offlineBusy.value){"Stop reception or the IQ analysis before importing a session"};state.settings.validate();library?.replace(state.captures);generation++;settings.value=state.settings;captures.value=bounded(state.captures);latestReception.value=null;lastRecognized.value=null;persist()}
     val exportingIq = MutableStateFlow(false)
 
-    fun exportRecording(context: Context, uri: android.net.Uri, file: java.io.File, target: IqFormat?) {
+    fun exportRecording(context: Context, uri: android.net.Uri, file: java.io.File, target: IqFormat?, includeNotes: Boolean = false) {
         if (!exportingIq.compareAndSet(false, true)) return
         val resolver = context.applicationContext.contentResolver
         scope.launch {
@@ -295,7 +295,7 @@ object Hub {
                 val source = requireNotNull(IqFormat.fromName(file.name))
                 if(target==null) {
                     val stream=resolver.openOutputStream(uri,"wt") ?: error("Could not open destination")
-                    stream.use { exportSigmf(file,it,settings.value) }
+                    stream.use { exportSigmf(file,it,settings.value,includeNotes) }
                 } else file.inputStream().use { input ->
                     val stream = resolver.openOutputStream(uri, "wt") ?: error("Could not open destination")
                     stream.use { input.exportIq(source, target, it) { ensureActive() } }

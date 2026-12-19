@@ -21,11 +21,12 @@ internal fun RecordingActions(file: File, receiving: Boolean, analyzing: Boolean
     val source = requireNotNull(IqFormat.fromName(file.name))
     val context = LocalContext.current
     var format by rememberSaveable(file.path,share) { mutableStateOf(if(Hub.settings.value.iqZipForTransfer) "SigMF" else source.name) }
+    var includeNotes by rememberSaveable(file.path,share,format) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var preparing by remember { mutableStateOf(false) }
     val exporting by Hub.exportingIq.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) Hub.exportRecording(context, uri, file, if(format=="SigMF") null else IqFormat.valueOf(format))
+        if (uri != null) Hub.exportRecording(context, uri, file, if(format=="SigMF") null else IqFormat.valueOf(format), includeNotes)
     }
     val length = file.length()
     val spec = runCatching { StateFormat.iqSpec(file.name, Hub.settings.value) }.getOrNull()
@@ -44,11 +45,17 @@ internal fun RecordingActions(file: File, receiving: Boolean, analyzing: Boolean
                 Choice("Format", options.getValue(format), options.values.toList(), !exporting && !preparing) { label ->
                     format = options.entries.first { it.value == label }.key
                 }
+                if (format == "SigMF") androidx.compose.foundation.layout.Row(
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    Checkbox(includeNotes, { includeNotes = it }, enabled = !exporting && !preparing)
+                    Text("Include annotations and comments")
+                }
                 Button(enabled=!exporting && !preparing, onClick={
                     if(share) {
                         preparing=true
                         scope.launch {
-                            try { shareIq(context,file,format=="SigMF") }
+                            try { shareIq(context,file,format=="SigMF",includeNotes) }
                             catch(e: CancellationException){ throw e }
                             catch(e: Exception){ Hub.notice.value=e.message ?: "Could not share recording" }
                             finally { preparing=false }

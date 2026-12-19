@@ -10,7 +10,75 @@ import org.junit.Rule
 import org.junit.Test
 
 class IqPlayerUiTest {
+    @get:Rule val preferences=PlayerOptionsRule()
     @get:Rule val ui=createComposeRule()
+
+    @Test fun clipCarriesOnlyOverlappingNotes() {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        check(ctx.packageName.endsWith(".qa"))
+        val file=File.createTempFile("notes_433920000Hz_250000sps_",".cs8",ctx.cacheDir)
+        var clip:File?=null
+        try {
+            file.writeBytes(ByteArray(500000))
+            file.saveNotes(listOf(IqNote(0,50,"Before"), IqNote(80,110,"Overlap"),
+                IqNote(120,121,"Point"), IqNote(150,160,"After")))
+            clip=kotlinx.coroutines.runBlocking {
+                val info=AnalysisResult(file.name,file.length(),250000,433920000L,emptyMap(),samplePairs=250000L)
+                saveClip(ctx,android.net.Uri.fromFile(file),info,IqSampleRange(100,150))
+            }
+            assertEquals(100L,clip.length())
+            assertEquals(listOf(IqNote(0,10,"Overlap"),IqNote(20,21,"Point")),
+                parseNotes(clip.iqMetadata()["annotations"],50))
+        } finally {
+            listOfNotNull(file,clip).forEach { it.delete(); File(it.path+".json").delete() }
+        }
+    }
+
+    @Test fun annotateRangeEditReopenAndDelete() {
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        check(ctx.packageName.endsWith(".qa"))
+        val file=File.createTempFile("notes_433920000Hz_250000sps_",".cs8",ctx.cacheDir)
+        val visible=mutableStateOf(true)
+        try {
+            file.writeBytes(ByteArray(500000))
+            ui.setContent { InstrumentTheme { if(visible.value) IqPlayer(file) { visible.value=false } } }
+            fun tap(label:String) = ui.onNodeWithText(label).performScrollTo().performClick()
+            fun waitText(label:String) = ui.waitUntil(10000) {
+                ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            }
+            waitText("+ Annotation")
+            ui.onNodeWithText("A  Set start").performClick()
+            tap("+10 s")
+            ui.onNodeWithText("B  Set end").performClick()
+            tap("+ Annotation")
+            ui.onNodeWithText("Title").performTextInput("Window")
+            ui.onNodeWithText("Comment").performTextInput("First pass")
+            tap("Review")
+            ui.onNodeWithText("Save").performClick()
+            waitText("Edit")
+            assertEquals(IqNote(0,250000,"Window","First pass","Review"),
+                parseNotes(file.iqMetadata()["annotations"],250000).single())
+            ui.onNodeWithText("Done").performClick()
+            ui.waitForIdle()
+            ui.runOnIdle { visible.value=true }
+            waitText("Window")
+            tap("Window")
+            tap("Edit")
+            ui.onNodeWithText("Title").performTextReplacement("Updated")
+            ui.onNodeWithText("Save").performClick()
+            waitText("Updated")
+            tap("Edit")
+            tap("Delete")
+            ui.onNodeWithText("Cancel").performClick()
+            tap("Delete")
+            ui.onNodeWithText("Confirm delete").performClick()
+            ui.waitUntil(10000) { ui.onAllNodesWithText("Updated").fetchSemanticsNodes().isEmpty() }
+            assertFalse(file.iqMetadata().has("annotations"))
+        } finally {
+            file.delete()
+            File(file.path+".json").delete()
+        }
+    }
 
     @Test fun seekBookmarkReopenClip() {
         val ctx=InstrumentationRegistry.getInstrumentation().targetContext
