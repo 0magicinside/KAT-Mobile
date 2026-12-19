@@ -30,8 +30,9 @@ receive core is unchanged from [KAT 1.60.1](https://github.com/KaraZajac/KAT/rel
   one channel per frequency, each with its own decoder, so a packet on one channel is not missed while
   another is busy; each channel shows its level, trend, packet count and latest protocol, with a
   review of what it heard. Frequencies that do not fit one window move to HOP in one step, and HOP now
-  keeps a gain and a dwell per frequency. Captures heard in Dual / Triple RX skip the automatic PSA key
-  search, which runs on every core for seconds and would starve the channels' decoders.
+  keeps a receive gain for each frequency (settings profiles save them too). Captures heard in Dual /
+  Triple RX skip the automatic PSA key search, which runs on every core for seconds and would starve
+  the channels' decoders.
 - **Export signal groups** (#25): in Signals, hold a protocol group (Unknown included) → Export group
   → all entries, picked ones or a date range → a `kat-signal-group-v1` ZIP of each entry's pulse
   timings, heard and tuned frequency, receiver, modulation and times — and, for new HackRF captures,
