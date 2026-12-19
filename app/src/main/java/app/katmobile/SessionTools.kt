@@ -99,5 +99,5 @@ import kotlin.math.abs
     }
     Text("Approximate detection time · tap a mark to open",fontSize=11.sp,color=Dim)
     Row{TextButton(onClick={page--},enabled=page>0){Text("Previous")};TextButton(onClick={page++},enabled=marks.size>50){Text("Next")}}
-    shown.forEachIndexed{i,r->TextButton(onClick={open(r.id)}){Text(String.format(Locale.US,"%03d   %.3f s   %s",page*50+i+1,r.heard/1000.0,r.protocol),fontFamily=MeterFont,fontSize=12.sp)}}
+    shown.forEachIndexed{i,r->TextButton(onClick={open(r.id)}){Text(String.format(Locale.US,"%03d   %.3f s   %s",page*50+i+1,r.heard/1000.0,r.protocol + if(r.paths.isBlank()) "" else "  "+r.paths),fontFamily=MeterFont,fontSize=12.sp)}}
 }

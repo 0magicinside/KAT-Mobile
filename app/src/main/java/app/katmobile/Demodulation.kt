@@ -1,5 +1,14 @@
 package app.katmobile
 
+internal fun String?.savedMode() = this?.takeIf { it in sdrModes }
+internal fun pathLabel(mode: String?, path: String): String =
+    mode.savedMode()?.let { "$it → $path" } ?: path
+
+internal val Capture.rxLabel get() = pathLabel(rxMode, modulation)
+internal fun Capture.sameReceptionAs(other: Capture, key: String) =
+    frequency == other.frequency && modulation == other.modulation && rxMode == other.rxMode &&
+        source == other.source && identity == key
+
 internal val sdrModes = listOf("AUTO", "AM", "FM")
 
 data class ModulationCounts(val am: Int = 0, val fm: Int = 0) {

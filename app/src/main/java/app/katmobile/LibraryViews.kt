@@ -78,13 +78,18 @@ import java.util.Locale
                         onLongClickLabel = if(live) (if(group) "Export or delete group" else "Delete signal") else null,
                         onLongClick = if(live) ({ if(group)exportProtocol=r.protocol else pending=r }) else null
                     ).padding(horizontal=12.dp,vertical=if(compact)4.dp else 10.dp)){
-                    val commandKey by produceState<String?>(null,collection,r.id,r.protocol){
-                        if(!group && collection=="live" && !r.protocol.equals("Unknown",true))
-                            value=withContext(Dispatchers.IO){db.get(r.id)?.commandKey()}
+                    val details by produceState<Pair<String?,String>?>(null,collection,r.id,r.paths,group){
+                        if(!group && (r.paths.isBlank() || (live && !r.protocol.equals("Unknown",true))))
+                            value=withContext(Dispatchers.IO){
+                                db.get(r.id,collection)?.let { (if(live) it.commandKey() else null) to it.rxLabel }
+                            }
                     }
+                    val commandKey=details?.first
                     val name=commandKey?.let{storedName(LocalContext.current.getSharedPreferences("command_names",android.content.Context.MODE_PRIVATE),it)}
                     Text(if(name.isNullOrBlank())r.protocol else "${r.protocol} · $name",color=signalColor(r.protocol),style=MaterialTheme.typography.titleSmall)
                     Text(if(group)recordCount(r.count)+" · ×"+r.hits else String.format(Locale.US,"%.3f MHz  ·  ×%d",r.frequency/1e6,r.hits),fontFamily=MeterFont,fontSize=12.sp)
+                    val paths=r.paths.ifBlank { details?.second.orEmpty() }
+                    if(paths.isNotBlank())Text(paths,color=Cyan,fontSize=12.sp)
                     Text(if(elapsed)String.format(Locale.US,"~%.3f s",r.heard/1000.0) else SimpleDateFormat("dd MMM · HH:mm:ss",Locale.getDefault()).format(Date(r.heard)),fontSize=11.sp,color=Dim)
                     if(compact)HorizontalDivider(Modifier.padding(top=3.dp),color=Dim.copy(alpha=.24f))
                 }
@@ -147,7 +152,7 @@ import java.util.Locale
     AlertDialog(modifier=Modifier.testTag("archived-record-$id"),onDismissRequest=close,title={Text(c?.protocol?:"Recording")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
         c?.let{r->
             if(collection=="live")SignalHistory(r){if(it==null)close() else refresh++}
-            Text(captureChannel(r)+"  ·  "+r.modulation,color=Cyan)
+            Text(captureChannel(r)+"  ·  "+r.rxLabel,color=Cyan)
             Text(captureSource(r),color=Dim,fontFamily=MeterFont,fontSize=12.sp)
             if(r.edgePreview!=null) SavedEdgePreview(r.edgePreview) else if(r.rfPeak!=null) SavedRfPeak(r.rfPeak) else {
             Text("${r.pulses.size} pulses  ·  ${r.durationUs/1000.0} ms")

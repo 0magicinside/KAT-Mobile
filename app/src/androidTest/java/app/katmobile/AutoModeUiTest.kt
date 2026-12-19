@@ -25,6 +25,9 @@ class AutoModeUiTest {
             ui.onNodeWithTag("settings-list").performScrollToNode(hasText("Save settings"))
             ui.onNodeWithText("Save settings").performClick()
             ui.waitUntil(4000) { Hub.settings.value.modulation == "AUTO" }
+            ui.onNodeWithText("Settings saved").assertIsDisplayed()
+            ui.onNodeWithText("OK").performClick()
+            ui.waitUntil(3000) { Hub.notice.value.isBlank() }
             ui.onNodeWithText("HackRF").performClick()
             ui.onNodeWithTag("rx-mode").assertTextContains("AUTO",substring=true)
         } finally {

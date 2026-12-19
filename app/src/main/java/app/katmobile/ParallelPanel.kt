@@ -115,7 +115,7 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
         }}}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             if(!view.protocols)Spacer(Modifier.weight(1f)) else if(event==null) Text("No packets",Modifier.weight(1f),color=Dim,fontSize=12.sp)
-            else Text(event.capture.modulation+" · "+event.capture.protocol+"  ›",Modifier.weight(1f).clickable{inspect(event)}.padding(vertical=6.dp),color=tint,fontWeight=FontWeight.Bold)
+            else Text(event.capture.rxLabel+" · "+event.capture.protocol+"  ›",Modifier.weight(1f).clickable{inspect(event)}.padding(vertical=6.dp),color=tint,fontWeight=FontWeight.Bold)
             if(state.trace.isNotEmpty())Text("Peak ${state.trace.max()} dBFS",color=Dim,fontSize=12.sp)
             Text("AM ${state.modes.am}  FM ${state.modes.fm}",color=tint,fontSize=12.sp)
         }
@@ -391,7 +391,7 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
                                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                                 Text("${'A'+event.index}",color=Green,fontWeight=FontWeight.Bold)
                                 Column(Modifier.weight(1f)){
-                                    Text(event.capture.modulation+" · "+event.capture.protocol+"  ×"+event.capture.repeats,fontWeight=FontWeight.Bold)
+                                    Text(event.capture.rxLabel+" · "+event.capture.protocol+"  ×"+event.capture.repeats,fontWeight=FontWeight.Bold)
                                     Text(mhzText(event.capture.heardFrequency)+" MHz",color=Dim,fontSize=12.sp)
                                 }
                                 Text(clockText(event.elapsed)+"  ›",color=Cyan)
@@ -509,7 +509,7 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
                     val hit=event.capture
                     val stored=Hub.captures.value.firstOrNull{it.id==hit.id}
                         ?: Hub.captures.value.lastOrNull{it.frequency==hit.frequency && it.source==hit.source &&
-                            it.modulation==hit.modulation && it.identity==hit.identity}
+                            it.modulation==hit.modulation && it.rxMode==hit.rxMode && it.identity==hit.identity}
                         ?: hit
                     inspected=null
                     close()
@@ -533,7 +533,7 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
     AlertDialog(onDismissRequest=dismiss,containerColor=Panel.copy(alpha=1f),
         title={Text("${'A'+event.index}  ·  ${c.protocol}",color=Green)},
         text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("${captureChannel(c)}  ·  ${c.modulation}",color=Cyan)
+            Text("${captureChannel(c)}  ·  ${c.rxLabel}",color=Cyan)
             Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(c.time)),color=Dim)
             if(c.serial.isNotBlank())Text("Serial  ${c.serial}")
             if(c.button.isNotBlank())Text("Button  ${c.button}")
@@ -696,7 +696,7 @@ private fun clockText(ms:Long)="%02d:%02d".format(Locale.US,ms/60000,ms/1000%60)
                             Text("${'A'+e.index}",color=Green,fontWeight=FontWeight.Bold)
                             Column(Modifier.weight(1f)){
                                 Text(e.capture.protocol+(if(e.capture.repeats>1)"  ×${e.capture.repeats}" else ""),fontWeight=FontWeight.Bold)
-                                Text(e.capture.modulation+"  ·  "+mhzText(e.capture.heardFrequency)+" MHz",color=Dim,fontSize=12.sp)
+                                Text(e.capture.rxLabel+"  ·  "+mhzText(e.capture.heardFrequency)+" MHz",color=Dim,fontSize=12.sp)
                             }
                             Text(clockText(e.elapsed)+" ›",color=Cyan,fontSize=12.sp)
                         }

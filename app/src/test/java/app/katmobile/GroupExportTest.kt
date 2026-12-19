@@ -8,6 +8,45 @@ import java.time.*
 import java.util.zip.*
 
 class GroupExportTest {
+    @Test fun perFrequencyGainsOnlyApplyToHop(){
+        val radio=RadioSettings(lna=32,vga=22,amp=false,frequency=433000000,hopping=true,
+            hopGains=listOf(HopGain(433000000,RxGain(16,14,true))))
+        val base=HackRfGainSnapshot(32,22,false)
+        assertEquals(HackRfGainSnapshot(16,14,true),radio.captureGain("HackRF"))
+        assertEquals(base,radio.copy(frequency=101300000).captureGain("HackRF"))
+        assertEquals(base,radio.copy(hopping=false).captureGain("HackRF"))
+        for(lane in "ABC")assertEquals(base,radio.captureGain("HackRF · channel $lane"))
+        assertNull(radio.captureGain("IQ file"))
+    }
+
+    @Test fun mixedModesStayDistinctThroughStorageAndZip(){
+        val a=Capture(rxMode="AUTO",modulation="AM",repeats=5)
+        val entries=listOf(a,a.copy(rxMode="AM"),a.copy(modulation="FM"),a.copy(rxMode=null))
+        assertTrue(a.sameReceptionAs(a.copy(),a.identity))
+        for(c in entries.drop(1)) assertFalse(a.sameReceptionAs(c,a.identity))
+        val saved=entries.map { StateFormat.gson.fromJson(StateFormat.gson.toJson(it),Capture::class.java) }
+        assertEquals(entries.map{it.rxMode},saved.map{it.rxMode})
+        assertNull("invalid".savedMode())
+        val rows=saved.mapIndexed{i,c->LibraryRow(i.toString(),c.protocol,c.time,c.frequency,1,5)}
+        val out=ByteArrayOutputStream()
+        writeSignalGroup("Unknown",rows,out,{saved[it.toInt()]})
+        ZipInputStream(out.toByteArray().inputStream()).use { zip ->
+            fun next()=run { zip.nextEntry; JsonParser.parseString(zip.readBytes().decodeToString()).asJsonObject }
+            val list=next().getAsJsonArray("captures")
+            for((i,c) in saved.withIndex()){
+                val item=list[i].asJsonObject
+                assertEquals(c.rxMode,item.get("rxMode")?.asString)
+                assertEquals(c.modulation,item["modulation"].asString)
+            }
+            val m=next()
+            assertEquals("kat-signal-group-v1",m["format"].asString)
+            assertEquals(20,m["receptions"].asInt)
+            assertEquals(2,m.getAsJsonObject("entriesByRxMode")["AUTO"].asInt)
+            assertEquals(1,m.getAsJsonObject("entriesByRxMode")["unspecified"].asInt)
+            assertEquals(3,m.getAsJsonObject("entriesByModulation")["AM"].asInt)
+        }
+    }
+
     @Test fun streamsBeyondRecentLimits(){
         val rows=(1..2001).map{LibraryRow(it.toString(),"Unknown",10000L+it,433920000L,1,2)}
         val sample=Capture(time=1234L,protocol="Unknown",repeats=2,serial="private",metadata="private",

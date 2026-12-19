@@ -80,6 +80,8 @@ internal suspend fun makeReport(ctx:Context,file:File,source:IqPreview,spec:IqSp
         try {
             next()
             line(file.name,true)
+            val mode = runCatching { file.iqMetadata().recordedMode() }.getOrNull()
+            line("Recording mode   /   " + (mode ?: "Not recorded") + "    ·    Raw IQ may contain multiple modulations.")
             line("Center "+mhzLabel(spec.center)+" MHz    ·    Target "+mhzLabel(spec.target)+" MHz    ·    "+spec.rate+" samples/s")
             line("Duration "+iqTime(source.total,spec.rate)+"    ·    Playhead "+iqTime(at,spec.rate)+"    ·    "+file.extension.uppercase())
             line("Recording modified "+DateFormat.getDateTimeInstance().format(Date(file.lastModified())))

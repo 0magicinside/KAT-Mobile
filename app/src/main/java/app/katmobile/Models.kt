@@ -65,8 +65,16 @@ data class CaptureLocation(val latitude:Double,val longitude:Double,val altitude
 /** The configured HackRF gains for the stored waveform, independent of later repeats. */
 data class HackRfGainSnapshot(val lnaDb:Int,val vgaDb:Int,val amp:Boolean)
 
-internal fun RadioSettings.captureGain(source:String):HackRfGainSnapshot? =
-    if(source==RadioKind.HACKRF.label) HackRfGainSnapshot(lna,vga,amp) else null
+internal fun RadioSettings.captureGain(source:String):HackRfGainSnapshot? {
+    // Parallel lanes share one analogue front end. HOP applies the override
+    // for the tuned frequency, before any measured carrier offset.
+    val gain=when(source){
+        RadioKind.HACKRF.label -> if(hopping) gainFor(frequency) else rxGain()
+        "HackRF · channel A", "HackRF · channel B", "HackRF · channel C" -> rxGain()
+        else -> return null
+    }
+    return HackRfGainSnapshot(gain.lna,gain.vga,gain.amp)
+}
 
 data class Capture(
     val id:String=UUID.randomUUID().toString(),val time:Long=System.currentTimeMillis(),
@@ -82,7 +90,9 @@ data class Capture(
     val recentPeakDbm:Int?=null, val rfPeak:RfPeak?=null, val edgePreview:EdgePreview?=null, val iqSampleRange:IqSampleRange?=null,
     /** Where the signal was heard: the phone's GPS when location tagging is on (Settings), or an imported file's location. Local to the save only — never sent anywhere. */
     val location:CaptureLocation?=null,
-    val rxGain:HackRfGainSnapshot?=null
+    val rxGain:HackRfGainSnapshot?=null,
+    /** Receiver choice at capture time, or analysis choice for offline IQ. Null for legacy/external entries. */
+    val rxMode:String?=null
 ){
     val durationUs get()=pulses.sumOf{it.duration_us.toLong()}
     /** The whole pulse train (from the first pulse, without the trailing gap) in 20 µs steps. */

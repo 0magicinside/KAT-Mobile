@@ -34,6 +34,7 @@ class AutoDemodulationTest {
                 for(i in data.indices step 16384) rx.process(data.copyOfRange(i,min(i+16384,data.size)))
                 rx.flush()
             }
+            seen.forEach { assertEquals(mode,it.rxMode) }
             val paths = seen.map { it.modulation }
             assertEquals(mode, if(mode=="AUTO") setOf("AM","FM") else setOf(mode), paths.toSet())
         }
@@ -65,8 +66,15 @@ class AutoDemodulationTest {
                     part(if(it % 3 == 0) 1000 else 2000,0)
                 }
             }
-            ParallelDecoder(plan,RadioSettings(modulation="AUTO",showUnknown=true)) { _,_ -> }.use { rx ->
+            val settings=RadioSettings(modulation="AUTO",showUnknown=true,lna=24,vga=16,amp=false)
+            val captures=mutableListOf<Capture>()
+            ParallelDecoder(plan,settings) { _,c -> captures.add(c) }.use { rx ->
                 rx.accept(data,data.size)
+                assertTrue(captures.isNotEmpty())
+                captures.forEach {
+                    assertEquals("AUTO",it.rxMode)
+                    assertEquals(HackRfGainSnapshot(24,16,false),it.rxGain)
+                }
                 val channels = rx.frame().channels
                 channels.forEachIndexed { lane, ch ->
                     assertEquals(ch.count, ch.modes.am + ch.modes.fm)

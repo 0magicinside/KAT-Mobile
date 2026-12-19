@@ -45,6 +45,11 @@ internal fun parseNotes(data: JsonElement?, total: Long): List<IqNote> {
     }.take(NOTE_LIMIT).sortedBy { it.start }.toList()
 }
 
+// Local recordings store the radio settings alongside the raw samples. An
+// imported stream may have no settings, and the active receiver is unrelated.
+internal fun JsonObject.recordedMode(): String? =
+    get("modulation")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.savedMode()
+
 internal fun File.iqMetadata(): JsonObject {
     val meta = File(path + ".json")
     return if (meta.exists()) JsonParser.parseString(meta.readText()).asJsonObject else JsonObject()

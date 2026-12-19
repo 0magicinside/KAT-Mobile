@@ -43,10 +43,10 @@ internal fun DemodulationButton(mode: String, enabled: Boolean, select: (String)
 }
 
 @Composable
-internal fun ModulationBadge(mode: String) {
+internal fun ModulationBadge(mode: String, selected: String? = null) {
     val color = if (mode == "AM") Green else Cyan
     Surface(color = color.copy(alpha = .12f), shape = RoundedCornerShape(6.dp)) {
-        Text(mode, Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        Text(pathLabel(selected,mode), Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }

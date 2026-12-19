@@ -648,7 +648,7 @@ class MainActivity:ComponentActivity(){
         // A notice, not a crash: restore refuses while reception or an IQ analysis runs.
         try{Hub.restore(sessionImport!!);Hub.notice.value="Import complete"}catch(e:Exception){Hub.notice.value=e.message?:"The session was not imported"};sessionImport=null}){Text("Import")}},dismissButton={TextButton(onClick={sessionImport=null}){Text("Cancel")}})
     if(selected!=null){val c=captures.firstOrNull{it.id==selected?.id}?:selected!!;AlertDialog(onDismissRequest={selected=null},title={Text("Signal details",fontFamily=MeterFont)},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("${captureChannel(c)} · ${c.modulation}\n${c.protocol} · ${captureSource(c)}",color=Cyan)
+        Text("${captureChannel(c)} · ${c.rxLabel}\n${c.protocol} · ${captureSource(c)}",color=Cyan)
         SignalHistory(c){selected=it}
         Text("Received: ${dateTime(c.time)}",color=Dim,fontSize=12.sp)
         if(c.pairedLampPreview()!=null){
@@ -1135,7 +1135,7 @@ internal fun captureChannel(c:Capture):String{
             CommandName(c)
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(c.protocol,Modifier.weight(1f),color=signalColor(c.protocol),fontSize=21.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
-                if(c.modulation=="AM" || c.modulation=="FM") ModulationBadge(c.modulation)
+                if(c.modulation=="AM" || c.modulation=="FM") ModulationBadge(c.modulation,c.rxMode)
             }
             c.recentPeakDbm?.let { Text("Recent RF peak  $it dBm",color=Cyan,fontFamily=MeterFont,fontSize=12.sp) }
             Text("${captureChannel(c)} · ${time(c.time)}",color=Cyan,fontFamily=MeterFont,fontSize=12.sp)
@@ -1187,7 +1187,7 @@ internal fun captureChannel(c:Capture):String{
                 Icon(Icons.Outlined.ChevronRight,null,tint=Dim,modifier=Modifier.size(18.dp))
             }
             CommandName(c)
-            Text("${captureChannel(c)} · ${c.modulation} · ${c.pulses.size} pulses",color=Cyan,fontFamily=MeterFont,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text("${captureChannel(c)} · ${c.rxLabel} · ${c.pulses.size} pulses",color=Cyan,fontFamily=MeterFont,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             Text("${captureSource(c)} · ${"%.1f".format(c.durationUs/1000.0)} ms · ×${c.repeats}",color=Dim,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }

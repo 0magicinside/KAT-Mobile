@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.*
 import java.util.Locale
 
 /** Only compact counts are retained. No second copy of the IQ or captured payloads. */
-internal data class SignalMeasurement(val frequency:Long,val modulation:String,val pulses:Int,val duration:Long)
+internal data class SignalMeasurement(val frequency:Long,val modulation:String,val pulses:Int,val duration:Long,val rxMode:String?=null)
 internal data class AnalysisResult(val name:String,val bytes:Long,val rate:Int,val frequency:Long,val counts:Map<String,Int>,val measurements:Map<String,SignalMeasurement>?=null,val collection:String?=null,val timed:Boolean=false,val samplePairs:Long?=null) {
     val durationSeconds get()=(samplePairs ?: (bytes/2)).toDouble()/rate
 }
@@ -61,7 +61,7 @@ internal object AnalysisHistory {
             result.counts.toList().sortedByDescending{it.second}.forEach{(name,count)->
                 TextButton(onClick={if(collection!=null)browse=name else expanded=if(expanded==name)null else name}){Text("$name   ×$count",color=signalColor(name))}
                 if(expanded==name)result.measurements?.get(name)?.let{m->
-                    Text(String.format(Locale.US,"Last detection · %.3f MHz · %s\n%d pulses · %.2f ms",m.frequency/1e6,m.modulation,m.pulses,m.duration/1000.0),color=Dim,fontSize=12.sp)
+                    Text(String.format(Locale.US,"Last detection · %.3f MHz · %s\n%d pulses · %.2f ms",m.frequency/1e6,pathLabel(m.rxMode,m.modulation),m.pulses,m.duration/1000.0),color=Dim,fontSize=12.sp)
                 }
                 Spacer(Modifier.fillMaxWidth(count.toFloat()/peak).height(4.dp).background(signalColor(name)))
             }
