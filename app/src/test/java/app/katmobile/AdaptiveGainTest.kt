@@ -8,17 +8,27 @@ class AdaptiveGainTest {
 
     @Test fun overloadBacksOffAndRetriesAmpAtLowerGain() {
         val tuner = AdaptiveGain()
-        assertEquals(LabGain(40, 62, true), tuner.gain)
-        tuner.listen(1, pulse.copy(clipped = true))
+        // Never opens with AMP: the strongest pair is measured without it first.
         assertEquals(LabGain(40, 62), tuner.gain)
-        tuner.observe(pulse.copy(peak = 125), SignalMode.BURST)
+        tuner.listen(1, pulse.copy(clipped = true))
         assertEquals(LabGain(40, 50), tuner.gain)
-        assertNull(tuner.best)
-        repeat(2) { tuner.observe(pulse.copy(peak = 12), SignalMode.BURST) }
-        assertEquals(LabGain(40, 50, true), tuner.gain)
-        tuner.listen(1, pulse.copy(peak = 125))
+        tuner.observe(pulse.copy(peak = 125), SignalMode.BURST)
         assertEquals(LabGain(40, 38), tuner.gain)
-        assertEquals(LabGain(40, 50), tuner.best!!.gain)
+        assertNull(tuner.best)
+        // Headroom without AMP: the same pair is tried with it.
+        repeat(2) { tuner.observe(pulse.copy(peak = 12), SignalMode.BURST) }
+        assertEquals(LabGain(40, 38, true), tuner.gain)
+        tuner.listen(1, pulse.copy(peak = 125))
+        assertEquals(LabGain(40, 28), tuner.gain)
+        assertEquals(LabGain(40, 38), tuner.best!!.gain)
+    }
+
+    @Test fun ampIsNeverTriedWithoutHeadroom() {
+        val tuner = AdaptiveGain()
+        repeat(56) {
+            assertFalse("AMP at ${tuner.gain} without headroom", tuner.gain.amp)
+            tuner.observe(pulse.copy(peak = 42), SignalMode.BURST)
+        }
     }
 
     @Test fun followsChangesWhileHistoryRemainsBounded() {
@@ -73,12 +83,18 @@ class AdaptiveGainTest {
         assertTrue(tiny.copy(clipped = true).actionable)
         val tuner = AdaptiveGain()
         repeat(22) { tuner.observe(pulse, SignalMode.BURST) }
-        assertEquals(LabGain(16, 8), tuner.gain)
+        // Eleven pairs down; a peak of 42 leaves no headroom for AMP, so none was tried.
+        assertEquals(LabGain(8, 8), tuner.gain)
+        val visited = mutableListOf<LabGain>()
         repeat(8) {
             repeat(12) { window -> tuner.listen(window + 1, tiny) }
+            visited += tuner.gain
         }
+        // Every silent 12-window step moves on (weak bursts never hold one); a tiny peak leaves
+        // headroom, so each low pair is also tried with AMP; the search turns at the bottom.
+        assertEquals(listOf(LabGain(8, 8, true), LabGain(8, 0), LabGain(8, 0, true), LabGain(0, 0),
+            LabGain(0, 0, true), LabGain(8, 0), LabGain(8, 0, true), LabGain(8, 8)), visited)
         assertTrue(tuner.state.startsWith("Up"))
-        assertEquals(LabGain(8, 0), tuner.gain)
     }
 
     @Test fun repeatedButtonAndTrace() {
