@@ -1327,12 +1327,13 @@ internal fun captureChannel(c:Capture):String{
         if(matches("RTL-SDR (RX ONLY) gain ppm bias tee rate"))item{Frame("RTL-SDR (RX ONLY)",Modifier.testTag("rtlsdr-settings")){
             Choice("RTL-SDR sample rate",edit.rtlSampleRate.toString(),RtlSdrUsb.SAMPLE_RATES.map{it.toString()},!running){edit=edit.copy(rtlSampleRate=it.toInt())}
             Toggle("Auto tuner gain (AGC)",edit.rtlAutoGain,!running){edit=edit.copy(rtlAutoGain=it)}
-            Choice("Manual tuner gain",RtlSdrUsb.gainLabel(false,edit.rtlGainTenthsDb),RtlSdrUsb.R82XX_GAINS_TENTHS_DB.map{RtlSdrUsb.gainLabel(false,it)},!running&&!edit.rtlAutoGain){label->
-                RtlSdrUsb.R82XX_GAINS_TENTHS_DB.firstOrNull{RtlSdrUsb.gainLabel(false,it)==label}?.let{edit=edit.copy(rtlGainTenthsDb=it)}
+            val rtlTunerGains=RtlSdrUsb.gainsFor(Hub.status.collectAsState().value.firmware)
+            Choice("Manual tuner gain",RtlSdrUsb.gainLabel(false,edit.rtlGainTenthsDb),rtlTunerGains.map{RtlSdrUsb.gainLabel(false,it)},!running&&!edit.rtlAutoGain){label->
+                rtlTunerGains.firstOrNull{RtlSdrUsb.gainLabel(false,it)==label}?.let{edit=edit.copy(rtlGainTenthsDb=it)}
             }
             NumberField("Frequency correction (PPM)",edit.rtlPpm,!running){edit=edit.copy(rtlPpm=it)}
             Toggle("Bias-Tee (~4.5 V DC)",edit.rtlBiasTee,!running){edit=edit.copy(rtlBiasTee=it)}
-            Text("Direct USB OTG for RTL2832U dongles with R820T / R820T2 / R828D tuners (including RTL-SDR Blog V3/V4). Keep Bias-Tee OFF unless powering an active LNA/antenna; DC-shorted antennas may damage the dongle.",color=Dim,fontSize=11.sp)
+            Text("Direct USB OTG for RTL2832U dongles with R820T / R820T2 / R828D or Elonics E4000 tuners (including RTL-SDR Blog V3/V4). Manual gain steps above match whichever tuner was last opened this session; reconnect the dongle once if they look wrong. Keep Bias-Tee OFF unless powering an active LNA/antenna; DC-shorted antennas may damage the dongle.",color=Dim,fontSize=11.sp)
         }}
         if(matches("FLIPPER ZERO updates auto export file name prefix date time test compare folder receptions external probe unknown protocols USB Bluetooth spectrum display scale peak sensitivity gain pulses RSSI recording background screen locked notify notification vibration modulation preset AM FM FSK F4 Ford Jaguar"))item{Frame("FLIPPER ZERO",Modifier.testTag("flipper-settings")){
             Toggle("Check for Flipper updates automatically",autoFap,true,setAutoFap)

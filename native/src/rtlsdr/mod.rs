@@ -3,8 +3,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Embedded MPL-2.0 RTL-SDR control driver (RTL2832U + Rafael Micro R820T/R820T2/R828D,
-//! including RTL-SDR Blog V3/V4), adapted from desktop KAT's `rtl-sdr-rs` to operate over
-//! Android's USB Host API (`UsbDeviceConnection.controlTransfer`) without libusb.
+//! including RTL-SDR Blog V3/V4, plus Elonics E4000 for original/V1-style dongles), adapted
+//! from desktop KAT's `rtl-sdr-rs` to operate over Android's USB Host API
+//! (`UsbDeviceConnection.controlTransfer`) without libusb.
 
 pub mod device;
 pub mod error;

@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+pub mod e4k;
 pub mod r82xx;
 
 use super::device::{Device, BLOCK_SYS, GPD, GPO, GPOE};

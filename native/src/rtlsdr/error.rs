@@ -30,7 +30,7 @@ impl fmt::Display for RtlsdrError {
             RtlsdrError::Timeout => f.write_str("USB transfer timed out"),
             RtlsdrError::RtlsdrErr(err) => f.write_str(err),
             RtlsdrError::UnknownTuner => {
-                f.write_str("No supported tuner found (R820T, R820T2, or R828D required)")
+                f.write_str("No supported tuner found (R820T, R820T2, R828D, or E4000 required)")
             }
         }
     }
