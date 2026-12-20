@@ -1050,7 +1050,7 @@ class MainActivity:ComponentActivity(){
                     else -> Unit
                 }
             }
-            1->Column(Modifier.fillMaxSize()){
+            1->SignalBrowser(controls = {
                 if(status.running||offline)Text(if(status.running)"● RX active · history updates automatically"else"● IQ analysis · history updates automatically",color=Green,fontSize=12.sp,modifier=Modifier.padding(bottom=8.dp))
                 protocolFilter?.let { name ->
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
@@ -1059,7 +1059,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(protocolFilter?:"Signals",fontSize=23.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f));IconButton(onClick={Hub.undo()}){Icon(Icons.Outlined.Undo,"Undo deletion")};IconButton(onClick={clear=true},enabled=captures.isNotEmpty()){Icon(Icons.Outlined.DeleteSweep,"Clear history")}}
-                Row{TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running&&!offline){Text("Import signal or IQ")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures.filter { it.edgePreview==null })).toByteArray();exportWhat="session";export.launch("KAT-session.json")}){Text("Export recent session")}}
+                Row(Modifier.horizontalScroll(rememberScrollState())){TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running&&!offline){Text("Import signal or IQ")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures.filter { it.edgePreview==null })).toByteArray();exportWhat="session";export.launch("KAT-session.json")}){Text("Export recent session")}}
                 if(protocolFilter==null){
                     OutlinedTextField(protocolSearch,{protocolSearch=it},label={Text("Search protocols")},leadingIcon={Icon(Icons.Outlined.Search,null)},trailingIcon={if(protocolSearch.isNotEmpty())IconButton(onClick={protocolSearch=""}){Icon(Icons.Outlined.Close,"Clear search")}},singleLine=true,modifier=Modifier.fillMaxWidth().padding(bottom=12.dp))
                 }
@@ -1068,11 +1068,11 @@ class MainActivity:ComponentActivity(){
                     TextButton(onClick={comparing=!comparing;firstId=null}){Text(if(comparing)"Cancel" else "Compare")}
                 }
                 if(comparing)Text(if(firstId==null)"Select recording A" else "Select a different recording for B",color=Cyan)
+            }) {
                 LibraryList("live",protocolSearch.trim(),protocolFilter,look.groups&&protocolFilter==null&&!comparing,look.signals,::openProtocol,{id->
                     if(comparing){if(firstId==null)firstId=id else if(firstId!=id)secondId=id}
                     else{val live=captures.firstOrNull{it.id==id};if(live!=null)selected=live else archivedId=id}
                 },kind)
-
             }
             2->Archive(status, { playerPath = it }, {gallery=true}) { file, share -> shareRecording = share; recordingSheet = file.path }
             4->AboutPage{updateCheck++}
@@ -1175,6 +1175,7 @@ internal fun captureChannel(c:Capture):String{
                 Surface(color=Green.copy(alpha=.12f),shape=RoundedCornerShape(7.dp)){Text("×"+group.hits,color=Green,fontFamily=MeterFont,fontWeight=FontWeight.Bold,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp,vertical=3.dp))}
             }
             Text(group.protocol,color=signalColor(group.protocol),fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(group.paths.isNotBlank())Text(group.paths,color=Cyan,fontSize=11.sp)
             Text("${recordCount(group.count)} · ${time(group.heard)}",color=Dim,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }

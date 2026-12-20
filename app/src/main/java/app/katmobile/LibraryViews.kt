@@ -24,6 +24,33 @@ import java.util.Date
 import java.text.SimpleDateFormat
 import java.util.Locale
 
+/** Keep the same composition (including an open export picker) across resizes.
+ * Short windows need independent scrolling for filters and results. */
+@Composable internal fun SignalBrowser(controls: @Composable () -> Unit, results: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(
+        modifier = Modifier.fillMaxSize(),
+        content = {
+            Column(Modifier.verticalScroll(rememberScrollState())) { controls() }
+            Box { results() }
+        }
+    ) { children, bounds ->
+        val width = bounds.maxWidth
+        val height = bounds.maxHeight
+        val sideBySide = width >= 600.dp.roundToPx() && width > height
+        val gap = if (sideBySide) 16.dp.roundToPx() else 0
+        val controlWidth = if (sideBySide) minOf(width / 2, 360.dp.roundToPx()) else width
+        val limit = if (sideBySide) height else height * 3 / 5
+        val panel = children[0].measure(Constraints(controlWidth, controlWidth, 0, limit))
+        val x = if (sideBySide) controlWidth + gap else 0
+        val y = if (sideBySide) 0 else panel.height
+        val list = children[1].measure(Constraints.fixed(width - x, height - y))
+        layout(width, height) {
+            panel.placeRelative(0, 0)
+            list.placeRelative(x, y)
+        }
+    }
+}
+
 @Composable internal fun LibraryList(collection:String,search:String,protocol:String?,group:Boolean,limit:Int,openGroup:(String)->Unit,openRecord:(String)->Unit,kind:String="All",elapsed:Boolean=false){
     key(collection,search,protocol,group,limit,kind){LibraryPage(collection,search,protocol,group,limit,openGroup,openRecord,kind,elapsed)}
 }
