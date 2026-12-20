@@ -476,6 +476,12 @@ class RadioService:Service() {
                     addProperty("center_frequency",center);addProperty("target_frequency",lastFrequency)
                     addProperty("sample_rate",rate);addProperty("input_offset_hz",lastFrequency-center)
                     addProperty("iq_format",iq.label);addProperty("start_ms",started)
+                    addProperty("recording_receiver", if (activeIqFormat == IqFormat.CU8) "RTL-SDR" else "HackRF")
+                    if (activeIqFormat == IqFormat.CS8) Hub.status.value.appliedRxGain?.let { gain ->
+                        addProperty("initial_lna",gain.lna)
+                        addProperty("initial_vga",gain.vga)
+                        addProperty("initial_amp",gain.amp)
+                    }
                 }
                 sidecar.writeText(StateFormat.gson.toJson(metadata))
                 recorded=0;recordFile=file;recording=file.outputStream().buffered(256*1024)

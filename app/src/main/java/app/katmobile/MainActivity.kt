@@ -677,6 +677,7 @@ class MainActivity:ComponentActivity(){
         Text(groups.joinToString("\n"){"${it.key} µs  × ${it.value}"},fontFamily=MeterFont,fontSize=12.sp)
         Text("KAT FOB and RAW SUB preserve all saved pulses. The pulse count describes this capture; repeats are never added artificially.",color=Dim,fontSize=11.sp)
         }
+        ResearchButton(capture=c)
         if(c.edgePreview==null) Row{TextButton(onClick={exportCapture(c,"fob")},enabled=c.pulses.isNotEmpty()){Text("KAT FOB")};TextButton(onClick={exportCapture(c,"sub")},enabled=c.pulses.isNotEmpty()){Text("RAW SUB")};TextButton(onClick={exportCapture(c,"json")}){Text("JSON")}}
     }},dismissButton={TextButton(onClick={Hub.delete(setOf(c.id));selected=null}){Text("Delete signal",color=MaterialTheme.colorScheme.error)}},confirmButton={TextButton(onClick={selected=null}){Text("Close")}})}
     var gallery by rememberSaveable { mutableStateOf(false) }
@@ -1456,6 +1457,7 @@ internal fun captureChannel(c:Capture):String{
         }}
         item{Frame("SIGNALS / EXPORT GUIDE"){ GroupExportGuide() }}
         item { Frame("HACKRF / DUAL & TRIPLE RX") { ParallelGuide() } }
+        item { Frame("RESEARCH ASSISTANT") { ResearchGuide() } }
         item { Frame("RF LAB / HACKRF") { LabHelp() } }
         item{Frame("FLIPPER DUAL RX"){
             Text("Use the internal CC1101 and an external module together over Bluetooth. KAT Pocket Remote listens on one frequency with the AM preset on one radio and the FM preset on the other (the Flipper tab; 0.14 takes any preset, 0.13 AM650 and FM238), and KAT's decoders read both.")
@@ -1743,6 +1745,8 @@ internal fun captureChannel(c:Capture):String{
                 Text("IQ archive",fontSize=28.sp,fontWeight=FontWeight.Bold)
                 Text(formats,color=Dim,fontSize=12.sp)
             } else VaultHeading("IQ archive",formats,Icons.Outlined.FolderOpen)
+            DoctorActivity()
+            ResearchButton()
             TextButton(onClick=openGallery) { Text("Snapshot gallery") }
             Row{TextButton(onClick={refresh++}){Text("Refresh")};TextButton(onClick={if(offline)Hub.cancelAnalysis()else iqImport.launch(arrayOf("*/*"))},enabled=!status.running){Text(if(offline)"Cancel analysis"else"Analyze IQ file")}}}
         if(status.radioKind!=RadioKind.FLIPPER)item{RecordingBudget(if(status.running)status.activeSampleRate else settings.sampleRate,settings.recordingQuotaMb,status.recordingBytes,status.recording,settings.iqRecordingFormat)}
@@ -1752,6 +1756,7 @@ internal fun captureChannel(c:Capture):String{
             val saved=remember(file.path,historyRevision,refresh){AnalysisHistory.read(context,fileUri)}
             Frame(file.name,Modifier.testTag("archive-file-"+file.name)){Text(size(file.length()),color=Dim)
             OutlinedButton(onClick={openPlayer(file.path)}, enabled=file.name!=status.recording && !offline && !status.running){ Text("Player") }
+            ResearchButton(file=file,enabled=file.name!=status.recording && !offline)
             if(saved!=null)OutlinedButton(onClick={reportKey=fileUri.toString()}){Text("View analysis")}
             Row{TextButton(onClick={runCatching{Hub.analyze(context,android.net.Uri.fromFile(file))}.onFailure{Hub.notice.value=it.message.orEmpty()}},enabled=!status.running&&!offline&&file.name!=status.recording){Text("Analyze")};TextButton(onClick={openRecording(file,false)},enabled=file.name!=status.recording){Text("Export")};TextButton(onClick={openRecording(file,true)},enabled=file.name!=status.recording){Text("Share")};TextButton(onClick={pendingDelete=file.path},enabled=!offline&&file.name!=status.recording){Text("Delete",color=MaterialTheme.colorScheme.error)}}}}
         item{ActivityLog()}

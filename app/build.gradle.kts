@@ -127,16 +127,17 @@ for (abi in katAbis) {
         doFirst { environment("CARGO_TARGET_${target.uppercase().replace('-', '_')}_LINKER", ndkClang().absolutePath) }
     }
     val firSource = file("src/main/cpp/parallel_rx.c")
+    val statsSource = file("src/main/cpp/recording_stats.c")
     val firLibrary = layout.buildDirectory.file("parallelRx/$abi/libkat_fir.so")
     val firBuild = tasks.register<Exec>("buildParallelRx$name") {
-        inputs.file(firSource)
+        inputs.files(firSource, statsSource)
         inputs.property("ndkVersion", android.ndkVersion.orEmpty())
         outputs.file(firLibrary)
         doFirst {
             val out = firLibrary.get().asFile
             out.parentFile.mkdirs()
             commandLine(ndkClang(), "--target=${target}26", "-std=gnu11", "-O3", "-fPIC",
-                "-shared", firSource, "-lm", "-Wl,-z,max-page-size=16384", "-o", out)
+                "-shared", firSource, statsSource, "-lm", "-Wl,-z,max-page-size=16384", "-o", out)
         }
     }
     copyKat.configure {

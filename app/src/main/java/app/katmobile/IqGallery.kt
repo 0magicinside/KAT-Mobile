@@ -1,6 +1,10 @@
 package app.katmobile
 
 import android.graphics.Bitmap
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.ui.platform.testTag
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,26 +74,45 @@ import java.text.DateFormat
             withContext(Dispatchers.IO) { requireNotNull(ctx.contentResolver.openOutputStream(uri,"wt")).use(action) }
         }
     }
-    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        Button(enabled=!busy,onClick={pending=write; picker.launch(name)}) {Text("Export "+name.substringAfterLast('.').uppercase())}
-        OutlinedButton(enabled=!busy,onClick={
-            run {
-                val file=withContext(Dispatchers.IO) {
-                    val dir=File(ctx.cacheDir,"iq-share").apply { mkdirs() }
-                    dir.listFiles()?.filter { it.name.startsWith("studio-") && System.currentTimeMillis()-it.lastModified()>86400000L }
-                        ?.forEach { it.delete() }
-                    File.createTempFile("studio-","-"+name,dir).also { it.outputStream().buffered().use(write) }
-                }
-                val uri=FileProvider.getUriForFile(ctx,ctx.packageName+".iqfiles",file)
-                val intent=Intent(Intent.ACTION_SEND).apply {
-                    type=mime
-                    putExtra(Intent.EXTRA_STREAM,uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                ctx.startActivity(Intent.createChooser(intent,"Share "+name))
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable fun Actions() {
+        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),
+            verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Button(enabled=!busy,onClick={pending=write; picker.launch(name)},
+                modifier=Modifier.weight(1f).testTag("studio-export"),shape=MaterialTheme.shapes.medium,
+                contentPadding=PaddingValues(horizontal=12.dp,vertical=12.dp)) {
+                Icon(Icons.Outlined.FileDownload,null,Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Export "+name.substringAfterLast('.').uppercase())
             }
-        }) {Text("Share")}
-        if(busy) CircularProgressIndicator(Modifier.size(18.dp)) else Text(status,color=Dim,fontSize=12.sp)
+            OutlinedButton(enabled=!busy,modifier=Modifier.weight(1f).testTag("studio-share"),
+                shape=MaterialTheme.shapes.medium,contentPadding=PaddingValues(horizontal=12.dp,vertical=12.dp),onClick={
+                run {
+                    val file=withContext(Dispatchers.IO) {
+                        val dir=File(ctx.cacheDir,"iq-share").apply { mkdirs() }
+                        dir.listFiles()?.filter { it.name.startsWith("studio-") && System.currentTimeMillis()-it.lastModified()>86400000L }
+                            ?.forEach { it.delete() }
+                        File.createTempFile("studio-","-"+name,dir).also { it.outputStream().buffered().use(write) }
+                    }
+                    val uri=FileProvider.getUriForFile(ctx,ctx.packageName+".iqfiles",file)
+                    val intent=Intent(Intent.ACTION_SEND).apply {
+                        type=mime
+                        putExtra(Intent.EXTRA_STREAM,uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    ctx.startActivity(Intent.createChooser(intent,"Share "+name))
+                }
+            }) {
+                Icon(Icons.Outlined.Share,null,Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Share")
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Actions()
+        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if(status.isNotEmpty()) Text(status,color=Dim,fontSize=12.sp)
     }
 }
 

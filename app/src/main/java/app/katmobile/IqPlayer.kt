@@ -222,6 +222,7 @@ private fun IqFrame.image(colors: IntArray): ImageBitmap {
         }
     }
     BackHandler { if(!busy && !export) close() }
+    if (page=="doctor") ResearchDialog(file=file,close={page=""})
     when(page) {
         "help" -> { PlayerHelp {page=""};return }
         "settings" -> { PlayerSettings(options,::setOptions) {page=""};return }
@@ -263,6 +264,7 @@ private fun IqFrame.image(colors: IntArray): ImageBitmap {
                     }
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
                         fun action(block:()->Unit) {menu=false;playing=false;block()}
+                        DropdownMenuItem({Text("Recording Doctor")},{action {page="doctor"}})
                         DropdownMenuItem({Text("Snapshot")},{action {page="snapshot"}})
                         DropdownMenuItem({Text("Gallery")},{action {page="gallery"}})
                         DropdownMenuItem({Text("A/B range")},{action {page="range"}})
