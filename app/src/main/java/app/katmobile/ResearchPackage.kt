@@ -107,13 +107,22 @@ internal fun ResearchCase.pdf(d: ResearchDraft, stream: OutputStream, standalone
     } finally { pdf.close() }
 }
 
+// The .part files this process is writing. Any other one was left by a process that died
+// mid-build: nothing lists or deletes it, and with the original IQ it can be gigabytes.
+private val building = mutableSetOf<String>()
+
 internal suspend fun ResearchCase.save(root: File, d: ResearchDraft, progress: (Float)->Unit): File {
     check(root.isDirectory || root.mkdirs())
     val attachments = files(d)
     val size = attachments.values.sumOf { it.length() }
-    check(root.usableSpace > size+8L*1024*1024)
+    val temp = synchronized(building) {
+        root.listFiles().orEmpty().filter { it.name.startsWith("building-") && it.name.endsWith(".part") &&
+            it.name !in building }.forEach { it.delete() }
+        // Keep Android's own low-storage reserve (5 % of the volume, at most 500 MB) free.
+        check(root.usableSpace > size + minOf(500L shl 20, root.totalSpace/20) + (8L shl 20))
+        File.createTempFile("building-", ".part", root).also { building += it.name }
+    }
     val context = currentCoroutineContext()
-    val temp = File.createTempFile("building-", ".part", root)
     try {
         ZipOutputStream(temp.outputStream().buffered()).use { zip ->
             fun entry(name: String, body: ()->Unit) {
@@ -171,7 +180,10 @@ internal suspend fun ResearchCase.save(root: File, d: ResearchDraft, progress: (
         val out = File(root,"$name-${System.currentTimeMillis()}.zip")
         Files.move(temp.toPath(),out.toPath())
         return out
-    } finally { temp.delete() }
+    } finally {
+        temp.delete()
+        synchronized(building) { building -= temp.name }
+    }
 }
 
 internal fun inspectPackage(file: File): String = ZipFile(file).use { zip ->

@@ -24,11 +24,6 @@ internal data class Inspection(
     fun summary() = checks.joinToString("\n") { "${it.label} · ${it.value}" }
 }
 
-// The capture model before #27 has no saved mode. A real Capture.rxMode
-// member takes precedence over this fallback when the two changes are merged.
-@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
-private val Capture.rxMode: String? get() = null
-
 // Only aggregate statistics leave the signal detail sheet. Never copy a capture,
 // free-form source name, device identifiers or the ordered pulse train.
 internal fun inspectSignal(c: Capture): Inspection {
@@ -70,7 +65,7 @@ internal fun inspectSignal(c: Capture): Inspection {
             put("Offset (Hz)",String.format(Locale.US,"%+.1f",offset))
             put("Estimated (Hz)",kotlin.math.round(c.frequency+offset).toLong().toString())
         }
-        put("RX mode",c.rxMode?.takeIf { it in listOf("AM","FM","AUTO") } ?: "Unknown")
+        put("RX mode",c.rxMode.savedMode() ?: "Unknown")
         put("Modulation",c.modulation.takeIf { it in listOf("AM","FM","ASK","FSK","OOK") } ?: "Unknown")
         c.rxGain?.let {
             put("LNA (dB)",it.lnaDb.toString())
@@ -128,7 +123,7 @@ internal fun inspectIq(file: File, deep: Boolean, native: Boolean = true, progre
     if (field("iq_format")?.let { IqFormat.fromName("a.$it") != format } == true) conflict = true
     val source = field("recording_receiver")?.takeIf { it in listOf("HackRF","RTL-SDR") }
     receiver["Receiver"] = source ?: "Unknown"
-    field("modulation")?.takeIf { it in listOf("AM","FM","AUTO") }?.let { receiver["RX mode"] = it }
+    meta?.recordedMode()?.let { receiver["RX mode"] = it }
     if (source == "HackRF") {
         field("initial_lna")?.toIntOrNull()?.let { receiver["Initial LNA (dB)"] = "$it" }
         field("initial_vga")?.toIntOrNull()?.let { receiver["Initial VGA (dB)"] = "$it" }

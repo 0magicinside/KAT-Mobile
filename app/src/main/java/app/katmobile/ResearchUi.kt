@@ -18,6 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -139,7 +141,9 @@ private data class WorkMeter(val operation: String="", val amount: Long=0, val f
 }
 
 @Composable internal fun ResearchButton(file: File?=null, capture: Capture?=null, enabled: Boolean=true) {
-    var open by remember(file,capture?.id) { mutableStateOf(false) }
+    // Saveable: a recreation (dark mode, split screen, the process ending behind a file picker)
+    // must bring the report back, with what was typed and the picker's result.
+    var open by rememberSaveable(file?.path,capture?.id) { mutableStateOf(false) }
     val icon = when {
         file!=null -> Icons.Outlined.GraphicEq
         capture!=null -> Icons.Outlined.Sensors
@@ -214,7 +218,8 @@ private class DoctorRun(val input: File, val deep: Boolean, val gallery: ShotSto
 
 @Composable internal fun DoctorActivity() {
     val run=ActiveDoctor.active ?: return
-    var open by remember(run) { mutableStateOf(false) }
+    // Keyed on the file, not the run: scanning again from the open result replaces the run.
+    var open by rememberSaveable(run.input.path) { mutableStateOf(false) }
     Frame("RECORDING DOCTOR") {
         Text(run.input.name,color=Dim,fontSize=12.sp)
         if (run.running) LinearProgressIndicator(progress={run.meter.fraction},modifier=Modifier.fillMaxWidth())
@@ -230,11 +235,14 @@ private class DoctorRun(val input: File, val deep: Boolean, val gallery: ShotSto
     if (open) ResearchDialog(file=run.input,close={open=false})
 }
 
+private val draftSaver = Saver<ResearchDraft,String>({ StateFormat.gson.toJson(it) },
+    { StateFormat.gson.fromJson(it,ResearchDraft::class.java) })
+
 @Composable internal fun ResearchDialog(file: File?=null, capture: Capture?=null, attach: ((String)->Unit)?=null, close: ()->Unit) {
     val ctx = LocalContext.current
     val root = File(ctx.filesDir,"research")
     val scope = rememberCoroutineScope()
-    var page by remember { mutableStateOf(if (file==null && capture==null) "library" else "scan") }
+    var page by rememberSaveable { mutableStateOf(if (file==null && capture==null) "library" else "scan") }
     val active=ActiveDoctor.active
     val run=active?.takeIf { file==it.input }
     val data=remember(capture) { capture?.let { ResearchCase(inspectSignal(it)) } } ?: run?.result
@@ -242,7 +250,7 @@ private class DoctorRun(val input: File, val deep: Boolean, val gallery: ShotSto
     var meter by remember { mutableStateOf(WorkMeter()) }
 
     var error by remember { mutableStateOf("") }
-    var draft by remember { mutableStateOf(ResearchDraft()) }
+    var draft by rememberSaveable(stateSaver=draftSaver) { mutableStateOf(ResearchDraft()) }
     var created by remember { mutableStateOf<File?>(null) }
     val busy = job!=null
     fun task(title: String, amount: Long, block: suspend ((Float)->Unit)->Unit) {
@@ -452,9 +460,9 @@ private class DoctorRun(val input: File, val deep: Boolean, val gallery: ShotSto
     var rename by remember { mutableStateOf<File?>(null) }
     var remove by remember { mutableStateOf<List<File>>(emptyList()) }
     val files=remember(revision) { root.listFiles().orEmpty().filter { it.isFile && it.extension=="zip" }.sortedByDescending { it.lastModified() } }
-    var pending by remember { mutableStateOf<File?>(null) }
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        val src=pending
+        val src=pending?.let(::File)
         pending=null
         if (uri!=null && src!=null) scope.launch {
             message=try {
@@ -462,7 +470,13 @@ private class DoctorRun(val input: File, val deep: Boolean, val gallery: ShotSto
                     requireNotNull(ctx.contentResolver.openOutputStream(uri)).use { out -> src.inputStream().use { it.copyTo(out) } }
                 }
                 "Exported"
-            } catch (_: Exception) { "Export failed. Check destination." }
+            } catch (_: Exception) {
+                // Leave no empty or partial copy behind.
+                withContext(NonCancellable+Dispatchers.IO) {
+                    runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver,uri) }
+                }
+                "Export failed. Check destination."
+            }
         }
     }
     LazyColumn(Modifier.testTag("research-library"),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=24.dp)) {
@@ -501,7 +515,7 @@ private class DoctorRun(val input: File, val deep: Boolean, val gallery: ShotSto
                             Button({attach(summary)},Modifier.fillMaxWidth()){Text("Add checks to draft")}
                         } else Text("No checks available")
                     }
-                    Button({pending=f; export.launch(f.name)},Modifier.fillMaxWidth()){Text("Export ZIP")}
+                    Button({pending=f.path; export.launch(f.name)},Modifier.fillMaxWidth()){Text("Export ZIP")}
                     OutlinedButton({
                         runCatching {
                             val uri=FileProvider.getUriForFile(ctx,ctx.packageName+".iqfiles",f)

@@ -210,4 +210,29 @@ class ResearchAssistantTest {
             click("Create research package")
         } finally { f.delete() }
     }
+
+    // A process that died mid-build leaves a building-*.part nothing lists; the next save removes it.
+    @Test fun saveRemovesPartsLeftByADeadProcess() {
+        val root=java.nio.file.Files.createTempDirectory(ctx.cacheDir.toPath(),"stale-test").toFile()
+        try {
+            val stale=File(root,"building-123.part").apply { writeBytes(ByteArray(4096)) }
+            val item=ResearchCase(inspectSignal(Capture(modulation="AM",pulses=listOf(Pulse(true,300),Pulse(false,800)))))
+            val out=runBlocking(kotlinx.coroutines.Dispatchers.IO) { item.save(root,ResearchDraft()) {} }
+            assertFalse(stale.exists())
+            assertEquals(listOf(out.name),root.list().orEmpty().toList())
+            ZipFile(out).use { assertNotNull(it.getEntry("report.pdf")) }
+        } finally { root.deleteRecursively() }
+    }
+
+    // Dark mode, split screen or the process ending behind a file picker recreates the dialog.
+    @Test fun draftSurvivesRecreation() {
+        val c=Capture(modulation="AM",pulses=listOf(Pulse(true,300),Pulse(false,800)))
+        val restore=androidx.compose.ui.test.junit4.StateRestorationTester(ui)
+        restore.setContent { InstrumentTheme { ResearchDialog(capture=c,close={}) } }
+        click("Create research package")
+        ui.onNodeWithText("KAT investigation").performTextReplacement("Gate opener")
+        restore.emulateSavedInstanceStateRestore()
+        ui.onNodeWithText("Gate opener").assertIsDisplayed()
+        ui.onNodeWithText("Preview package").assertIsDisplayed()
+    }
 }

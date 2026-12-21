@@ -1779,7 +1779,7 @@ internal fun captureChannel(c:Capture):String{
             val saved=remember(file.path,historyRevision,refresh){AnalysisHistory.read(context,fileUri)}
             Frame(file.name,Modifier.testTag("archive-file-"+file.name)){Text(size(file.length()),color=Dim)
             OutlinedButton(onClick={openPlayer(file.path)}, enabled=file.name!=status.recording && !offline && !status.running){ Text("Player") }
-            ResearchButton(file=file,enabled=file.name!=status.recording && !offline)
+            ResearchButton(file=file,enabled=file.name!=status.recording && !offline && !status.running)
             if(saved!=null)OutlinedButton(onClick={reportKey=fileUri.toString()}){Text("View analysis")}
             Row{TextButton(onClick={runCatching{Hub.analyze(context,android.net.Uri.fromFile(file))}.onFailure{Hub.notice.value=it.message.orEmpty()}},enabled=!status.running&&!offline&&file.name!=status.recording){Text("Analyze")};TextButton(onClick={openRecording(file,false)},enabled=file.name!=status.recording){Text("Export")};TextButton(onClick={openRecording(file,true)},enabled=file.name!=status.recording){Text("Share")};TextButton(onClick={pendingDelete=file.path},enabled=!offline&&file.name!=status.recording){Text("Delete",color=MaterialTheme.colorScheme.error)}}}}
         item{ActivityLog()}
