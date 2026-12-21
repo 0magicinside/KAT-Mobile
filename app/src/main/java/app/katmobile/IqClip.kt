@@ -65,6 +65,7 @@ internal suspend fun saveClip(context:Context,uri:Uri,analysis:AnalysisResult,ra
         val meta=JsonObject().apply {
             val notes = parseNotes(props?.get("annotations"), range.end).mapNotNull { it.clipped(range) }
             if (notes.isNotEmpty()) add("annotations", notes.toAnnotations())
+            props?.recordedMode()?.let { addProperty("modulation",it) }
             addProperty("source_recording",analysis.name)
             addProperty("source_start_sample",range.start)
             addProperty("source_end_sample_exclusive",range.end)

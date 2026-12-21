@@ -10,7 +10,7 @@ import java.util.UUID
 data class RadioSettings(
     val frequency:Long=433_920_000, val sampleRate:Int=2_000_000,
     val lna:Int=32, val vga:Int=32, val amp:Boolean=false,
-    val bandwidth:Int=1_750_000, val modulation:String="AM",
+    val bandwidth:Int=1_750_000, val modulation:String="AUTO",
     val hopping:Boolean=false, val hopFrequencies:String="315,390,430.50,433.92,434.25,434.42,868.35",
     val hopDwellMs:Int=1000, val thresholdDb:Int=10, val minimumPulseUs:Int=20,
     val burstGapUs:Int=20000, val maxCaptures:Int=500,
@@ -39,7 +39,7 @@ data class RadioSettings(
         require(sampleRate in listOf(2_000_000,4_000_000,8_000_000,10_000_000,16_000_000,20_000_000)){"Unsupported sample rate"}
         require(lna in 0..40&&lna%8==0&&vga in 0..62&&vga%2==0){"LNA: 0–40 / 8 dB; VGA: 0–62 / 2 dB"}
         require(bandwidth in Wire.bandwidths&&bandwidth<=sampleRate){"Choose a filter no wider than the sample rate"}
-        require(modulation in listOf("AM","FM"))
+        require(modulation in sdrModes)
         require(flipperPeakDbm in -100..-30){"Flipper peak threshold must be −100 to −30 dBm"}
         require(iqPreSeconds in 0..5 && iqTriggerDb in -60..0 && iqQuietMs in 100..3000)
         require(iqPrefix.matches(Regex("[A-Za-z0-9-]{1,24}"))) { "Use 1–24 letters, digits or hyphens for the IQ filename prefix" }
@@ -65,8 +65,16 @@ data class CaptureLocation(val latitude:Double,val longitude:Double,val altitude
 /** The configured HackRF gains for the stored waveform, independent of later repeats. */
 data class HackRfGainSnapshot(val lnaDb:Int,val vgaDb:Int,val amp:Boolean)
 
-internal fun RadioSettings.captureGain(source:String):HackRfGainSnapshot? =
-    if(source==RadioKind.HACKRF.label) HackRfGainSnapshot(lna,vga,amp) else null
+internal fun RadioSettings.captureGain(source:String):HackRfGainSnapshot? {
+    // Parallel lanes share one analogue front end. HOP applies the override
+    // for the tuned frequency, before any measured carrier offset.
+    val gain=when(source){
+        RadioKind.HACKRF.label -> if(hopping) gainFor(frequency) else rxGain()
+        "HackRF · channel A", "HackRF · channel B", "HackRF · channel C" -> rxGain()
+        else -> return null
+    }
+    return HackRfGainSnapshot(gain.lna,gain.vga,gain.amp)
+}
 
 data class Capture(
     val id:String=UUID.randomUUID().toString(),val time:Long=System.currentTimeMillis(),
@@ -82,7 +90,9 @@ data class Capture(
     val recentPeakDbm:Int?=null, val rfPeak:RfPeak?=null, val edgePreview:EdgePreview?=null, val iqSampleRange:IqSampleRange?=null,
     /** Where the signal was heard: the phone's GPS when location tagging is on (Settings), or an imported file's location. Local to the save only — never sent anywhere. */
     val location:CaptureLocation?=null,
-    val rxGain:HackRfGainSnapshot?=null
+    val rxGain:HackRfGainSnapshot?=null,
+    /** Receiver choice at capture time, or analysis choice for offline IQ. Null for legacy/external entries. */
+    val rxMode:String?=null
 ){
     val durationUs get()=pulses.sumOf{it.duration_us.toLong()}
     /** The whole pulse train (from the first pulse, without the trailing gap) in 20 µs steps. */
@@ -159,7 +169,8 @@ data class RadioStatus(val running:Boolean=false,val device:String="No device",v
     val flipperRxRadio:String="",
     /** The preset a Flipper receives with ("AM650", "F4", "AM650 + F4" in Dual RX, "AM": the firmware's own); "" when no Flipper receives. */
     val appliedRxGain:RxGain?=null,val flipperPreset:String="",val usbRxStartedMs:Long=0,val rxUpdateMs:Long=0,val usbPulseActivity:List<PulseActivitySample> = emptyList(),
-    val rssiHistory:List<Int> = emptyList(),val spectrum:List<Float> = emptyList(),val spectrumCenter:Long=0L,val iqArmed:Boolean=false,val iqPeakDbfs:Double?=null,val recording:String="",val recordingBytes:Long=0,val transmitting:Boolean=false)
+    val rssiHistory:List<Int> = emptyList(),val spectrum:List<Float> = emptyList(),val spectrumCenter:Long=0L,val iqArmed:Boolean=false,val iqPeakDbfs:Double?=null,val recording:String="",val recordingBytes:Long=0,val transmitting:Boolean=false,
+    val modulationCounts:ModulationCounts=ModulationCounts())
 
 object StateFormat {
     val gson=Gson()
@@ -170,7 +181,6 @@ object StateFormat {
         val root=merge(gson.toJsonTree(Saved()).asJsonObject,incoming)
         root.add("settings",merge(gson.toJsonTree(RadioSettings()).asJsonObject,root["settings"].asJsonObject))
         val settings=root.getAsJsonObject("settings")
-        if(settings.get("modulation")?.asString=="AUTO") settings.addProperty("modulation","AM")
         if(incoming.getAsJsonObject("settings")?.has("flipperShowUnknown")!=true)
             settings.addProperty("flipperShowUnknown",settings.get("showUnknown").asBoolean)
         // A receive preset this build does not know (a later build's, a hand-edited file) is

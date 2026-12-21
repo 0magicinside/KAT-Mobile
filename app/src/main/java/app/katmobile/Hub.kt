@@ -173,8 +173,7 @@ object Hub {
         val newProtocol = !offlineBusy.value && captures.value.none { it.protocol.trim().equals(name,true) } &&
             runCatching { library?.hasProtocol(name) != true }.getOrDefault(false)
         val identity=c.identity
-        val same=captures.value.lastOrNull{it.frequency==c.frequency && it.modulation==c.modulation && it.identity==identity &&
-                it.source==c.source}
+        val same=captures.value.lastOrNull{it.sameReceptionAs(c,identity)}
         // A repeat counts on the first reception, whose pulses the entry keeps: its measurement (SNR, offset) stays with them.
         if(same!=null&&(settings.value.ignoreDuplicates||c.time-same.time<500)){
             captures.value=captures.value.map{if(it.id==same.id)it.copy(repeats=it.repeats+1,
@@ -349,7 +348,7 @@ object Hub {
                 val iqFormat=IqFormat.fromName(name) ?: IqFormat.CS8
                 val spec=StateFormat.iqSpec(name,s)
                 val counts=mutableMapOf<String,Int>();val measurements=mutableMapOf<String,SignalMeasurement>();var totalBytes=0L
-                val engine=ReceivePipeline(s.copy(sampleRate=spec.rate,frequency=spec.target),spec.offsetHz,iqFormat,"IQ file"){c->library?.put(c,heard=(c.iqSampleRange?.start ?: (totalBytes/iqFormat.bytesPerPair))*1000/spec.rate,collection=batch);counts[c.protocol]=(counts[c.protocol]?:0)+1;measurements[c.protocol]=SignalMeasurement(c.heardFrequency,c.modulation,c.pulses.size,c.durationUs);add(c)};receiver=engine
+                val engine=ReceivePipeline(s.copy(sampleRate=spec.rate,frequency=spec.target),spec.offsetHz,iqFormat,"IQ file"){c->library?.put(c,heard=(c.iqSampleRange?.start ?: (totalBytes/iqFormat.bytesPerPair))*1000/spec.rate,collection=batch);counts[c.protocol]=(counts[c.protocol]?:0)+1;measurements[c.protocol]=SignalMeasurement(c.heardFrequency,c.modulation,c.pulses.size,c.durationUs,c.rxMode);add(c)};receiver=engine
                 status.value=RadioStatus(device="IQ file",activeSampleRate=spec.rate,frequency=engine.frequency,message="Analyzing: $name")
                 context.contentResolver.openInputStream(recordingUri)!!.use{input->
                     var refreshed=0L

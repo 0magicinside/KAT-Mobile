@@ -76,11 +76,17 @@ class ParallelHardwareTest {
                 ui.onNodeWithTag("review-hits").performClick()
                 ui.onNodeWithText("All channels").assertIsDisplayed()
                 button("Back")
-                val beforeClear=Hub.captures.value.map{it.id}
+                // The recent buffer may evict its oldest entries as live packets
+                // arrive. Clear must not remove any of the persisted Signals.
+                val library=checkNotNull(Hub.library)
+                fun savedIds()=library.rows("live","",null,false,Int.MAX_VALUE).map { it.id }.toSet()
+                val beforeClear=savedIds()
+                val newest=Hub.captures.value.lastOrNull()?.id
                 ui.onNodeWithTag("live-clear").assertIsDisplayed().performClick()
                 ui.onNodeWithTag("live-clear-confirm").performClick()
                 ui.onNodeWithText("Stop").assertIsDisplayed()
-                check(Hub.captures.value.map{it.id}.containsAll(beforeClear))
+                check(savedIds().containsAll(beforeClear)) { "Clear removed saved Signals" }
+                if(newest!=null) check(Hub.captures.value.any{it.id==newest}) { "Recent buffer cleared" }
                 ui.onNodeWithTag("focus-1").performClick()
                 ui.onNodeWithText("433.42 MHz").assertIsDisplayed()
                 ui.onNodeWithText("433.92 MHz").assertDoesNotExist()

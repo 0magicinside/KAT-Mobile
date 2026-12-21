@@ -648,7 +648,7 @@ class MainActivity:ComponentActivity(){
         // A notice, not a crash: restore refuses while reception or an IQ analysis runs.
         try{Hub.restore(sessionImport!!);Hub.notice.value="Import complete"}catch(e:Exception){Hub.notice.value=e.message?:"The session was not imported"};sessionImport=null}){Text("Import")}},dismissButton={TextButton(onClick={sessionImport=null}){Text("Cancel")}})
     if(selected!=null){val c=captures.firstOrNull{it.id==selected?.id}?:selected!!;AlertDialog(onDismissRequest={selected=null},title={Text("Signal details",fontFamily=MeterFont)},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("${captureChannel(c)} · ${c.modulation}\n${c.protocol} · ${captureSource(c)}",color=Cyan)
+        Text("${captureChannel(c)} · ${c.rxLabel}\n${c.protocol} · ${captureSource(c)}",color=Cyan)
         SignalHistory(c){selected=it}
         Text("Received: ${dateTime(c.time)}",color=Dim,fontSize=12.sp)
         if(c.pairedLampPreview()!=null){
@@ -790,7 +790,18 @@ class MainActivity:ComponentActivity(){
                                     if(!pocketActive && hackrfCard && parallelHomeEnabled()) ParallelEntry(!status.running && !offline && !status.transmitting,
                                         startHop=start){selected=it}
                                 }
-                            }){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",Modifier.testTag("radio-frequency").clickable(enabled=canTune){pickFrequency=true},fontSize=26.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold);Text(s.modulation,color=Cyan)}
+                            }){
+                            val sdr = !pocketActive && status.radioKind != RadioKind.FLIPPER
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                                Text(frequency(if(status.running)status.frequency else s.frequency)+" ▾",
+                                    Modifier.weight(1f).testTag("radio-frequency").clickable(enabled=canTune){pickFrequency=true},
+                                    fontSize=24.sp,fontFamily=MeterFont,fontWeight=FontWeight.Bold)
+                                if(sdr) DemodulationButton(s.modulation,!status.running && !offline && !status.transmitting) { mode ->
+                                    runCatching { Hub.configure(s.copy(modulation=mode)) }
+                                        .onFailure { Hub.notice.value=it.message ?: "Stop RX before changing mode" }
+                                }
+                            }
+                            if(sdr && status.running) ModulationStrip(status.modulationCounts)
                             if(!status.running && !pocketActive && !offline && hackrfCard){
                                 GainBar(s,if(s.hopping)s.frequencies() else emptyList(),!status.transmitting){Hub.configure(it)}
                             }else Text(if(pocketActive && pocketTuning)"KAT Pocket Remote · AM" else if(pocketActive)"KAT Pocket Remote · Bluetooth" else if(status.running)status.device+"   ·   "+(if(status.radioKind==RadioKind.FLIPPER) size(usbRate)+"/s" else flowRate(usbRate)) else radioSummary,color=Dim,fontFamily=MeterFont,fontSize=11.sp)
@@ -1039,7 +1050,7 @@ class MainActivity:ComponentActivity(){
                     else -> Unit
                 }
             }
-            1->Column(Modifier.fillMaxSize()){
+            1->SignalBrowser(controls = {
                 if(status.running||offline)Text(if(status.running)"● RX active · history updates automatically"else"● IQ analysis · history updates automatically",color=Green,fontSize=12.sp,modifier=Modifier.padding(bottom=8.dp))
                 protocolFilter?.let { name ->
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
@@ -1048,7 +1059,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(protocolFilter?:"Signals",fontSize=23.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f));IconButton(onClick={Hub.undo()}){Icon(Icons.Outlined.Undo,"Undo deletion")};IconButton(onClick={clear=true},enabled=captures.isNotEmpty()){Icon(Icons.Outlined.DeleteSweep,"Clear history")}}
-                Row{TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running&&!offline){Text("Import signal or IQ")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures.filter { it.edgePreview==null })).toByteArray();exportWhat="session";export.launch("KAT-session.json")}){Text("Export recent session")}}
+                Row(Modifier.horizontalScroll(rememberScrollState())){TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running&&!offline){Text("Import signal or IQ")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures.filter { it.edgePreview==null })).toByteArray();exportWhat="session";export.launch("KAT-session.json")}){Text("Export recent session")}}
                 if(protocolFilter==null){
                     OutlinedTextField(protocolSearch,{protocolSearch=it},label={Text("Search protocols")},leadingIcon={Icon(Icons.Outlined.Search,null)},trailingIcon={if(protocolSearch.isNotEmpty())IconButton(onClick={protocolSearch=""}){Icon(Icons.Outlined.Close,"Clear search")}},singleLine=true,modifier=Modifier.fillMaxWidth().padding(bottom=12.dp))
                 }
@@ -1057,11 +1068,11 @@ class MainActivity:ComponentActivity(){
                     TextButton(onClick={comparing=!comparing;firstId=null}){Text(if(comparing)"Cancel" else "Compare")}
                 }
                 if(comparing)Text(if(firstId==null)"Select recording A" else "Select a different recording for B",color=Cyan)
+            }) {
                 LibraryList("live",protocolSearch.trim(),protocolFilter,look.groups&&protocolFilter==null&&!comparing,look.signals,::openProtocol,{id->
                     if(comparing){if(firstId==null)firstId=id else if(firstId!=id)secondId=id}
                     else{val live=captures.firstOrNull{it.id==id};if(live!=null)selected=live else archivedId=id}
                 },kind)
-
             }
             2->Archive(status, { playerPath = it }, {gallery=true}) { file, share -> shareRecording = share; recordingSheet = file.path }
             4->AboutPage{updateCheck++}
@@ -1122,9 +1133,12 @@ internal fun captureChannel(c:Capture):String{
             Text(if(running||offline)"Waiting for a new signal…"else"Start reception for live monitoring",color=Dim,fontSize=12.sp)
         }else{
             CommandName(c)
-            Text(c.protocol,color=signalColor(c.protocol),fontSize=21.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(c.protocol,Modifier.weight(1f),color=signalColor(c.protocol),fontSize=21.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(c.modulation=="AM" || c.modulation=="FM") ModulationBadge(c.modulation,c.rxMode)
+            }
             c.recentPeakDbm?.let { Text("Recent RF peak  $it dBm",color=Cyan,fontFamily=MeterFont,fontSize=12.sp) }
-            Text("${captureChannel(c)} · ${c.modulation} · ${time(c.time)}",color=Cyan,fontFamily=MeterFont,fontSize=12.sp)
+            Text("${captureChannel(c)} · ${time(c.time)}",color=Cyan,fontFamily=MeterFont,fontSize=12.sp)
             Text(if(c.edgePreview?.ledUs.orEmpty().isNotEmpty()) "Measured LED frame · 50 pulses" else if(c.edgePreview!=null) "Transition preview · ${captureSource(c)}" else if(c.rfPeak!=null) "RSSI recording · ${captureSource(c)}" else "${c.pulses.size} pulses · ${captureSource(c)}",color=Dim,fontSize=12.sp)
             Row(Modifier.fillMaxWidth().padding(end = 26.dp),verticalAlignment=Alignment.CenterVertically){
                 Text("Receptions  ×${c.repeats}",color=Dim,fontSize=10.sp,modifier=Modifier.weight(1f))
@@ -1161,6 +1175,7 @@ internal fun captureChannel(c:Capture):String{
                 Surface(color=Green.copy(alpha=.12f),shape=RoundedCornerShape(7.dp)){Text("×"+group.hits,color=Green,fontFamily=MeterFont,fontWeight=FontWeight.Bold,fontSize=12.sp,modifier=Modifier.padding(horizontal=8.dp,vertical=3.dp))}
             }
             Text(group.protocol,color=signalColor(group.protocol),fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(group.paths.isNotBlank())Text(group.paths,color=Cyan,fontSize=11.sp)
             Text("${recordCount(group.count)} · ${time(group.heard)}",color=Dim,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
@@ -1173,7 +1188,7 @@ internal fun captureChannel(c:Capture):String{
                 Icon(Icons.Outlined.ChevronRight,null,tint=Dim,modifier=Modifier.size(18.dp))
             }
             CommandName(c)
-            Text("${captureChannel(c)} · ${c.modulation} · ${c.pulses.size} pulses",color=Cyan,fontFamily=MeterFont,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text("${captureChannel(c)} · ${c.rxLabel} · ${c.pulses.size} pulses",color=Cyan,fontFamily=MeterFont,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             Text("${captureSource(c)} · ${"%.1f".format(c.durationUs/1000.0)} ms · ×${c.repeats}",color=Dim,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
@@ -1297,7 +1312,7 @@ internal fun captureChannel(c:Capture):String{
         if(matches("appearance display look feel cards reduce motion theme colors vibration sound mute alerts waterfall palette shortcuts layout signals"))item{OutlinedButton(onClick=appearance,modifier=Modifier.fillMaxWidth()){Text("Display & alerts   ·   "+look.theme)}}
         if(matches("PROTOCOLS / KAT RX "))item{Frame("PROTOCOLS / KAT RX"){
             Text(if(NativeDecoder.available)"${NativeDecoder.protocols.size} native KAT receive decoders"else"Native core unavailable",color=Green,fontSize=15.sp)
-            Text("Choose AM or FM for SDR reception (RADIO) and a Flipper's receive presets (FLIPPER ZERO).",color=Dim,fontSize=12.sp)
+            Text("Choose AUTO, AM or FM for SDR reception in RADIO. Flipper receive presets are separate.",color=Dim,fontSize=12.sp)
             OutlinedButton(onClick={catalog=true}){Text("View supported protocols")}
         }}
         if(matches("IQ RECORDING format original c16 cf32 quota storage sigmf zip share export auto peak threshold pre-roll name"))item{Frame("IQ RECORDING"){
@@ -1327,7 +1342,9 @@ internal fun captureChannel(c:Capture):String{
             OutlinedTextField(edit.iqPrefix,{ if(it.length<=24 && it.all { c -> c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c=='-' }) edit=edit.copy(iqPrefix=it) },enabled=!running,singleLine=true,label={Text("Filename prefix")})
             NumberField("IQ quota (MB)",edit.recordingQuotaMb,!running){edit=edit.copy(recordingQuotaMb=it)}
         }}
-        if(matches("RADIO frequency gain lna vga amp sample rate bandwidth demodulation"))item{Frame("RADIO"){OutlinedTextField(frequency,{frequency=it},label={Text("Frequency (MHz)")},enabled=!running,singleLine=true,modifier=Modifier.fillMaxWidth());Choice("Sample rate",edit.sampleRate.toString(),listOf(2_000_000,4_000_000,8_000_000,10_000_000,16_000_000,20_000_000).map{it.toString()},!running){value->val rate=value.toInt();edit=edit.copy(sampleRate=rate,bandwidth=edit.bandwidth.coerceAtMost(Wire.bandwidths.last{it<=rate}))};GainBar(edit,runCatching{edit.frequencies()}.getOrDefault(emptyList()),!running){edit=it};Choice("Filter bandwidth",edit.bandwidth.toString(),Wire.bandwidths.filter{it<=edit.sampleRate}.map{it.toString()},!running){edit=edit.copy(bandwidth=it.toInt())};Choice("Demodulation",edit.modulation,listOf("AM","FM"),!running){edit=edit.copy(modulation=it)}}}
+        if(matches("RADIO frequency gain lna vga amp sample rate bandwidth demodulation auto am fm ook fsk"))item{Frame("RADIO"){OutlinedTextField(frequency,{frequency=it},label={Text("Frequency (MHz)")},enabled=!running,singleLine=true,modifier=Modifier.fillMaxWidth());Choice("Sample rate",edit.sampleRate.toString(),listOf(2_000_000,4_000_000,8_000_000,10_000_000,16_000_000,20_000_000).map{it.toString()},!running){value->val rate=value.toInt();edit=edit.copy(sampleRate=rate,bandwidth=edit.bandwidth.coerceAtMost(Wire.bandwidths.last{it<=rate}))};GainBar(edit,runCatching{edit.frequencies()}.getOrDefault(emptyList()),!running){edit=it};Choice("Filter bandwidth",edit.bandwidth.toString(),Wire.bandwidths.filter{it<=edit.sampleRate}.map{it.toString()},!running){edit=edit.copy(bandwidth=it.toInt())};Choice("Demodulation",edit.modulation,sdrModes,!running){edit=edit.copy(modulation=it)}
+            Text("AUTO accepts AM (OOK) and FM (2-FSK) on the same frequency. Stop RX to change mode.",color=Dim,fontSize=12.sp)
+        }}
         if(matches("RTL-SDR (RX ONLY) gain ppm bias tee rate"))item{Frame("RTL-SDR (RX ONLY)",Modifier.testTag("rtlsdr-settings")){
             Choice("RTL-SDR sample rate",edit.rtlSampleRate.toString(),RtlSdrUsb.SAMPLE_RATES.map{it.toString()},!running){edit=edit.copy(rtlSampleRate=it.toInt())}
             Toggle("Auto tuner gain (AGC)",edit.rtlAutoGain,!running){edit=edit.copy(rtlAutoGain=it)}
@@ -1454,6 +1471,12 @@ internal fun captureChannel(c:Capture):String{
             Text("Record continuously or arm a peak trigger on the tuned frequency. From Archive, analyze a recording, select a detection and save or share the clip.")
             Text("In Signals, import a signal or IQ file, name a decoded command and open its reception history to inspect or export one reception.",color=Dim,fontSize=13.sp)
         }}
+        item { Frame("SDR / AUTO AM + FM") {
+            Text("Stop RX and tap the mode beside the frequency, or open Settings → Radio → Demodulation and save. New setups start in AUTO. Existing AM and FM choices are kept.")
+            Text("AUTO checks amplitude (AM/OOK) and frequency shifts (FM/2-FSK) in the same samples. A manual choice filters the other path. The badge shows the path that produced each reception, including Unknown.")
+            Text("AM and FM totals restart with each RX session and count accepted hits before the library groups repeats. HOP adds visits across frequencies, one frequency at a time. Dual and Triple use one mode with separate totals for each channel.")
+            Text("Matching copies from both paths in one burst count once. Distinct results can appear together. Flipper presets are independent.",color=Dim)
+        } }
         item{Frame("SIGNALS / EXPORT GUIDE"){ GroupExportGuide() }}
         item { Frame("HACKRF / DUAL & TRIPLE RX") { ParallelGuide() } }
         item { Frame("RF LAB / HACKRF") { LabHelp() } }

@@ -60,13 +60,13 @@ import kotlin.math.abs
         }
         withContext(Dispatchers.Main.immediate){value=recordings}
     }
-    AlertDialog(onDismissRequest=close,title={Text("Compare recordings")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+    AlertDialog(onDismissRequest=close,title={Text("Compare recordings")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
         val samples=pair
         if(samples==null)Text("Opening recordings…") else {
             val span=maxOf(samples.first.durationUs,samples.second.durationUs,1)
             listOf("A" to samples.first,"B" to samples.second).forEach{(letter,c)->
                 val color=if(letter=="A")Green else Cyan
-                Text(letter+"   "+c.protocol,color=color,fontFamily=MeterFont)
+                Text(letter+"   "+c.protocol+"   /   "+c.rxLabel,color=color,fontFamily=MeterFont)
                 Text(String.format(Locale.US,"%d pulses  ·  %.3f ms",c.pulses.size,c.durationUs/1000.0))
                 Canvas(Modifier.fillMaxWidth().height(64.dp).background(Bg)){
                     val path=Path();var time=0L
@@ -99,5 +99,5 @@ import kotlin.math.abs
     }
     Text("Approximate detection time · tap a mark to open",fontSize=11.sp,color=Dim)
     Row{TextButton(onClick={page--},enabled=page>0){Text("Previous")};TextButton(onClick={page++},enabled=marks.size>50){Text("Next")}}
-    shown.forEachIndexed{i,r->TextButton(onClick={open(r.id)}){Text(String.format(Locale.US,"%03d   %.3f s   %s",page*50+i+1,r.heard/1000.0,r.protocol),fontFamily=MeterFont,fontSize=12.sp)}}
+    shown.forEachIndexed{i,r->TextButton(onClick={open(r.id)}){Text(String.format(Locale.US,"%03d   %.3f s   %s",page*50+i+1,r.heard/1000.0,r.protocol + if(r.paths.isBlank()) "" else "  "+r.paths),fontFamily=MeterFont,fontSize=12.sp)}}
 }

@@ -23,6 +23,7 @@ be sensitive.
       "tunedFrequency": 433900000,
       "source": "HackRF",
       "modulation": "AM",
+      "rxMode": "AUTO",
       "repeats": 3,
       "offsetHz": 20412.5,
       "rxGain": { "lnaDb": 24, "vgaDb": 20, "amp": false },
@@ -41,7 +42,8 @@ One record per saved entry, **newest last-heard first**.
 | `frequency` | The **heard** frequency in Hz: the receiver's tuned frequency plus the measured offset, to the kHz — the frequency `.sub` and `.fob` exports use. |
 | `tunedFrequency` | The frequency the receiver was tuned to, Hz. |
 | `source` | The receiver: `HackRF`, `RTL-SDR`, a Flipper, an import, or a Dual / Triple RX lane (`HackRF · channel A`). |
-| `modulation` | `AM` or `FM`. |
+| `modulation` | Stored demodulation path, usually `AM` or `FM`. This is not a confidence score or a protocol identification. |
+| `rxMode` | Optional SDR receiver or offline analysis setting (`AUTO`, `AM`, `FM`). Absent when unavailable. |
 | `repeats` | Receptions merged into the entry. Repeats may share one waveform. |
 | `offsetHz` | The measured offset from `tunedFrequency`, Hz. Absent when not measured. |
 | `rxGain` | HackRF receive gain of the saved waveform: LNA and VGA in dB, AMP on or off. **Absent when unknown** — older entries and other receivers — which is not the same as zero or AMP off. |
@@ -73,3 +75,25 @@ One record per saved entry, **newest last-heard first**.
 | `withRxGain`, `withoutRxGain` | How many records carry `rxGain`. |
 
 The manifest also repeats, in words, how `frequency` and `pulses` are encoded.
+
+## Reading mixed groups
+
+For example, `rxMode=AUTO` and `modulation=FM` mean the receiver accepted both
+paths and this entry came from FM. Switching to manual FM does not relabel the
+earlier entry. In Signals, **Legacy** marks older entries without an indexed
+path. Open an entry to see its saved modulation.
+
+Dual and Triple share the same HackRF gain across lanes. HOP records the
+gain for the tuned frequency, including any per-frequency override. Earlier
+entries are not backfilled from current settings.
+
+The optional manifest maps `entriesByModulation` and `entriesByRxMode` count
+saved entries once each, regardless of repeats. Missing modes count under
+`unspecified`. Readers can ignore these additions to v1.
+
+Choose **PDF** for a human-readable table with last heard time, frequency,
+mode, path, repeat count and available gain. All, selected and local date
+filters apply to both formats. A dash means the value was unavailable.
+Use ZIP when you need pulses. The separate IQ report reads the original
+recording setting from the sidecar when available. Raw samples may contain
+multiple modulations.

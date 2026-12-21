@@ -23,10 +23,10 @@ import java.util.Date
 import java.util.Locale
 
 internal data class Reception(val time:Long,val protocol:String,val source:String,val frequencyHz:Long,
-    val modulation:String,val peakDbm:Int?,val pulseCount:Int,val durationUs:Long,val pulses:List<Pulse>)
+    val modulation:String,val peakDbm:Int?,val pulseCount:Int,val durationUs:Long,val pulses:List<Pulse>,val rxMode:String?=null)
 
 private fun Reception.waveform(preset:String)=Capture(time=time,protocol=protocol,frequency=frequencyHz,
-    modulation=modulation,source=source,pulses=pulses,subPreset=preset)
+    modulation=modulation,rxMode=rxMode,source=source,pulses=pulses,subPreset=preset)
 
 internal fun Capture.commandKey():String? {
     if(protocol.isBlank() || protocol.equals("Unknown",true))return null
@@ -136,6 +136,7 @@ internal fun Capture.commandKey():String? {
                 onLongClick={pending=seq to stamp}).padding(14.dp))
         if(expanded){
             Text("${event.protocol} · ${event.source} · ${frequency(event.frequencyHz)}")
+            Text(pathLabel(event.rxMode,event.modulation),color=Cyan)
             Text("${event.pulseCount} pulses · ${event.durationUs} µs"+(event.peakDbm?.let{" · $it dBm"} ?: ""))
             val frame=event.waveform(c.subPreset)
             if(event.pulses.isNotEmpty())PulsePlot(frame,Modifier.fillMaxWidth().height(76.dp))

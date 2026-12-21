@@ -142,12 +142,18 @@ private fun IqFrame.image(colors: IntArray): ImageBitmap {
     var export by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var recordedMode by remember(file) { mutableStateOf<String?>(null) }
     var notes by remember(file) { mutableStateOf<List<IqNote>?>(null) }
     val notePalette = noteColors()
     val scroll = rememberScrollState()
     LaunchedEffect(file) {
         try {
-            notes = withContext(Dispatchers.IO) { parseNotes(file.iqMetadata()["annotations"],total) }
+            val (mode, savedNotes) = withContext(Dispatchers.IO) {
+                val metadata=file.iqMetadata()
+                metadata.recordedMode() to parseNotes(metadata["annotations"],total)
+            }
+            recordedMode = mode
+            notes = savedNotes
         } catch(e: CancellationException) { throw e }
         catch(e: Exception) { message="Cannot read annotations" }
     }
@@ -280,6 +286,7 @@ private fun IqFrame.image(colors: IntArray): ImageBitmap {
             }
             Column(Modifier.weight(1f).verticalScroll(scroll), verticalArrangement=Arrangement.spacedBy(5.dp)) {
                 Text(file.name,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=13.sp)
+                Text("Recording mode · "+(recordedMode ?: "Not recorded"),color=Cyan,fontSize=12.sp)
                 Text("${format.label}  ·  ${rate/1e6} MS/s  ·  ${spec.center/1e6} MHz",color=Dim,fontSize=12.sp)
                 if (persistence) {
                     PersistencePanel(source,spec,at,density,{next->

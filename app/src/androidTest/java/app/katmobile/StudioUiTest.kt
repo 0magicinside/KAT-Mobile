@@ -139,24 +139,49 @@ class StudioUiTest {
         compose.onNode(hasText("Follow Receive") and hasAnyAncestor(isPopup())).performClick()
         compose.onNodeWithText("Done").performClick()
     }
-    @Test fun compareSelectedKnownRecordings(){
+    @Test fun landscapeCompareKeepsBothModesReachable() {
+        val orientation=compose.activity.requestedOrientation
+        try {
+            compose.runOnIdle {
+                compose.activity.requestedOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            compose.waitUntil(15000) {
+                compose.activity.resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            }
+            compareKnown(true)
+        } finally {
+            compose.runOnIdle { compose.activity.requestedOrientation=orientation }
+        }
+    }
+
+    @Test fun compareSelectedKnownRecordings() = compareKnown(false)
+
+    private fun compareKnown(mixed: Boolean) {
         compose.waitUntil(15000){!Hub.loading.value}
         val prior=Hub.settings.value
         try{
             compose.runOnIdle{
                 Hub.restore(Saved(prior.copy(ignoreDuplicates=false)))
-                Hub.add(Capture(protocol="Princeton",pulses=listOf(Pulse(true,400),Pulse(false,1200))))
-                Hub.add(Capture(protocol="Princeton",pulses=listOf(Pulse(true,300),Pulse(false,900))))
+                Hub.add(Capture(protocol="Princeton",rxMode=if(mixed) "AUTO" else null,pulses=listOf(Pulse(true,400),Pulse(false,1200))))
+                Hub.add(Capture(protocol="Princeton",rxMode=if(mixed) "AM" else null,pulses=listOf(Pulse(true,300),Pulse(false,900))))
                 Hub.add(Capture(protocol="Unknown",pulses=listOf(Pulse(true,800))))
             }
             compose.onNodeWithContentDescription("Signals",useUnmergedTree=true).performClick()
-            compose.onNodeWithText("Known").performClick()
-            compose.onNodeWithText("Compare").performClick()
+            compose.onNodeWithText("Known").performScrollTo().performClick()
+            compose.onNodeWithText("Compare").performScrollTo().performClick()
             compose.waitUntil(15000){compose.onAllNodesWithTag("capture-row").fetchSemanticsNodes().size==2}
-            compose.onAllNodesWithTag("capture-row")[0].performClick()
-            compose.onAllNodesWithTag("capture-row")[1].performClick()
+            compose.onAllNodesWithTag("capture-row")[0].assertIsDisplayed().performClick()
+            compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasTestTag("capture-row"))).performScrollToIndex(1)
+            compose.onAllNodesWithTag("capture-row").onLast().assertIsDisplayed().performClick()
             compose.onNodeWithText("Compare recordings").assertExists()
             compose.waitUntil(15000){compose.onAllNodesWithText("Shared axis",substring=true).fetchSemanticsNodes().size==1}
+            if (mixed) {
+                for (mode in listOf("AUTO","AM")) {
+                    compose.onNodeWithText("Princeton   /   "+pathLabel(mode,"AM"),substring=true)
+                        .performScrollTo().assertIsDisplayed()
+                }
+                compose.onNodeWithText("Shared axis",substring=true).performScrollTo().assertIsDisplayed()
+            }
         }finally{compose.runOnIdle{Hub.restore(Saved(prior))}}
     }
     @Test fun archiveConfirmAndClearLog(){

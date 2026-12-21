@@ -43,6 +43,13 @@ arising from use of this software.
 - **HackRF over USB OTG** — a HackRF One, Jawbreaker or rad1o through Android's USB host API: no
   root and no driver app. Frequency, sample rate (2–20 MS/s), LNA and VGA gains, the RF amplifier,
   the baseband filter and AM, FM or both (AUTO).
+
+  **SDR demodulation** · Stop RX and tap the mode beside the frequency, or use
+  Settings → Radio → Demodulation and save. AUTO accepts AM/OOK and FM/2-FSK
+  from the same samples. Manual modes filter the other path. Saved AM and FM
+  choices stay in place. New setups use AUTO. Session counters include accepted
+  bursts before library grouping. HOP combines visits, while Dual and Triple
+  show separate counts per channel. Flipper presets remain independent.
 - **RTL-SDR over USB OTG (receive-only)** — direct support for RTL2832U dongles with R820T, R820T2,
   R828D or Elonics E4000 tuners (including RTL-SDR Blog V3/V4 and Nooelec NESDR) through Android's USB host API:
   no root and no external driver app. Sample rate (1.024–2.4 MS/s, 2.0 MS/s default), auto or manual
@@ -119,7 +126,7 @@ arising from use of this software.
   Reset starts a new window. Save PNG exports the chart with frequency labels and the sampled time range.
   The display samples up to 64 FFTs per window and can miss short events.
 - **[IQ Studio](docs/iq-studio/README.md)** — open **Archive → Player → Studio**. Use these tools on saved recordings.
-- **[Signal group export](docs/iq-and-signals/signal-group-export.md)** — the `kat-signal-group-v1` ZIP that **Signals → hold a group → Export group** writes.
+- **[Signal group export](docs/iq-and-signals/signal-group-export.md)** — PDF summaries or a `kat-signal-group-v1` ZIP with the stored modulation and available receiver mode. **Signals → hold a group → Export group**.
   - **Quick help** explains the plots, controls and export choices in the player.
   - **Player settings** remembers playback speed, timeline zoom, the persistence window and
     Peak hold across recordings and restarts. Turn remembering off for session-only changes.

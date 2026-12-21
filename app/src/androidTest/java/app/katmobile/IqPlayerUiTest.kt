@@ -66,10 +66,25 @@ class IqPlayerUiTest {
             tap("Edit")
             ui.onNodeWithText("Title").performTextReplacement("Updated")
             ui.onNodeWithText("Save").performClick()
-            waitText("Updated")
-            tap("Edit")
+            // The editable title can match before the asynchronous save has completed.
+            ui.waitUntil(10000) {
+                ui.onAllNodesWithText("Save").fetchSemanticsNodes().isEmpty() &&
+                    ui.onAllNodes(hasText("Edit") and isEnabled()).fetchSemanticsNodes().size == 1 &&
+                    ui.onAllNodesWithText("Updated").fetchSemanticsNodes().size == 1
+            }
+            assertEquals("Updated",parseNotes(file.iqMetadata()["annotations"],250000).single().title)
+            // Wait for the Android IME to finish closing before sending another
+            // physical tap. Compose can already be idle while the window resizes.
+            val edit=ui.onNodeWithText("Edit")
+            val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
+            automation.waitForIdle(400,5000)
+            edit.performScrollTo()
+            automation.waitForIdle(300,5000)
+            edit.assertIsDisplayed().assertIsEnabled().performClick()
+            waitText("Delete")
             tap("Delete")
             ui.onNodeWithText("Cancel").performClick()
+            waitText("Delete")
             tap("Delete")
             ui.onNodeWithText("Confirm delete").performClick()
             ui.waitUntil(10000) { ui.onAllNodesWithText("Updated").fetchSemanticsNodes().isEmpty() }

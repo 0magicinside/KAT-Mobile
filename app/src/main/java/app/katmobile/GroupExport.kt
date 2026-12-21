@@ -46,6 +46,8 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
     var hits=0L
     var empty=0
     var withGain=0
+    val byPath=mutableMapOf<String,Int>()
+    val byMode=mutableMapOf<String,Int>()
     ZipOutputStream(stream.buffered(65536)).use { zip ->
         zip.putNextEntry(ZipEntry("captures.json"))
         val writer=zip.bufferedWriter(Charsets.UTF_8)
@@ -64,6 +66,12 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
                 .name("frequency").value(c.heardFrequency).name("tunedFrequency").value(c.frequency)
                 .name("source").value(c.source).name("modulation").value(c.modulation)
                 .name("repeats").value(repeats.toLong())
+            val mode=c.rxMode.savedMode()
+            mode?.let { json.name("rxMode").value(it) }
+            val path=c.modulation.takeIf { it=="AM" || it=="FM" } ?: "other"
+            byPath[path]=(byPath[path] ?: 0)+1
+            val key=mode ?: "unspecified"
+            byMode[key]=(byMode[key] ?: 0)+1
             c.offsetHz?.takeIf{it.isFinite()}?.let{json.name("offsetHz").value(it)}
             c.rxGain?.let { gain ->
                 withGain++
@@ -90,6 +98,7 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
         }
         zip.write(StateFormat.gson.toJson(mapOf("format" to "kat-signal-group-v1","protocol" to protocol,
             "exported" to Instant.now().toString(),"app" to "KAT Mobile ${BuildConfig.VERSION_NAME}",
+            "entriesByModulation" to byPath,"entriesByRxMode" to byMode,
             "selection" to chosen,"order" to "last heard, newest first",
             "entries" to rows.size,"receptions" to hits,"withoutPulses" to empty,
             "withRxGain" to withGain,"withoutRxGain" to rows.size-withGain,
@@ -123,6 +132,7 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
     var rows by remember{mutableStateOf<List<LibraryRow>?>(null)}
     // The selection is saveable: an export finished after the activity was recreated (dark mode, a
     // resize, low memory) must write what was chosen, not fall back to "All".
+    var pdf by rememberSaveable{mutableStateOf(false)}
     var mode by rememberSaveable{mutableIntStateOf(0)}
     var start by rememberSaveable{mutableStateOf(LocalDate.now(zone))}
     var end by rememberSaveable{mutableStateOf(start)}
@@ -159,7 +169,10 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
             try{
                 result=withContext(Dispatchers.IO){
                     checkNotNull(context.contentResolver.openOutputStream(uri,"wt")){"Cannot open destination"}.use{output->
-                        writeSignalGroup(protocol,chosen,output,{id->ensureActive();db.get(id)},selection){done=it}
+                        val lookup:(String)->Capture?={ id -> ensureActive();db.get(id) }
+                        check(chosen.size==count){"Some entries are no longer available. Reopen this group."}
+                        if(pdf) writeGroupPdf(protocol,chosen,output,lookup,selection){done=it}
+                        else writeSignalGroup(protocol,chosen,output,lookup,selection){done=it}
                     }
                 }
                 saved=true
@@ -168,21 +181,27 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
             finally{
                 busy=false
                 // A failed or interrupted export (the vault locking, the dialog closing) leaves a
-                // truncated ZIP: remove it, even while cancelled.
+                // partial document: remove it, even while cancelled.
                 if(!saved)withContext(NonCancellable+Dispatchers.IO){
                     runCatching{android.provider.DocumentsContract.deleteDocument(context.contentResolver,uri)}
                 }
             }
         }
     }
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->
-        if(uri==null)return@rememberLauncherForActivityResult
-        // After a recreation the result can arrive before the library rows are read again.
-        if(rows==null)pendingUri=uri.toString() else export(uri)
+    // Only store the result in callbacks. A remembered function reference can retain
+    // the initial empty selection, even after the library has loaded. Resolve the
+    // current selection in composition, also when returning after recreation.
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){
+        pendingUri=it?.toString()
+    }
+    val pdfPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){
+        pendingUri=it?.toString()
     }
     LaunchedEffect(rows,pendingUri){
-        val uri=pendingUri
-        if(rows!=null && uri!=null){pendingUri=null;export(android.net.Uri.parse(uri))}
+        val uri=pendingUri ?: return@LaunchedEffect
+        if(rows==null)return@LaunchedEffect
+        pendingUri=null
+        export(android.net.Uri.parse(uri))
     }
     fun date(current:LocalDate,update:(LocalDate)->Unit){
         DatePickerDialog(context,{_,y,m,d->update(LocalDate.of(y,m+1,d))},
@@ -199,10 +218,10 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
             when{
                 guide->GroupExportGuide()
                 saved!=null->{
-                    Text("ZIP saved",color=Green,fontWeight=FontWeight.Bold)
+                    Text(if(pdf)"PDF saved" else "ZIP saved",color=Green,fontWeight=FontWeight.Bold)
                     Text("${saved.entries} entries · ${saved.hits} receptions")
                     Text("HackRF gain saved for ${saved.withGain} of ${saved.entries} entries",color=Cyan)
-                    if(saved.empty>0)Text("${saved.empty} entries had no stored pulses.",color=Dim)
+                    if(!pdf && saved.empty>0)Text("${saved.empty} entries had no stored pulses.",color=Dim)
                 }
                 busy->{
                     LinearProgressIndicator(progress={done.toFloat()/count.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth())
@@ -227,6 +246,7 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
                                     Column{
                                         Text(fmt.format(Instant.ofEpochMilli(r.heard).atZone(zone)),fontSize=12.sp)
                                         Text(mhzLabel(r.frequency)+" MHz · ×"+r.hits,color=Cyan,fontSize=12.sp)
+                                        if(r.paths.isNotBlank()) Text(r.paths,color=Dim,fontSize=12.sp)
                                     }
                                 }
                             }
@@ -238,7 +258,13 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
                         OutlinedButton({date(end){end=it}},Modifier.fillMaxWidth()){Text("Through   $end")}
                         if(start>end)Text("Start must be on or before end.",color=MaterialTheme.colorScheme.error)
                     }
-                    Text("ZIP · pulses, frequency, timing, repeats and available HackRF gain (LNA, VGA, AMP). No IQ or GPS. Treat waveforms as private.",fontSize=13.sp,color=Dim)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        FilterChip(!pdf,{pdf=false},{Text("ZIP")},Modifier.weight(1f))
+                        FilterChip(pdf,{pdf=true},{Text("PDF")},Modifier.weight(1f).testTag("group-pdf"))
+                    }
+                    Text(if(pdf) "PDF · Mode, path, frequency, last heard, repeats and gain. No waveforms."
+                         else "ZIP · Pulses, mode, path, frequency, timing, repeats and available gain. No IQ or GPS.",
+                         fontSize=13.sp,color=Dim)
                     if(delete!=null)TextButton(delete,Modifier.testTag("group-delete")){
                         Text("Delete group…",color=MaterialTheme.colorScheme.error)
                     }
@@ -249,14 +275,16 @@ internal fun writeSignalGroup(protocol:String, rows:List<LibraryRow>, stream:Out
         }},
         confirmButton={if(!busy && !guide && result==null)Button({
             val safe=protocol.replace(Regex("[^a-zA-Z0-9_-]+"),"-").take(48)
-            picker.launch("KAT-$safe-$count.zip")
-        },enabled=count>0,modifier=Modifier.testTag("save-group")){Text("Export ZIP · $count")}},
+            if(pdf) pdfPicker.launch("KAT-$safe-$count.pdf") else picker.launch("KAT-$safe-$count.zip")
+        },enabled=count>0,modifier=Modifier.testTag("save-group")){Text(if(pdf)"Export PDF · $count" else "Export ZIP · $count")}},
         dismissButton={if(!busy)TextButton(close){Text(if(result==null)"Cancel" else "Done")}})
 }
 
 @Composable internal fun GroupExportGuide(){
         Text("In Signals, hold a protocol group or open it and tap Export group. This works for Unknown too. If groups are hidden, enable Group by protocol in Display. All reads the entire visible group from the Signals library, including entries beyond Show more and the recent session limit. Select lets you mark individual entries. Dates uses the last reception of each entry, including both local dates.")
-        Text("Stop RX first for a stable set. Export ZIP opens the Android file picker. Keep the screen open until ZIP saved. The archive contains captures.json and manifest.json for offline analysis. Each entry has its stored pulse train if available, frequency, the receiver it came from, modulation, timestamps and repeat count. Merged repeats may share one waveform. No GPS, decoded fields or IQ samples are included. Waveforms and times may still be sensitive. Export recent session remains separate and ignores the protocol filter.")
+        Text("Stop RX first for a stable set. Choose PDF for a readable report or ZIP for data. Keep the screen open until the export finishes. The ZIP contains captures.json and manifest.json for offline analysis. Each entry has its stored pulse train if available, frequency, the receiver it came from, modulation, timestamps and repeat count. Merged repeats may share one waveform. No GPS, decoded fields or IQ samples are included. Waveforms and times may still be sensitive. Export recent session remains separate and ignores the protocol filter.")
+        Text("Mode → path shows the saved setting and the actual receive path. AUTO → FM means both paths were enabled and FM produced this entry. Manual AM and AUTO stay separate even for the same signal. Legacy entries may lack mode information.")
+        Text("IQ reports show the recording setting. A raw IQ file may contain many signals. For offline detections, the mode describes analysis. The group ZIP keeps modulation and adds rxMode when available.")
         Text("New HackRF recordings include rxGain with LNA and VGA in dB and AMP on or off. It describes the saved waveform, even if later repeats used different gains. Older entries and other receivers may lack this field. Check manifest.json for coverage. Missing gain does not mean zero or AMP off.")
         Text("For full IQ samples, use Record IQ and share the recording from Archive. The group ZIP is for analysis, not session restore.")
 }

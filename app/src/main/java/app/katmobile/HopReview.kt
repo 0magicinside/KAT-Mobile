@@ -99,7 +99,7 @@ internal data class MonitorView(val meter:Boolean=true,val trend:Boolean=true,va
                         items(snapshot.filter{selected==null || it.frequency==selected}){c->
                             Column(Modifier.fillMaxWidth().clickable{frozen=null;open(c)}.padding(vertical=9.dp)){
                                 Text(c.protocol,color=Green,fontWeight=FontWeight.Bold)
-                                Text(mhzLabel(c.frequency)+" MHz   ·   "+java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.US).format(java.util.Date(c.time)),fontSize=12.sp)
+                                Text(c.rxLabel+"   ·   "+mhzLabel(c.frequency)+" MHz   ·   "+java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.US).format(java.util.Date(c.time)),fontSize=12.sp)
                             }
                             HorizontalDivider(color=Dim.copy(alpha=.25f))
                         }

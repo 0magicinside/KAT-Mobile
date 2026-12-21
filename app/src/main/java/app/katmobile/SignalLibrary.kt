@@ -7,20 +7,21 @@ import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Waveforms stay on disk. Search reads indexed headers only. */
-internal data class LibraryRow(val id:String,val protocol:String,val heard:Long,val frequency:Long,val count:Int,val hits:Long)
+internal data class LibraryRow(val id:String,val protocol:String,val heard:Long,val frequency:Long,val count:Int,val hits:Long,val paths:String="")
 
-internal class SignalLibrary(context:Context):SQLiteOpenHelper(context,"signals.db",null,3){
+internal class SignalLibrary(context:Context,name:String="signals.db"):SQLiteOpenHelper(context,name,null,4){
     val revision=MutableStateFlow(0L)
     private val vault=Vault(context)
     init { setWriteAheadLoggingEnabled(true) }
     override fun onCreate(db:SQLiteDatabase){
-        db.execSQL("CREATE TABLE records(collection TEXT,id TEXT,protocol TEXT,heard INTEGER,freq INTEGER,payload BLOB,deleted INTEGER DEFAULT 0,hits INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(collection,id))")
+        db.execSQL("CREATE TABLE records(collection TEXT,id TEXT,protocol TEXT,heard INTEGER,freq INTEGER,rx_path TEXT,payload BLOB,deleted INTEGER DEFAULT 0,hits INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(collection,id))")
         db.execSQL("CREATE INDEX signal_order ON records(collection,deleted,heard DESC)")
         db.execSQL("CREATE INDEX signal_protocol ON records(collection,protocol,heard DESC)")
         createReceptionTables(db)
         db.execSQL("CREATE TABLE migrations(name TEXT PRIMARY KEY)")
     }
     override fun onUpgrade(db:SQLiteDatabase,old:Int,new:Int){
+        if(old<4)db.execSQL("ALTER TABLE records ADD COLUMN rx_path TEXT")
         if(old<3)createReceptionTables(db)
         if(old<2){
             db.execSQL("ALTER TABLE records ADD COLUMN hits INTEGER NOT NULL DEFAULT 1")
@@ -50,7 +51,7 @@ internal class SignalLibrary(context:Context):SQLiteOpenHelper(context,"signals.
         val event=Reception(received.time,received.protocol,captureSource(received),received.heardFrequency,
             received.modulation,received.recentPeakDbm ?: received.edgePreview?.peak ?: received.rfPeak?.peakDbm,
             received.edgePreview?.ledUs?.size ?: received.pulses.size,
-            received.edgePreview?.ledUs?.sumOf{it.toLong()} ?: received.durationUs,lampPulses)
+            received.edgePreview?.ledUs?.sumOf{it.toLong()} ?: received.durationUs,lampPulses,received.rxMode)
         db.insertOrThrow("receipts",null,ContentValues().apply{
             put("parent",entry.id);put("heard",received.time);put("body",vault.seal(StateFormat.gson.toJson(event).toByteArray()))
         })
@@ -78,6 +79,8 @@ internal class SignalLibrary(context:Context):SQLiteOpenHelper(context,"signals.
             }}
     private fun values(collection:String,c:Capture,heard:Long)=ContentValues().apply{
         put("collection",collection);put("id",c.id);put("protocol",c.protocol);put("heard",heard);put("freq",c.heardFrequency)
+        // Keep the index bounded. Never copy arbitrary strings from an imported session here.
+        put("rx_path", if(c.modulation=="AM" || c.modulation=="FM") c.rxLabel else "Other")
         put("hits",c.repeats.coerceAtLeast(1));put("payload",vault.seal(StateFormat.gson.toJson(c).toByteArray()))
     }
     fun put(c:Capture,heard:Long=c.time,collection:String="live"){
@@ -179,7 +182,7 @@ internal class SignalLibrary(context:Context):SQLiteOpenHelper(context,"signals.
     }
     fun rows(collection:String,search:String,protocol:String?,group:Boolean,limit:Int,kind:String="All"):List<LibraryRow>{
         val filter=if(protocol==null)"instr(lower(protocol),lower(?))>0" else "protocol=?"
-        val fields=if(group)"'',protocol,MAX(heard),freq,COUNT(*),SUM(hits)" else "id,protocol,heard,freq,1,hits"
+        val fields=if(group)"'',protocol,MAX(heard),freq,COUNT(*),SUM(hits),GROUP_CONCAT(DISTINCT COALESCE(rx_path,'Legacy'))" else "id,protocol,heard,freq,1,hits,rx_path"
         val classification=when(kind){
             "Known"->" AND lower(trim(protocol)) NOT IN ('','unknown')"
             "Unknown"->" AND lower(trim(protocol)) IN ('','unknown')"
@@ -188,11 +191,11 @@ internal class SignalLibrary(context:Context):SQLiteOpenHelper(context,"signals.
         val grouping=if(group)" GROUP BY protocol" else ""
         val sql="SELECT $fields FROM records WHERE collection=? AND deleted=0 AND $filter$classification$grouping ORDER BY 3 DESC,2,1 LIMIT ?"
         return readableDatabase.rawQuery(sql,arrayOf(collection,protocol?:search,limit.toString())).use{cur->
-            buildList{while(cur.moveToNext())add(LibraryRow(cur.getString(0),cur.getString(1),cur.getLong(2),cur.getLong(3),cur.getInt(4),cur.getLong(5)))}
+            buildList{while(cur.moveToNext())add(LibraryRow(cur.getString(0),cur.getString(1),cur.getLong(2),cur.getLong(3),cur.getInt(4),cur.getLong(5),cur.getString(6).orEmpty().replace(",", " · ")))}
         }
     }
     fun timeline(collection:String,page:Int):List<LibraryRow> =
-        readableDatabase.rawQuery("SELECT id,protocol,heard,freq FROM records WHERE collection=? AND deleted=0 ORDER BY heard,rowid LIMIT 51 OFFSET ?",arrayOf(collection,(page*50).toString())).use{cur->
-            buildList{while(cur.moveToNext())add(LibraryRow(cur.getString(0),cur.getString(1),cur.getLong(2),cur.getLong(3),1,1))}
+        readableDatabase.rawQuery("SELECT id,protocol,heard,freq,rx_path FROM records WHERE collection=? AND deleted=0 ORDER BY heard,rowid LIMIT 51 OFFSET ?",arrayOf(collection,(page*50).toString())).use{cur->
+            buildList{while(cur.moveToNext())add(LibraryRow(cur.getString(0),cur.getString(1),cur.getLong(2),cur.getLong(3),1,1,cur.getString(4).orEmpty()))}
         }
 }

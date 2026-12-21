@@ -10,7 +10,7 @@ class FlipperSpectrumTest {
         assertEquals(8,peak)
         assertTrue(pulseSpectrum(emptyList()).isEmpty())
     }
-    @Test fun previousAutoSettingLoadsAsAm() {
-        assertEquals("AM",StateFormat.decode("""{"settings":{"modulation":"AUTO"}}""").settings.modulation)
+    @Test fun previousAutoSettingIsRestored() {
+        assertEquals("AUTO",StateFormat.decode("""{"settings":{"modulation":"AUTO"}}""").settings.modulation)
     }
 }

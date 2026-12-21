@@ -32,17 +32,15 @@ class ReceivePipeline(
     override fun close(){if(handle!=0L){NativeRx.close(handle);handle=0};active=false}
     private fun accept(json:String){
         val out=gson.fromJson(json,RxOutput::class.java);active=out.active;powerDb=out.powerDb
-        for(b in out.bursts){
-            if(settings.modulation!=b.modulation)continue
-            if(b.pulses.size !in 8..32768||b.pulses.any{it==0||it==Int.MIN_VALUE})continue
+        routeBursts(out.bursts,settings.modulation,capture) { b ->
+            if(b.pulses.size !in 8..32768||b.pulses.any{it==0||it==Int.MIN_VALUE})return@routeBursts null
             val pulses=b.pulses.map{Pulse(it>0,abs(it))}
             val match=recognizer.identify(pulses,b.modulation,frequency,receiverPath=true)
-            if(match!=null||settings.showUnknown){
-                val diagnostic=String.format(Locale.US,"KAT DSP · SNR %.1f dB · offset %+.1f kHz",b.snr_db,b.offset_hz/1000)
-                capture(Capture(rxGain=gainSnapshot,iqSampleRange=if(source=="IQ file" && b.end_sample>b.start_sample) IqSampleRange(b.start_sample,b.end_sample) else null,frequency=frequency,modulation=b.modulation,protocol=match?.name?:"Unknown",source=source,
-                    recognition=listOfNotNull(match?.evidence,diagnostic).joinToString(" · "),pulses=pulses,
-                    offsetHz=b.offset_hz.toDouble().takeIf{it.isFinite()}).withDecode(match?.decode.orEmpty()))
-            }
+            if(match==null && !settings.showUnknown) return@routeBursts null
+            val diagnostic=String.format(Locale.US,"KAT DSP · SNR %.1f dB · offset %+.1f kHz",b.snr_db,b.offset_hz/1000)
+            Capture(rxMode=settings.modulation,rxGain=gainSnapshot,iqSampleRange=if(source=="IQ file" && b.end_sample>b.start_sample) IqSampleRange(b.start_sample,b.end_sample) else null,frequency=frequency,modulation=b.modulation,protocol=match?.name?:"Unknown",source=source,
+                recognition=listOfNotNull(match?.evidence,diagnostic).joinToString(" · "),pulses=pulses,
+                offsetHz=b.offset_hz.toDouble().takeIf{it.isFinite()}).withDecode(match?.decode.orEmpty())
         }
     }
 }
