@@ -1,11 +1,12 @@
 # Signal group export — `kat-signal-group-v1`
 
 **Signals → hold a protocol group → Export group** writes one ZIP with every saved entry of that
-protocol, for offline timing and gain analysis. It contains two JSON files, both UTF-8.
+protocol, for offline timing and gain analysis. It contains two JSON files, both UTF-8. The same
+dialog can write a PDF table of the same selection instead (see the end of this page).
 
-The export keeps to an explicit list of fields: **no IQ samples, GPS position, decoded data
-(serial, button, counter), keys or capture metadata** are written. Waveforms and times may still
-be sensitive.
+Both keep to an explicit list of fields: **no IQ samples, GPS position, decoded data
+(serial, button, counter), keys or capture metadata** are written, and the PDF has no waveforms
+either. Waveforms and times may still be sensitive.
 
 ## `captures.json`
 
@@ -61,6 +62,8 @@ One record per saved entry, **newest last-heard first**.
   "order": "last heard, newest first",
   "entries": 42, "receptions": 117, "withoutPulses": 0,
   "withRxGain": 40, "withoutRxGain": 2,
+  "entriesByModulation": { "AM": 40, "FM": 2 },
+  "entriesByRxMode": { "AUTO": 38, "unspecified": 4 },
   "units": "Hz, microseconds, Unix milliseconds"
 }
 ```
@@ -73,6 +76,8 @@ One record per saved entry, **newest last-heard first**.
 | `entries`, `receptions` | Records written, and the receptions they stand for (the sum of `repeats`). |
 | `withoutPulses` | Records with an empty `pulses` array. |
 | `withRxGain`, `withoutRxGain` | How many records carry `rxGain`. |
+| `entriesByModulation` | Records per stored path: `AM`, `FM`, and `other` for any other value of `modulation`. |
+| `entriesByRxMode` | Records per `rxMode`: `AUTO`, `AM`, `FM`, and `unspecified` for records without one. |
 
 The manifest also repeats, in words, how `frequency` and `pulses` are encoded.
 
@@ -87,13 +92,15 @@ Dual and Triple share the same HackRF gain across lanes. HOP records the
 gain for the tuned frequency, including any per-frequency override. Earlier
 entries are not backfilled from current settings.
 
-The optional manifest maps `entriesByModulation` and `entriesByRxMode` count
-saved entries once each, regardless of repeats. Missing modes count under
-`unspecified`. Readers can ignore these additions to v1.
+The manifest maps `entriesByModulation` and `entriesByRxMode` count saved
+entries once each, regardless of repeats. Exports written before they were
+added (KAT Mobile 1.61.0) have neither map, nor `rxMode`: readers should treat
+all three as optional.
 
 Choose **PDF** for a human-readable table with last heard time, frequency,
 mode, path, repeat count and available gain. All, selected and local date
-filters apply to both formats. A dash means the value was unavailable.
+filters apply to both formats; a date-filtered PDF names its dates in the
+header. A dash means the value was unavailable.
 Use ZIP when you need pulses. The separate IQ report reads the original
 recording setting from the sidecar when available. Raw samples may contain
 multiple modulations.

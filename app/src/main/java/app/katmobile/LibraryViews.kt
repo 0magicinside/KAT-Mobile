@@ -105,10 +105,13 @@ import java.util.Locale
                         onLongClickLabel = if(live) (if(group) "Export or delete group" else "Delete signal") else null,
                         onLongClick = if(live) ({ if(group)exportProtocol=r.protocol else pending=r }) else null
                     ).padding(horizontal=12.dp,vertical=if(compact)4.dp else 10.dp)){
-                    val details by produceState<Pair<String?,String>?>(null,collection,r.id,r.paths,group){
+                    val details by produceState<Pair<String?,String>?>(null,collection,r.id,r.protocol,r.paths,group){
                         if(!group && (r.paths.isBlank() || (live && !r.protocol.equals("Unknown",true))))
                             value=withContext(Dispatchers.IO){
-                                db.get(r.id,collection)?.let { (if(live) it.commandKey() else null) to it.rxLabel }
+                                // Every entry saved before schema 4 is read in full here to show its path: an
+                                // unreadable one (a damaged payload, the library closing on lock) shows none.
+                                runCatching { db.get(r.id,collection) }.getOrNull()
+                                    ?.let { (if(live) it.commandKey() else null) to it.rxLabel }
                             }
                     }
                     val commandKey=details?.first

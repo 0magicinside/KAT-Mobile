@@ -38,7 +38,9 @@ internal fun writeGroupPdf(protocol: String, rows: List<LibraryRow>, stream: Out
                 }
                 canvas.drawColor(0xffffffff.toInt())
                 line(34f,"KAT Mobile   /   Signals   /   "+protocol,16f,0xff006b60.toInt())
-                line(55f,"${rows.size} entries   ·   ${selection.mode}   ·   ${selection.zone.id}   ·   Page ${pageIndex+1}",11f)
+                val chosen = if (selection.from != null && selection.through != null)
+                    "${selection.mode} ${selection.from} to ${selection.through}" else selection.mode
+                line(55f,"${rows.size} entries   ·   $chosen   ·   ${selection.zone.id}   ·   Page ${pageIndex+1}",11f)
                 line(74f,"Mode = receiver or analysis setting. Path = stored modulation. A dash means unavailable.",10f)
                 ink.color=0xff006b60.toInt()
                 cells(98f,listOf("Last heard","MHz","Mode","Path","Hits","LNA / VGA (dB) / AMP"))
