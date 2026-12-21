@@ -98,7 +98,10 @@ internal fun BugReportDialog(close: () -> Unit) {
     var description by rememberSaveable { mutableStateOf("") }
     var details by rememberSaveable { mutableStateOf(true) }
     val diagnostics = rememberSaveable { ReportSnapshot.diagnostics(context, look) }
-    val report = reportText(description, if (details) diagnostics else "")
+    var picking by remember { mutableStateOf(false) }
+    var checks by rememberSaveable { mutableStateOf("") }
+    if (picking) ResearchDialog(attach={ checks=it; picking=false },close={picking=false})
+    val report = reportText(description, listOf(if (details) diagnostics else "",checks).filter { it.isNotBlank() }.joinToString("\n"))
     var message by remember(report) { mutableStateOf("") }
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
@@ -127,6 +130,9 @@ internal fun BugReportDialog(close: () -> Unit) {
                     label = { Text("What happened?") },
                     placeholder = { Text("Steps, expected result and what happened instead") })
                 Toggle("Include diagnostics", details, true) { details = it }
+                OutlinedButton(onClick={ if(checks.isEmpty()) picking=true else checks="" }) {
+                    Text(if(checks.isEmpty()) "Attach research checks" else "Remove research checks")
+                }
                 Text("PREVIEW", color = Green, fontFamily = MeterFont, fontSize = 12.sp)
                 SelectionContainer {
                     Text(report, Modifier.testTag("bug-preview"), fontFamily = MeterFont, fontSize = 12.sp)

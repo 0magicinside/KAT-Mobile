@@ -2,4 +2,5 @@
     <external-files-path name="recordings" path="recordings/" />
     <cache-path name="prepared" path="iq-share/" />
     <cache-path name="verified_updates" path="kat-updates/" />
+    <files-path name="research" path="research/" />
 </paths>
