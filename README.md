@@ -125,9 +125,7 @@ arising from use of this software.
   highest sampled level in each bin in white. Freeze keeps the plot while the playhead moves.
   Reset starts a new window. Save PNG exports the chart with frequency labels and the sampled time range.
   The display samples up to 64 FFTs per window and can miss short events.
-- **[Research Assistant](docs/iq-and-signals/research-assistant.md)** — inspect a saved IQ file in Archive, check the report and prepare a local ZIP with optional attachments.
 - **[IQ Studio](docs/iq-studio/README.md)** — open **Archive → Player → Studio**. Use these tools on saved recordings.
-- **[Signal group export](docs/iq-and-signals/signal-group-export.md)** — PDF summaries or a `kat-signal-group-v1` ZIP with the stored modulation and available receiver mode. **Signals → hold a group → Export group**.
   - **Quick help** explains the plots, controls and export choices in the player.
   - **Player settings** remembers playback speed, timeline zoom, the persistence window and
     Peak hold across recordings and restarts. Turn remembering off for session-only changes.
@@ -150,6 +148,8 @@ arising from use of this software.
   - **Create report** builds a PDF with recording details and all three plots at the playhead.
     Optionally include annotations, report notes and up to 12 gallery images. Review every page
     before exporting or sharing. The PDF includes filenames and timestamps but no raw IQ samples.
+- **[Research Assistant](docs/iq-and-signals/research-assistant.md)** — inspect a saved IQ file in Archive, check the report and prepare a local ZIP with optional attachments.
+- **[Signal group export](docs/iq-and-signals/signal-group-export.md)** — PDF summaries or a `kat-signal-group-v1` ZIP with the stored modulation and available receiver mode. **Signals → hold a group → Export group**.
 - **Import and export** — KAT `.fob` files (every saved pulse, readable by desktop KAT), Flipper RAW
   `.sub` files, JSON, whole sessions, and KAT's `config.ini` (its radio, hopping and history
   settings).

@@ -2,6 +2,45 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [Unreleased]
+
+### Added
+
+- **AUTO demodulation** (#27): SDR reception can take both the AM/OOK and the FM/2-FSK path from
+  the same IQ stream, so an OOK remote and a 2-FSK sensor on one frequency are both heard without
+  switching modes; AM or FM still keeps to one path. New setups start in AUTO, and a saved AM or FM
+  choice is kept. Choose the mode beside the frequency on the radio card (with RX stopped) or in
+  Settings → Radio → Demodulation. While receiving, the card counts accepted bursts per path, and
+  Dual / Triple RX counts them per channel. A burst that both paths read alike counts once.
+- **The receive mode with every new SDR capture** (#27): an entry keeps the selected mode beside
+  the path that produced it, shown as, for example, **AUTO → FM** in Signals, reception history,
+  Compare, HOP review, Dual / Triple RX and IQ analysis. Entries from manual AM and from AUTO stay
+  separate, even for the same signal. The Signals database keeps the path beside each entry
+  (schema 4); older entries show as Legacy. The IQ player and IQ reports show a recording's
+  receive mode.
+- **Group PDF** (#27): Export group also writes a PDF table of last heard, frequency, mode, path,
+  receptions and HackRF gain, without waveforms or location. The `kat-signal-group-v1` ZIP gains an
+  optional `rxMode` per record and per-path and per-mode entry counts in its manifest.
+- **Recording Doctor** (#28): Archive → Inspect recording, or Player → Studio → Recording Doctor,
+  checks a saved IQ recording without changing it: a quick scan of up to 32 windows or a deep scan of
+  every sample pair, for trailing bytes, non-finite or constant samples, full-scale values, DC offset
+  and metadata that disagrees with the file name. A scan can continue in the background, and Archive
+  shows its progress.
+- **Research reports** (#28): Signals → Signal details → Create research report summarizes one
+  saved signal's timing and receiver settings, without its pulses, identifiers or location. A report
+  or an inspection exports as a PDF, or as a local `kat-research-v1` ZIP with your notes, where the
+  original IQ, annotations and up to 12 Studio snapshots are opt-in. Archive → Research packages
+  lists, exports, shares, renames and deletes them, and About → Report a bug can add their checks
+  to the draft as text. Nothing is uploaded.
+
+### Changed
+
+- The HackRF gain saved with a capture follows HOP's gain for the tuned frequency (#27), and new IQ
+  recordings note their receiver and starting HackRF gain in their sidecar (#28).
+- Signals puts its filters beside the list in landscape, and Compare scrolls on small screens (#27).
+- Export group resolves the selection only once the library has loaded, also when Android recreated
+  the app behind the file picker (#27).
+
 ## [1.61.0] - 2026-12-19
 
 IQ Studio tools for saved recordings, an RF Lab that compares antennas and finds the best HackRF gains
