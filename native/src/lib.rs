@@ -1,38 +1,9 @@
 #![allow(dead_code,unused_imports,unused_variables)]
-mod b64;
-mod capture;
+// KAT's signal core: decoders and encoders, the receive pipeline, keys and key recovery, shared with
+// desktop KAT and KAT-GUI. This crate is the bridge between it and the app.
+use kat_core::{capture,keystore,protocols,radio,storage};
 #[cfg(feature = "gpu")]
-mod gpu;
-mod protocols;
-mod keystore;
-mod storage {
-    use std::path::PathBuf;
-    use std::sync::RwLock;
-    static CONFIG_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
-    /// The app's key folder, set once from Kotlin ([`crate::use_config_dir`]). The user's recovered
-    /// keys live here, as `~/.config/KAT/` holds them on the desktop; until it is set the core runs
-    /// on its embedded keys only, as before.
-    pub fn set_config_dir(dir: PathBuf) {
-        *CONFIG_DIR.write().unwrap_or_else(|e| e.into_inner()) = Some(dir);
-    }
-    pub fn resolve_config_dir() -> Option<PathBuf> {
-        CONFIG_DIR.read().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-}
-mod radio {
-    pub use demodulator::LevelDuration;
-    pub mod preset;
-    pub mod dsp;
-    pub mod pipeline;
-    pub mod tx;
-    /// Desktop KAT's Flipper Zero console session and receive stream, unchanged (`mobile_flipper`).
-    pub mod flipper_console;
-    pub mod demodulator {
-        #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-        pub struct LevelDuration {pub level:bool,pub duration_us:u32}
-        impl LevelDuration {pub fn new(level:bool,duration_us:u32)->Self{Self{level,duration_us}}}
-    }
-}
+use kat_core::gpu;
 
 mod mobile_rx;
 pub use mobile_rx::{ReceiveSession,ReceiveOutput};
@@ -41,11 +12,8 @@ pub mod rtlsdr;
 pub mod mobile_rtlsdr;
 pub mod mobile_flipper;
 pub mod mobile_ble;
-pub mod interop_fob;
-fn plural(n:usize)->&'static str{if n==1{""}else{"s"}}
-fn has_extension(path:&std::path::Path,extension:&str)->bool{
-    path.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case(extension))
-}
+/// KAT's `.fob` files.
+pub use kat_core::export::fob as interop_fob;
 
 use std::sync::{Mutex,OnceLock};
 use serde::Serialize;

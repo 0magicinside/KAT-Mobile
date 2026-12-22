@@ -528,13 +528,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "kat-mobile-rx-core"
-version = "1.61.0"
+name = "kat-core"
+version = "1.0.0"
+source = "git+https://github.com/KaraZajac/kat-core?tag=v1.0.0#352358bd2a42139e91b764fe5f4aa753c90676fc"
 dependencies = [
  "anyhow",
  "bytemuck",
  "chrono",
- "jni",
  "libloading 0.8.9",
  "num-complex",
  "pollster",
@@ -542,6 +542,18 @@ dependencies = [
  "serde_json",
  "tracing",
  "wgpu",
+]
+
+[[package]]
+name = "kat-mobile-rx-core"
+version = "1.61.0"
+dependencies = [
+ "anyhow",
+ "jni",
+ "kat-core",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

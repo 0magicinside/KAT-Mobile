@@ -93,7 +93,7 @@ class AppTest {
         compose.onNodeWithText("Changes").performClick()
         compose.onNodeWithText("What's new · ${BuildConfig.VERSION_NAME}").assertExists()
         compose.onNodeWithText("English edition").assertExists()
-        compose.onNodeWithText("KAT ${BuildConfig.KAT_CORE} receive core").assertExists()
+        compose.onNodeWithText("kat-core ${BuildConfig.KAT_CORE}").assertExists()
         capture("09-whats-new")
         compose.onNodeWithText("Close").performClick()
     }

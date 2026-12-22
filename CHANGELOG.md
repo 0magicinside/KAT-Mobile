@@ -35,6 +35,9 @@ All notable changes to KAT Mobile are documented here.
 
 ### Changed
 
+- **The decoders come from [kat-core](https://github.com/KaraZajac/kat-core)**, a library KAT Mobile, desktop KAT and
+  KAT-GUI share, in place of a copy of KAT's code in this repository. They read and send what they did. About and
+  bug reports name its version.
 - The HackRF gain saved with a capture follows HOP's gain for the tuned frequency (#27), and new IQ
   recordings note their receiver and starting HackRF gain in their sidecar (#28).
 - Signals puts its filters beside the list in landscape, and Compare scrolls on small screens (#27).

@@ -39,7 +39,7 @@ internal data class ResearchCase(
 
     fun description(d: ResearchDraft, standalone: Boolean = false) = buildString {
         appendLine(d.title)
-        if (d.versions) appendLine("KAT Mobile ${BuildConfig.VERSION_NAME} · Core ${BuildConfig.KAT_CORE} (reporting build)")
+        if (d.versions) appendLine("KAT Mobile ${BuildConfig.VERSION_NAME} · kat-core ${BuildConfig.KAT_CORE} (reporting build)")
         if (!standalone) {
             appendLine("Observed: ${d.actual}")
             appendLine("Expected: ${d.expected}")

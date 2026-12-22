@@ -9,15 +9,15 @@ plugins {
 // KAT Mobile's version follows KAT's. The version code is major * 10000 + minor * 100 + patch
 // (1.34.4 is 13404; 0.8.0 was 9).
 val katMobileVersion = "1.61.0"
-// The KAT release the receive core comes from: native/Cargo.toml's package version.
-val katCoreVersion = Regex("""(?m)^version\s*=\s*"([^"]+)"""")
+// The version of kat-core, KAT's signal core: the tag native/Cargo.toml names.
+val katCoreVersion = Regex("""(?m)^kat-core\s*=.*\btag\s*=\s*"v([^"]+)"""")
     .find(rootProject.file("native/Cargo.toml").readText())?.groupValues?.get(1)
-    ?: throw GradleException("native/Cargo.toml has no package version")
+    ?: throw GradleException("native/Cargo.toml names no version of kat-core")
 
 android {
     namespace = "app.katmobile"
     compileSdk = 36
-    // Links the Rust receive core in native/ (the cargo tasks below).
+    // Links the Rust part in native/ (the cargo tasks below).
     ndkVersion = "27.2.12479018"
     defaultConfig {
         applicationId = "io.karazajac.katmobile"
@@ -65,7 +65,7 @@ android {
     packaging { jniLibs.useLegacyPackaging = false }
 }
 
-// The receive core (native/) is built with cargo for each ABI and packaged from
+// The Rust part (native/: the bridge to kat-core and the RTL-SDR driver) is built with cargo for each ABI and packaged from
 // build/generated/katJni. -PkatAbis=arm64-v8a (comma-separated) builds only those ABIs; the
 // release APK packages arm64-v8a only, and x86_64 is for emulators.
 val rustTargets = mapOf(
@@ -118,7 +118,7 @@ for (abi in katAbis) {
     val (target, name) = rustTargets.getValue(abi)
     val library = nativeRoot.resolve("target/$target/release/libkat_rx.so")
     val build = tasks.register<Exec>("buildKat$name") {
-        description = "Builds the KAT receive core for $abi"
+        description = "Builds KAT's core for $abi"
         workingDir(nativeRoot)
         commandLine(cargo(), "build", "--locked", "--release", "--target", target, "--lib")
         inputs.dir(nativeRoot.resolve("src"))

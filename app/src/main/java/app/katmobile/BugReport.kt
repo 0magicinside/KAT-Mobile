@@ -71,7 +71,7 @@ internal fun reportText(description: String, diagnostics: String): String = buil
     appendLine(description.trim().ifBlank { "Describe what happened and what you expected." })
     appendLine()
     append("KAT Mobile " + BuildConfig.VERSION_NAME + (if (BuildConfig.DEBUG) " (QA)" else "") +
-        " · Core " + BuildConfig.KAT_CORE)
+        " · kat-core " + BuildConfig.KAT_CORE)
     if (diagnostics.isNotEmpty()) append("\n" + diagnostics)
 }
 

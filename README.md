@@ -90,9 +90,9 @@ arising from use of this software.
   Bluetooth it runs in a foreground service of its own, with an ongoing notification and **Stop RX**.
   **Notify on background reception** and **Detection vibration** alert while the app is out of sight.
   Turned off, Flipper reception stops when you leave the app (not for its own file pickers).
-- **KAT's core** — KAT 1.54.0's receive pipeline (burst detection, channel filtering, the AM and
-  FM slicers), its protocol decoders and encoders and its embedded keys, built from KAT's Rust
-  source and called over JNI. A signal is listed with its protocol, bit count, whether its
+- **KAT's core** — [kat-core](https://github.com/KaraZajac/kat-core), the library KAT Mobile shares with desktop
+  KAT and KAT-GUI: the receive pipeline (burst detection, channel filtering, the AM and FM slicers), the
+  protocol decoders and encoders and the embedded keys, written in Rust and called over JNI. A signal is listed with its protocol, bit count, whether its
   checksum holds, and its serial, button and counter, as KAT lists them; frames that fail their
   checksum are dropped.
 - **Transmit (HackRF or Flipper Zero)** — from a signal's details, as KAT's signal menu offers it: **Replay** sends the
@@ -187,7 +187,7 @@ Then, on Linux, macOS or Windows:
 ./gradlew -PkatAbis=arm64-v8a assembleRelease   # app/build/outputs/apk/release/app-release.apk
 ```
 
-Gradle builds the receive core in `native/` with cargo for each ABI (`-PkatAbis` picks them) and
+Gradle builds the Rust part in `native/` with cargo, which fetches kat-core, for each ABI (`-PkatAbis` picks them) and
 links it with the NDK's clang. It finds cargo through `$CARGO`, rustup's `~/.cargo/bin` or the
 `PATH`, and the NDK in the SDK or `$ANDROID_NDK_HOME`.
 
@@ -224,19 +224,15 @@ device). Test a transmission on air with a receiver you own (KAT with an RTL-SDR
   USB (`HackRfUsb.kt`, and `Transmit.kt` for desktop KAT's transmit sequence), RTL-SDR over USB
   (`RtlSdrUsb.kt`), the Flipper Zero's console over USB CDC (`FlipperUsb.kt`), the radio service,
   storage, import and export, and the tests.
-- `native/src/` — KAT 1.54.0's code: its receive pipeline, decoders, encoders and transmit waveform
-  (`radio/tx.rs`), and PSA's key search. Three files leave out what the app does not have (the
-  other key recovery, the user's key files, the vulnerability database), a few carry small edits
-  for the app, and the recordings
-  named in comments and tests keep their older paths. `lib.rs`, `mobile_rx.rs`,
-  `mobile_tx.rs`, `mobile_rtlsdr.rs`, `mobile_flipper.rs` and `mobile_ble.rs` are the JNI layer
-  (`mobile_tx.rs` does what desktop KAT's app does around its encoders; `mobile_ble.rs` reads the
-  KAT Pocket Remote's pulse stream and packs its transmissions), `rtlsdr/` is the embedded RTL2832U + R820T/R820T2/R828D
-  control driver adapted from desktop KAT's `rtl-sdr-rs` (MPL-2.0), with an E4000 tuner driver ported from librtlsdr (GPL-2.0-or-later), and `interop_fob.rs` is KAT's `.fob`
-  reader.
-- `tools/sync-kat-core.sh` brings a KAT release into `native/src`: `tools/sync-kat-core.sh ../KAT
-  v1.34.3 v1.34.4` merges KAT's changes in and keeps KAT Mobile's edits. A conflict means KAT
-  changed code that KAT Mobile edits. KAT Mobile's version follows KAT's.
+- `native/src/` — the bridge between the app and [kat-core](https://github.com/KaraZajac/kat-core), which holds
+  KAT's receive pipeline, decoders, encoders, transmit waveform and key recovery. `lib.rs`, `mobile_rx.rs`,
+  `mobile_tx.rs`, `mobile_recover.rs`, `mobile_rtlsdr.rs`, `mobile_flipper.rs` and `mobile_ble.rs` are the JNI
+  layer (`mobile_tx.rs` does what desktop KAT's app does around its encoders; `mobile_ble.rs` reads the KAT
+  Pocket Remote's pulse stream and packs its transmissions), and `rtlsdr/` is the embedded RTL2832U +
+  R820T/R820T2/R828D control driver adapted from desktop KAT's `rtl-sdr-rs` (MPL-2.0), with an E4000 tuner
+  driver ported from librtlsdr (GPL-2.0-or-later).
+- `native/Cargo.toml` names the version of kat-core. A decoder is added or fixed in kat-core, whose README says
+  how; then this line names the new version.
 
 ## Credits
 

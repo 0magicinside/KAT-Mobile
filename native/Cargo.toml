@@ -8,34 +8,28 @@ autobins = false
 [lib]
 name = "kat_rx"
 crate-type = ["cdylib", "rlib"]
-# The unit tests inside src/ are KAT's own and need modules this receive core leaves out (export,
-# TX, key recovery); they run in KAT's CI. This crate's tests are in tests/.
+# This crate's tests are in tests/; the decoders' own are kat-core's.
 test = false
 doctest = false
 
 [dependencies]
+# KAT's signal core, shared with desktop KAT and KAT-GUI.
+kat-core = { git = "https://github.com/KaraZajac/kat-core", tag = "v1.0.0" }
 jni = "0.21.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
-num-complex = "0.4"
 anyhow = "1"
-# GPU key recovery (cargo feature `gpu`, on by default): the compute backend KAT uses, over
-# wgpu (Vulkan on Android), shaders compiled in-process by naga. The CPU search is always the
-# fallback; build with --no-default-features for a wgpu-free core.
-wgpu = { version = "0.20", optional = true }
-pollster = { version = "0.3", optional = true }
-bytemuck = { version = "1", optional = true, features = ["derive"] }
-# OpenCL for the HiTag2 search (cargo feature `opencl`, on by default): the GPU vendor's own compute
-# API, loaded at run time from the phone's libOpenCL.so (a phone without one keeps Vulkan or the
-# CPU). Tried first on a Qualcomm Adreno, whose Vulkan path stalled partway (KAT-Mobile #15).
-libloading = { version = "0.8", optional = true }
 
 [features]
 default = ["gpu", "opencl"]
-gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
-opencl = ["gpu", "dep:libloading"]
+# Key recovery on the phone's GPU: over wgpu (Vulkan on Android), the CPU search always the fallback;
+# --no-default-features builds a wgpu-free core.
+gpu = ["kat-core/gpu"]
+# OpenCL for the HiTag2 search: the GPU vendor's own compute API, loaded at run time from the phone's
+# libOpenCL.so (a phone without one keeps Vulkan or the CPU). Tried first on a Qualcomm Adreno, whose
+# Vulkan path stalled partway (#15).
+opencl = ["gpu", "kat-core/opencl"]
 
 [profile.release]
 opt-level = 3

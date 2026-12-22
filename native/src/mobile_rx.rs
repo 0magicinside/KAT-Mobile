@@ -13,7 +13,7 @@ pub struct ReceiveOutput {pub active:bool,pub power_db:f32,pub bursts:Vec<Receiv
 impl ReceiveSession {
     pub fn new(rate:u32,frequency:u32)->Self{Self::with_format(rate,frequency,0.0,IqFormat::Cs8)}
     pub fn with_offset(rate:u32,frequency:u32,offset:f64)->Self{Self::with_format(rate,frequency,offset,IqFormat::Cs8)}
-    pub fn with_format(rate:u32,frequency:u32,offset:f64,format:IqFormat)->Self{Self{pipeline:RxPipeline::new(rate,offset,frequency),format}}
+    pub fn with_format(rate:u32,frequency:u32,offset:f64,format:IqFormat)->Self{Self{pipeline:RxPipeline::new(rate,offset,frequency).keep_iq(false),format}}
     pub fn process(&mut self,bytes:&[u8])->ReceiveOutput{let bursts=self.pipeline.process(bytes,self.format);self.output(bursts)}
     pub fn flush(&mut self)->ReceiveOutput{let bursts=self.pipeline.flush();self.output(bursts)}
     fn output(&mut self,bursts:Vec<Burst>)->ReceiveOutput{
