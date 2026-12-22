@@ -92,6 +92,9 @@ A bug hunt through KAT Mobile and KAT.
   once its key is known, and two KeeLoq keys that both fit are no longer treated as a result.
 - The recovered key of a Fiat V2 fob with the hardened HiTag2 frame is recognised afterwards; the recovery was
   offered again.
+- "Recover key" is no longer offered for the newer FCA fobs' Fiat V2 frames (Jeep Renegade and Wrangler, Alfa Romeo
+  Giulia and Stelvio, Chrysler Pacifica, and others): they are Hitag AES fobs, whose key cannot be recovered from
+  recordings, and the search ran for nothing.
 
 **Receiving**
 
