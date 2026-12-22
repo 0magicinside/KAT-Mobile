@@ -45,6 +45,12 @@ All notable changes to KAT Mobile are documented here.
 
 ### Fixed
 
+- **BMW/Mini V3 buttons have their own names**: a Lock was shown as "Panic", an Unlock as "Trunk" and a Trunk as
+  "Unlock". The names now are what was pressed in the recordings of two Mini keys and a BMW E60.
+- **Fewer remotes that are not there**: a damaged frame of a Fiat V1, Renault V1 or old VW remote could be listed as a
+  Renault/xHorse V4, Hitag2 or Nissan V0 remote, and hid the remote's own frames behind it. Ford V0 no longer takes a
+  frame of zeros for a remote.
+
 A bug hunt through KAT Mobile and KAT.
 
 **KAT Vault and your data**
