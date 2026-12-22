@@ -40,6 +40,83 @@ All notable changes to KAT Mobile are documented here.
 - Signals puts its filters beside the list in landscape, and Compare scrolls on small screens (#27).
 - Export group resolves the selection only once the library has loaded, also when Android recreated
   the app behind the file picker (#27).
+- Recovering a KeeLoq key asks for three presses instead of two: two fit a wrong key about as often as
+  the right one.
+
+### Fixed
+
+A bug hunt through KAT Mobile and KAT.
+
+**KAT Vault and your data**
+
+- **The vault opens again after a late write.** A preference written just after the vault sealed (an export
+  that finished late, a Flipper connected while locking) made every later unlock fail. It no longer happens,
+  and a vault already stuck this way opens.
+- **Importing a .fob with raw IQ no longer empties the session.** A file with more than 4 MB of it dropped every
+  other signal from the recent session. The IQ stays in the signal library, and exports still carry it.
+- **The vault stays open behind the app's own file picker.** Set to lock **Now**, it locked as the picker opened, and
+  the result was lost: every import did nothing, and every export left an empty file without a word. It now stays
+  open for five minutes, or for the chosen delay if that is longer. "Lock on screen off" still locks it, and then
+  the app says that nothing was imported or exported and leaves no empty file.
+- With "Lock on screen off" turned off, KAT Mobile no longer locks in the middle of use: Android 14 and later can
+  report the screen going off only when the app is opened again, and the delay started anew from there.
+- A private notification no longer shows the result of a key recovery, the remote's serial with it, in its expanded
+  text. Tune's settings are sealed with the rest.
+- Desktop KAT's `session.json` is refused with a hint instead of replacing the phone's session with empty entries,
+  and Undo no longer puts signals of the session before into an imported one.
+- Importing and restoring large files no longer freezes the app. "Restore defaults" keeps the favorite frequencies.
+
+**Sending**
+
+- **Exports continue from the last code sent.** A .fob (or JSON) exported after a send held the old frame beside
+  the new counter, so desktop KAT sent a code the car had seen. The app's own JSON keeps its decode and the
+  measured frequency when imported again.
+- **A recording of several presses goes on from its last press**, not its first, whose next code the remote had
+  already sent itself.
+- **HackRF transmissions end cleanly**: up to 4 ms of older samples could follow a signal, and very short ones never
+  started. Sending works on Android 8, where it always failed, and a transfer the HackRF only half took is an error
+  instead of "Sent".
+- A car command the remote has no button for is refused instead of sending the captured button under its name, and
+  the button sent is named as the remote numbers it (TX Lock on a Honda V2 was reported as Unlock).
+- A send whose samples cannot be prepared no longer ends the reception that was running.
+- From the shared core: a KeeLoq remote's counter no longer goes astray after a send whose frame also fits another
+  maker's key, Ford V1 counters such as `0x20` and `0x1000` are read right, Honda V2's TX Lock is a Lock, and 61-bit
+  Mitsubishi V0 remotes send a new code every time ([KAT's changelog](https://github.com/KaraZajac/KAT/blob/main/CHANGELOG.md)).
+
+**Key recovery**
+
+- **"Recover key" is offered for KeeLoq, Jaguar Land Rover and FAAC remotes the phone heard.** It appeared only
+  for imported desktop files.
+- HiTag2 recovery starts from the signal shown and its newest partner. It started from the oldest capture, and was
+  refused or searched for a key two presses days apart do not share. A signal's protocol is updated in Signals too
+  once its key is known, and two KeeLoq keys that both fit are no longer treated as a result.
+- The recovered key of a Fiat V2 fob with the hardened HiTag2 frame is recognised afterwards; the recovery was
+  offered again.
+
+**Receiving**
+
+- **Starting Bluetooth RX on a frequency the Flipper cannot receive** could close the app; it says which bands work.
+  Disconnect works while connecting, a delayed reply no longer ends the session, and a signal heard just before a
+  retune keeps the frequency it was heard on.
+- An RTL-SDR with an E4000 tuner could stay deaf while the app said it was receiving, when one of its settings
+  failed to arrive.
+- An unplugged radio is noticed at once instead of after five seconds, Stop no longer waits up to a second with a
+  HackRF, and tuning an RTL-SDR past its range no longer ends reception.
+- Plugging in a Flipper no longer ends Dual / Triple RX, and a dark-mode switch or unfolding no longer ends
+  Bluetooth RX with background RX off.
+- With "Ignore duplicates" off, a held button is one entry instead of a new one every half second. Presses recorded
+  over Bluetooth with Remote 0.13 or later are counted once. The reception notification shows the radio and
+  frequency in use.
+- A pre-roll at 8 MS/s and more is written alongside the recording, which had a gap right after its trigger.
+- Location tagging crashed on Android 8 to 10 when a provider was switched on or off. It tags a capture only with a
+  fix from the last two minutes, and never an analysed IQ file.
+
+**The app**
+
+- Signal details, a report draft and a picker opened from them survive Android recreating the app.
+- "Auto-save radio settings" keeps an edit made just before leaving the page, and says why when a value does not fit.
+- The IQ export dialog can be closed while the export runs. A link opened on a phone without a browser no longer
+  crashes the app. The IQ budget uses an idle RTL-SDR's own sample rate.
 
 ## [1.61.0] - 2026-12-19
 

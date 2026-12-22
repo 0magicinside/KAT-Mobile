@@ -48,9 +48,11 @@ object Hub {
     private var generation=0
     /** A save asked for while loading, written once the load is in. */
     private var saveWhenLoaded=false
+    /** The newest of [items] the session holds. One too large by itself is left out alone: the list ended at it,
+     * so an imported .fob with 4 MB of raw IQ emptied the whole session (it is in the library: [importCapture]). */
     private fun bounded(items:List<Capture>):List<Capture>{
         var pulseCount=0;var metadataSize=0
-        return items.asReversed().take(settings.value.maxCaptures).takeWhile{c->
+        return items.asReversed().take(settings.value.maxCaptures).filter{it.pulses.size<=200_000&&it.metadata.length<=4*1024*1024}.takeWhile{c->
             pulseCount+=c.pulses.size;metadataSize+=c.metadata.length
             pulseCount<=200_000&&metadataSize<=4*1024*1024
         }.asReversed()
@@ -123,19 +125,27 @@ object Hub {
      * KeeLoq (BF_…), a HiTag2 or JLR fob becomes sendable). Captures without pulses are left as they are. */
     @Synchronized fun redecodeCaptures(ids:Set<String>){
         if(ids.isEmpty())return
+        val changed=mutableListOf<Capture>()
         captures.value=captures.value.map{c->
             if(c.id !in ids || c.pulses.isEmpty())c
             else NativeDecoder.identify(c.pulses,c.frequency,c.modulation)?.takeIf{it.decode.isNotBlank()}
-                ?.let{rec->c.copy(protocol=rec.name.substringBefore(" + "),recognition=rec.evidence).withDecode(rec.decode)}?:c
+                ?.let{rec->c.copy(protocol=rec.name.substringBefore(" + "),recognition=rec.evidence).withDecode(rec.decode).also(changed::add)}?:c
         }
+        refreshLibrary(changed)
         persist()
+    }
+    /** The library's copies of [changed] too: Signals went on listing the remote under its name before the key
+     * was found, and a group export held a counter already sent. */
+    private fun refreshLibrary(changed:List<Capture>){
+        if(changed.isNotEmpty())runCatching{library?.refresh(changed)}.onFailure{notice.value="Signal not saved to library: "+it.message}
     }
     @Synchronized fun rememberPocketFrequency(hz:Long){settings.value=settings.value.copy(frequency=hz);persist()}
     @Synchronized fun configure(s:RadioSettings){check(!loading.value){"The saved session is still opening"};check(!status.value.running&&!offlineBusy.value){"Stop reception or analysis before changing settings"};s.validate();settings.value=s;persist()}
     @Synchronized fun add(incoming:Capture, keySearch:Boolean=true){
         // Tag a live reception with where it was heard, when location tagging is on (Settings).
-        // Imports keep the location from their file; rf-peak previews are not stamped.
-        val c=if(incoming.location==null && !incoming.source.contains("import",ignoreCase=true) && incoming.rfPeak==null && incoming.edgePreview==null)
+        // Imports and IQ files keep the location of their file (a recording analysed at home was not heard
+        // there); rf-peak previews are not stamped.
+        val c=if(incoming.location==null && !incoming.source.contains("import",ignoreCase=true) && incoming.source!="IQ file" && incoming.rfPeak==null && incoming.edgePreview==null)
             LocationTag.current()?.let{incoming.copy(location=it)}?:incoming else incoming
         // An undecrypted PSA (TEA) frame waits for PSA's key search ([KeySearch]) and joins the list
         // when it ends. Without the search (Settings): a listed PSA frame joins undecrypted and an
@@ -175,7 +185,8 @@ object Hub {
         val identity=c.identity
         val same=captures.value.lastOrNull{it.sameReceptionAs(c,identity)}
         // A repeat counts on the first reception, whose pulses the entry keeps: its measurement (SNR, offset) stays with them.
-        if(same!=null&&(settings.value.ignoreDuplicates||c.time-same.time<500)){
+        // Within half a second of the last one heard, as desktop KAT: counted from the first, a held button was a new entry every 500 ms.
+        if(same!=null&&(settings.value.ignoreDuplicates||c.time-(lastHeard.value[same.id]?:same.time)<500)){
             captures.value=captures.value.map{if(it.id==same.id)it.copy(repeats=it.repeats+1,
                 protocol=if(c.protocol!="Unknown")c.protocol else it.protocol,recognition=it.recognition.ifBlank{c.recognition},offsetHz=it.offsetHz?:c.offsetHz)
                 .let{merged->if(merged.decode.isBlank())merged.withDecode(c.decode)else merged} else it}
@@ -212,6 +223,7 @@ object Hub {
         val sent=r.plan.sent
         if(sent!=null){
             captures.value=captures.value.map{if(it.id==r.captureId)it.withDecode(sent.toString())else it}
+            refreshLibrary(captures.value.filter{it.id==r.captureId})
             // The panel too when it shows that entry: it is sent from as well.
             if(latestReception.value?.id==r.captureId)captures.value.firstOrNull{it.id==r.captureId}?.let{latestReception.value=it}
         }
@@ -285,11 +297,30 @@ object Hub {
     }
     /** The last save, waited for (end of reception). A failure is a notice, as in [persist]: it used to throw out of the receive job and crash the app (storage full, Keystore failure). */
     suspend fun flush(){load?.join();pending?.join();writer.withLock{if(readable)runCatching{vault?.save(Saved(settings.value,captures.value))}.onFailure{notice.value="Could not save: ${it.message}"}}}
-    @Synchronized fun importCapture(c:Capture){
-        // Imported metadata is kept as supplied; raw pulses never replace its saved counter.
-        library?.put(c);captures.value=bounded(captures.value+c);persist()
+    fun importCapture(c:Capture){
+        // Imported metadata is kept as supplied; raw pulses never replace its saved counter. Sealed before
+        // taking the lock, which the screen waits for: a .fob with raw IQ is megabytes.
+        library?.put(c)
+        synchronized(this){captures.value=bounded(captures.value+c.withoutIq());persist()}
     }
-    @Synchronized fun restore(state:Saved){check(!status.value.running&&!offlineBusy.value){"Stop reception or the IQ analysis before importing a session"};state.settings.validate();library?.replace(state.captures);generation++;settings.value=state.settings;captures.value=bounded(state.captures);latestReception.value=null;lastRecognized.value=null;persist()}
+    /** [c] with the raw IQ its import left in the library ([Capture.withoutIq]), for an export. */
+    internal fun withIq(c:Capture):Capture =if(!c.iqInLibrary)c
+        else runCatching{library?.get(c.id)}.getOrNull()?.let{c.copy(metadata=it.metadata)}?:c
+    /** Replaces the session and the library's live signals. Not for the main thread: a full session takes seconds to seal. */
+    fun restore(state:Saved){
+        fun idle()=check(!status.value.running&&!offlineBusy.value){"Stop reception or the IQ analysis before importing a session"}
+        idle();state.settings.validate()
+        val db=library;val rows=db?.sealed(state.captures)
+        synchronized(this){
+            idle()
+            if(db!=null&&rows!=null)db.replace(rows)
+            generation++;settings.value=state.settings;captures.value=bounded(state.captures)
+            latestReception.value=null;lastRecognized.value=null
+            // Nothing of the session before: "Undo" put its deleted signals into this one.
+            removed=emptyList();removedTimes=emptyMap();lastHeard.value=emptyMap()
+            persist()
+        }
+    }
     val exportingIq = MutableStateFlow(false)
 
     fun exportRecording(context: Context, uri: android.net.Uri, file: java.io.File, target: IqFormat?, includeNotes: Boolean = false) {

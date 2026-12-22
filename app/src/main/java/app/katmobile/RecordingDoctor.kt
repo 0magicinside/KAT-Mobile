@@ -58,8 +58,8 @@ internal fun inspectSignal(c: Capture): Inspection {
     } else checks += Finding("Timing","No valid pulses","Unknown")
     val radio = buildMap {
         val source = c.source.takeIf { it in listOf("HackRF","RTL-SDR","Flipper Zero",
-            "HackRF · channel A","HackRF · channel B","HackRF · channel C","IQ file","Pocket Bluetooth") }
-        put("Receiver",source ?: if(c.rxGain!=null) "HackRF" else "Unknown")
+            "HackRF · channel A","HackRF · channel B","HackRF · channel C","IQ file","Pocket Bluetooth","Pocket BLE live") }
+        put("Receiver",source?.let { captureSource(c) } ?: if(c.rxGain!=null) "HackRF" else "Unknown")
         put("Tuned (Hz)",c.frequency.toString())
         c.offsetHz?.takeIf { it.isFinite() }?.let { offset ->
             put("Offset (Hz)",String.format(Locale.US,"%+.1f",offset))

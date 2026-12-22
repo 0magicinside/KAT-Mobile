@@ -123,7 +123,7 @@ internal fun Capture.commandKey():String? {
     }
     // Refresh the newest page only when this group's count changes.
     val rows by produceState(emptyList<Pair<Long,Reception>>(),db,c.id,cursor,refresh,if(cursor==Long.MAX_VALUE)c.repeats else 0){
-        value=withContext(Dispatchers.IO){db.receptionPage(c.id,cursor)}
+        value=withContext(Dispatchers.IO){runCatching{db.receptionPage(c.id,cursor)}.getOrDefault(emptyList())}
     }
     if(rows.isEmpty())Text("No individual receptions saved for this entry.",color=Dim)
     rows.take(10).forEachIndexed{index,(seq,event)->

@@ -97,11 +97,18 @@ object KeyRecovery {
      * receive-only, known key or not). The others as KAT's core decides it: a HiTag2 remote's decode
      * says "encoder-capable" with or without a key, since its encoder can replay it, so the core looks
      * for a key that verifies the frame (one saved by a recovery too, also after a restart). */
-    private fun keyUnknown(c: Capture): Boolean = when {
-        isKeeloqChip(c.protocol) -> c.protocol.endsWith("[$KEELOQ_UNKNOWN]")
-        c.protocol.startsWith("KeeLoq") -> c.protocol == KEELOQ_UNKNOWN && bits(c) == 64
-        else -> !NativeTx.actions(c.decode).key_known
+    private fun keyUnknown(c: Capture): Boolean = decodedAs(c).let { name ->
+        when {
+            isKeeloqChip(name) -> name.endsWith("[$KEELOQ_UNKNOWN]")
+            name.startsWith("KeeLoq") -> name == KEELOQ_UNKNOWN && bits(c) == 64
+            else -> !NativeTx.actions(c.decode).key_known
+        }
     }
+
+    /** What [c] was decoded as ("KeeLoq (Unknown)", "Ford V1 (JLR)"). A reception is listed under its
+     * decoder's name ("KeeLoq", "Ford V1"); only a desktop .fob's protocol says more, so the recovery
+     * was offered for those files and never for a KeeLoq, JLR or FAAC remote the phone had heard. */
+    private fun decodedAs(c: Capture): String = field(c, "protocol") ?: c.protocol
 
     private fun frame(c: Capture): NativeRecover.Frame? {
         val data = field(c, "data") ?: return null
@@ -109,11 +116,12 @@ object KeyRecovery {
         return NativeRecover.Frame(c.protocol, data, field(c, "extra"), bits)
     }
 
+    /** By the name it is listed under first: the decode is JSON, and [offer] asks of every capture in the session. */
     private fun kindOf(c: Capture): Pair<String, String>? = when {
-        c.protocol == "Ford V1 (JLR)" -> "jlr" to "JLR car key"
-        c.protocol == "FAAC SLH" -> "faac" to "FAAC SLH seed"
-        c.protocol.startsWith("KeeLoq") || isKeeloqChip(c.protocol) -> "keeloq" to "KeeLoq key"
         c.protocol in HITAG2 -> "hitag2" to "HiTag2 key"
+        c.protocol.startsWith("KeeLoq") || isKeeloqChip(c.protocol) -> "keeloq" to "KeeLoq key"
+        c.protocol == "Faac SLH" -> "faac" to "FAAC SLH seed"
+        c.protocol.startsWith("Ford V1") && decodedAs(c) == "Ford V1 (JLR)" -> "jlr" to "JLR car key"
         else -> null
     }
 
@@ -140,10 +148,15 @@ object KeyRecovery {
         if (!keyUnknown(selected)) return Offer.None
         val key = (remoteKey(selected, kind) ?: return Offer.None).lowercase()
         if ("$kind/$key" in recovered) return Offer.None
-        val min = if (kind == "faac") 3 else 2
+        // Two presses of a KeeLoq remote fit a wrong key about as often as the right one.
+        val min = if (kind == "faac" || kind == "keeloq") 3 else 2
         val group = captures.filter { kindOf(it)?.first == kind && remoteKey(it, kind)?.lowercase() == key && keyUnknown(it) }
         // Distinct presses (different frames) only.
-        val frames = group.mapNotNull(::frame).distinctBy { it.data to it.extra }
+        // The core's HiTag2 search starts from the first frame, and pairs the newest that goes with it: the
+        // capture shown, as desktop's. Started from the oldest, it was refused when that one was another button's
+        // (FCA fobs), or searched for a key two presses days apart do not share.
+        val shownFirst = if (kind == "hitag2") group.sortedByDescending { it.id == selected.id } else group
+        val frames = shownFirst.mapNotNull(::frame).distinctBy { it.data to it.extra }
         return if (frames.size >= min) {
             Offer.Ready(Candidate(kind, label, key.uppercase(), group.map { it.id }.toSet(), frames))
         } else {
@@ -175,7 +188,7 @@ object KeyRecovery {
     /** What a recovery does and roughly how long, for the button's hint. */
     fun hint(kind: String): String = when (kind) {
         "hitag2" -> "Two presses of the remote recover its HiTag2 key. On the phone's GPU if it has one, else the CPU — this can take a while."
-        "keeloq" -> "Two presses recover a magic-serial KeeLoq key (a 2^32 search, GPU or CPU). With a third press, a key it finds is almost certainly the right one."
+        "keeloq" -> "Three presses recover a magic-serial KeeLoq key (a 2^32 search, GPU or CPU)."
         "jlr" -> "Two presses recover the fob's car key (a 2^32 search). The key is a vehicle secret and is not shown."
         "faac" -> "Three or more presses recover the remote's seed (a 2^32 search)."
         else -> ""

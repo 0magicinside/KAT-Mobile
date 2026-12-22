@@ -87,7 +87,15 @@ internal object PocketBle {
     private var startGate = CompletableDeferred<Unit>()
 
     fun beginReception(context: android.content.Context) {
-        if (ready.value && keepInBackground(context)) startGate.complete(Unit)
+        if (!ready.value) return
+        // Checked before the service starts: the session refused it and stopped the service at once, and Android
+        // closes an app whose service is stopped before it showed its notification.
+        val hz = pendingHz.get().takeIf { it != 0L } ?: Hub.settings.value.frequency
+        if (standalone && !validRx(hz)) {
+            Hub.notice.value = "CC1101 receive bands: 281–361, 378–481 and 749–962 MHz. Choose a frequency in one of them first."
+            return
+        }
+        if (keepInBackground(context)) startGate.complete(Unit)
     }
 
     /**
@@ -113,6 +121,8 @@ internal object PocketBle {
     }
 
     private var session: Job? = null
+    /** The link being opened (up to 20 s, and 60 more for pairing): Disconnect closes it, which ends the wait. */
+    @Volatile private var opening: BleLink? = null
 
     val selected = MutableStateFlow<BluetoothDevice?>(null)
 
@@ -172,6 +182,9 @@ internal object PocketBle {
 
     @SuppressLint("MissingPermission")
     fun connect(activity:ComponentActivity,device:BluetoothDevice,remote:Boolean){
+        // A check of the Remote that ends after the app locked connects here: the address would be
+        // written beside the sealed copy of these preferences, and a locked app starts no radio.
+        if(AppLock.locked)return
         val prefs=activity.getSharedPreferences("flipper_connections",0)
         prefs.edit().putStringSet("saved",prefs.getStringSet("saved",emptySet()).orEmpty()+device.address).apply()
         standalone=remote
@@ -181,6 +194,7 @@ internal object PocketBle {
     }
 
     fun forget(activity:ComponentActivity,device:BluetoothDevice){
+        if(AppLock.locked)return
         val prefs=activity.getSharedPreferences("flipper_connections",0)
         prefs.edit().putStringSet("saved",prefs.getStringSet("saved",emptySet()).orEmpty()-device.address).apply()
         if(selected.value==device)selected.value=null
@@ -244,7 +258,8 @@ internal object PocketBle {
                 Hub.status.value = RadioStatus(message = "Connecting to Pocket via Bluetooth…")
 
                 link.onSignalStrength=java.util.function.IntConsumer {linkDbm.value=it.takeIf { v -> v in -126..0 }}
-                link.open(device)
+                opening = link
+                try { link.open(device) } finally { opening = null }
 
                 ensureActive()
 
@@ -457,7 +472,11 @@ internal object PocketBle {
                                     BleHistory.boundary()
 
                                     savePeak(peaks.finish(),frequency)
-                                    frequency=confirmed(ack)
+                                    val tuned=confirmed(ack)
+                                    // The Remote restarted its receiver (and stream) on the new channel. The frames ours
+                                    // still held were heard on the old one: they were saved with the new, and Replay sent there.
+                                    singleStreams?.restart(tuned)
+                                    frequency=tuned
                                     channelRequest=requested
 
                                     last=frameCount(ack)
@@ -466,8 +485,6 @@ internal object PocketBle {
 
                                     BleHistory.tuning.value="Confirmed · ${frequency} Hz"
                                     Hub.rememberPocketFrequency(requested)
-                                    // The Remote restarted its receiver (and stream) on the new channel.
-                                    singleStreams?.restart(frequency)
 
                                 } catch(e:IllegalArgumentException){BleHistory.tuning.value="Tune failed · still ${frequency} Hz";Hub.notice.value=e.message.orEmpty()}
 
@@ -494,7 +511,8 @@ internal object PocketBle {
                                 savePeak(peaks.read(android.os.SystemClock.elapsedRealtime(),report[110].toInt(),count!=last),frequency)
 
                             // Manual recording reads the measured PWM frame even without an RSSI trigger.
-                            if(ledPreview && count!=last && LedRecording.state.value.active){
+                            // Not beside a stream, whose frames are recorded as they are decoded: every press counted twice.
+                            if(singleStreams==null && ledPreview && count!=last && LedRecording.state.value.active){
                                 val data=java.nio.ByteBuffer.wrap(report).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                                 val us=List(50){i->data.getShort(10+2*i).toInt() and 65535}
                                 val c=Capture(frequency=frequency,source="Pocket BLE live",protocol="Unknown",
@@ -708,7 +726,14 @@ internal object PocketBle {
 
             } catch (e: CancellationException) { throw e }
 
-            catch (e: Exception) { if (isActive) ConnectedRx.interrupted(app); android.util.Log.w("PocketBle","Receiver session stopped",e); Hub.notice.value = e.cause?.message ?: e.message ?: "Pocket RPC timed out. Return to Pocket Home and reconnect." }
+            catch (e: Exception) {
+                android.util.Log.w("PocketBle","Receiver session stopped",e)
+                // Not for a Disconnect, which cancels the session: whatever it cut short failed for that reason.
+                if (isActive) {
+                    ConnectedRx.interrupted(app)
+                    Hub.notice.value = e.cause?.message ?: e.message ?: "Pocket RPC timed out. Return to Pocket Home and reconnect."
+                }
+            }
 
             finally {
 
@@ -723,7 +748,8 @@ internal object PocketBle {
                 remoteLink = null
                 txLink = null
                 link.close()
-                app.stopService(android.content.Intent(app, ConnectedBleService::class.java))
+                // ConnectedBleService ends itself once `active` is false: stopped from here before it had shown its
+                // notification, Android closed the app.
                 dualAvailable.value=false
                 streamCapable.value=null
                 txCapable.value=false
@@ -934,7 +960,7 @@ internal object PocketBle {
 
 
 
-    fun stop() { session?.cancel() }
+    fun stop() { session?.cancel(); opening?.abandon() }
 
 }
 

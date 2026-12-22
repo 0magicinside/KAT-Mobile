@@ -28,6 +28,7 @@ class RadioService:Service() {
     private lateinit var iqWriter: UsbIqWriter
     private var recorded=0L
     private var history: IqHistory? = null
+    private var preRoll: PreRoll? = null
     private var armed = false
     private var intervalPeak=-120.0
     private lateinit var quietTimer: IqQuietTimer
@@ -92,11 +93,13 @@ class RadioService:Service() {
         txJob=scope.launch{
             Hub.status.update{it.copy(transmitting=true,message="Transmitting ${request.what}…")}
             Hub.txMessage.value="Transmitting ${request.what}…"
-            var resume=receiving
+            var resume=false
             try{
                 // The samples first: nothing is keyed until they are ready.
                 val iq=NativeTx.iq(request.plan)
-                if(receiving){pausedForTx=true;radio?.stop();job?.cancelAndJoin()}
+                // From here on reception is resumed: samples that could not be made had started a second receiver on
+                // the running one's radio, which ended both.
+                if(receiving){resume=true;pausedForTx=true;radio?.stop();job?.cancelAndJoin()}
                 val manager=getSystemService(UsbManager::class.java)
                 val device=manager.deviceList.values.firstOrNull{it.deviceName==name&&HackRfUsb.supported(it)}?:error("HackRF is unavailable")
                 val s=Hub.settings.value
@@ -205,6 +208,7 @@ class RadioService:Service() {
         lastFrequency=frequency
         Hub.lastRecognized.value=null
         Hub.status.value=RadioStatus(running=true,device=SdrDevices.displayName(device),radioKind=RadioKind.FLIPPER,frequency=frequency,message="Opening the Flipper Zero's console…")
+        showReception()
         holdWakeLock()
         job=scope.launch{
             val recognizer=ProtocolRecognizer()
@@ -283,6 +287,8 @@ class RadioService:Service() {
             .setContentText("${"%.3f".format(Hub.status.value.frequency/1e6)} MHz · $label reception")
             .setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
     }
+    /** The notification for the reception that starts now: the one posted with the service showed the radio and frequency of the last. */
+    private fun showReception()=getSystemService(NotificationManager::class.java).notify(8,notification())
     private fun startReceiver(name:String){
         stoppingRx=false
         val manager=getSystemService(UsbManager::class.java)
@@ -297,6 +303,7 @@ class RadioService:Service() {
         activeIqFormat=if(kind==RadioKind.RTLSDR)IqFormat.CU8 else IqFormat.CS8
         Hub.lastRecognized.value=null
         Hub.status.value=RadioStatus(running=true,device=SdrDevices.displayName(device),radioKind=kind,activeSampleRate=rate,frequency=s.frequency,message="Opening ${kind.label} USB reception…")
+        showReception()
         holdWakeLock()
         job=scope.launch {
             var engine:ReceivePipeline?=null
@@ -355,10 +362,17 @@ class RadioService:Service() {
                                     synchronized(fileLock){
                                         if(s.hopping||armed||recording!=null)Hub.notice.value="Stop hopping or IQ recording before tuning"
                                         else{
-                                            usb.tune(Wire.liveCenter(target,usbRate));pendingFrequency.set(target);lastFrequency=target
-                                            Hub.settings.update{it.copy(frequency=target)}
-                                            Hub.status.update{it.copy(frequency=target)}
-                                            Hub.persist()
+                                            // One the radio cannot tune to (an RTL-SDR's end at 24 and 1766 MHz) is refused; it ended reception.
+                                            val refused=runCatching{usb.tune(Wire.liveCenter(target,usbRate))}.exceptionOrNull()
+                                            if(refused!=null){
+                                                usb.tune(Wire.liveCenter(lastFrequency,usbRate))
+                                                Hub.notice.value=refused.message?:"This radio cannot tune to that frequency"
+                                            }else{
+                                                pendingFrequency.set(target);lastFrequency=target
+                                                Hub.settings.update{it.copy(frequency=target)}
+                                                Hub.status.update{it.copy(frequency=target)}
+                                                Hub.persist()
+                                            }
                                         }
                                     }
                                 }
@@ -388,14 +402,15 @@ class RadioService:Service() {
                                                 }
                                             }
                                         }
-                                        if (recording != null) {
-                                            try { writeRecorded(chunk,n) } catch(e: Exception) {
+                                        val writing=preRoll
+                                        if (recording != null && writing != null) {
+                                            try { writing.read(chunk,n) } catch(e: Exception) {
+                                                preRoll=null
                                                 disarm()
                                                 Hub.notice.value=e.message ?: "Could not write IQ recording"
                                             }
                                             if (armed && finishForSilence) closeRecording()
-                                        }
-                                        history?.append(chunk,n)
+                                        } else history?.append(chunk,n)
                                     }
                                     displayWindow.observe(chunk,n)
                                     engine!!.process(chunk,n)
@@ -414,7 +429,9 @@ class RadioService:Service() {
                     }
                 }
             }catch(_:CancellationException){}
-            catch(e:Exception){Hub.log("RX stopped: ${e.message}");Hub.notice.value=e.message?:"USB reception interrupted"
+            catch(e:Exception){Hub.log("RX stopped: ${e.message}")
+                // Not for a Stop: what it cut short (a hop's retune) failed for that reason.
+                if(!stoppingRx && !pausedForTx)Hub.notice.value=e.message?:"USB reception interrupted"
                 if(isActive && !stoppingRx && !pausedForTx && Hub.status.value.usbRxStartedMs>0)
                     ConnectedRx.interrupted(this@RadioService, flipper=false)
             }
@@ -488,11 +505,11 @@ class RadioService:Service() {
                 }
                 sidecar.writeText(StateFormat.gson.toJson(metadata))
                 recorded=0;recordFile=file;recording=file.outputStream().buffered(256*1024)
-                history?.replay(::writeRecorded)
+                preRoll=PreRoll(checkNotNull(history){"Wait for USB reception to start"},::writeRecorded)
                 if(s.iqSaveSigmf) File(dir,file.nameWithoutExtension+".sigmf-meta").writeText(
                     sigmfMetadata(file,iq,IqSpec(rate,center,lastFrequency),started,true))
             } catch(e:Exception) {
-                runCatching{recording?.close()};recording=null;recordFile=null
+                runCatching{recording?.close()};recording=null;recordFile=null;preRoll=null
                 file.delete();sidecar.delete();File(dir,file.nameWithoutExtension+".sigmf-meta").delete()
                 throw e
             }
@@ -503,14 +520,17 @@ class RadioService:Service() {
         synchronized(fileLock) {
             val file = recordFile ?: return
             try {
+                preRoll?.finish()
                 recording?.close()
                 if (recorded > 0 && file.length() == recorded) {
                     Hub.finishedIq.value = file
                     Hub.log("IQ recording complete · $recorded bytes")
                 } else Hub.notice.value = "No complete IQ recording was saved"
             } catch (e: Exception) {
+                runCatching { recording?.close() }
                 Hub.notice.value = e.message ?: "Could not finish IQ recording"
             } finally {
+                preRoll = null
                 recording = null
                 recordFile = null
                 Hub.status.value = Hub.status.value.copy(recording = "")

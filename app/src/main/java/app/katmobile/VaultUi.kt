@@ -314,6 +314,7 @@ private val LocalSecurityPanel = staticCompositionLocalOf<MutableState<Boolean>>
                     "secure" to "Block screenshots","recents" to "Hide recent preview","private" to "Private notifications").forEach{(k,label)->
                     Toggle(label,options.getValue(k),true){options=options+(k to it)}
                 }
+                if(details) Text("Choosing a file to import or export does not lock KAT: the vault stays open behind the file picker for 5 minutes, or for the time above if that is longer. Lock on screen off still applies.",fontSize=12.sp,color=Dim)
                 if(details) Text("Wrong PIN delays after 3, 5 and 10 attempts are 30 seconds, 5 minutes and 30 minutes. No data is erased.",fontSize=12.sp,color=Dim)
                 if(AppLock.enabled){
                     OutlinedButton(onClick={phase="create"}){Text("Change PIN")}

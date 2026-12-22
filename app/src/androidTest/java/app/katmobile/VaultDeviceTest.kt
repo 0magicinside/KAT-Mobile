@@ -11,7 +11,8 @@ class VaultDeviceTest {
     @get:Rule val compose=createAndroidComposeRule<MainActivity>()
     private val ctx get()=InstrumentationRegistry.getInstrumentation().targetContext
     private val pin="391286"
-    private fun waitFor(test:()->Boolean) = compose.waitUntil(30000,test)
+    // A PIN's key stretching alone takes over half a minute in an emulator on a busy computer.
+    private fun waitFor(test:()->Boolean) = compose.waitUntil(120_000,test)
     private fun text(label:String)=compose.onNodeWithText(label)
     private fun tap(label:String){
         if(label=="Set PIN" || label=="Save settings") text(label).assertIsDisplayed().performClick()
@@ -117,6 +118,89 @@ class VaultDeviceTest {
         assertNotNull(Hub.library!!.get("restart-case"))
     }
 
+    private val ui get()=InstrumentationRegistry.getInstrumentation().uiAutomation
+    private fun shell(command:String)=android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command)).use{it.readBytes().decodeToString()}
+    /** [waitFor] without the app on screen. */
+    private fun until(what:String,test:()->Boolean){
+        val end=android.os.SystemClock.elapsedRealtime()+120_000
+        while(!test()){check(android.os.SystemClock.elapsedRealtime()<end){what};Thread.sleep(200)}
+    }
+    private fun back()=until("KAT is not back in front"){compose.activityRule.scenario.state==androidx.lifecycle.Lifecycle.State.RESUMED}
+    /** Where [label] is in Android's own file picker, once it shows. */
+    private fun inPicker(label:String):android.graphics.Rect{
+        val spot=android.graphics.Rect()
+        until("no \"$label\" in the file picker"){
+            val node=ui.rootInActiveWindow?.takeIf{it.packageName?.endsWith("documentsui")==true}?.findAccessibilityNodeInfosByText(label)
+                ?.firstOrNull{it.text?.toString().equals(label,true) && it.isVisibleToUser}
+            node?.getBoundsInScreen(spot)
+            node!=null
+        }
+        return spot
+    }
+    /** Taps [label] there until the picker closes: it ignores a tap that comes before it has loaded its folder. */
+    private fun pick(label:String)=until("the file picker did not take \"$label\""){
+        inPicker(label).let{shell("input tap ${it.centerX()} ${it.centerY()}")}
+        Thread.sleep(3000)
+        ui.rootInActiveWindow?.packageName?.endsWith("documentsui")!=true
+    }
+
+    /** Android's real file picker with the vault set to "Now": an export and an import work, and the screen going off still locks. */
+    @Test fun theFilePickerKeepsTheVaultOpen(){
+        Assume.assumeTrue(ctx.packageName.endsWith(".cookie.qa"))
+        waitFor{!Hub.loading.value && !AppLock.busy}
+        check(!AppLock.enabled)
+        fun files()=shell("ls /sdcard/Download").lines().filter(String::isNotBlank).toSet()
+        val before=files()
+        compose.runOnIdle{Hub.importCapture(Capture(id="picker-case",protocol="UI check",pulses=listOf(Pulse(true,177))))}
+        settings()
+        tap("4 digits")
+        tap("Set PIN")
+        enter("4357");enter("4357")
+        tap("I saved it · Enable lock")
+        waitFor{AppLock.enabled && !AppLock.busy}
+        assertEquals(0,AppLock.seconds)
+        compose.onNodeWithContentDescription("Signals",useUnmergedTree=true).performClick()
+
+        tap("Export recent session")
+        pick("Save")
+        until("nothing came of the export"){Hub.notice.value.isNotEmpty()}
+        assertEquals("File exported",Hub.notice.value)
+        assertFalse(AppLock.locked)
+        val made=(files()-before).single()
+        back()
+        compose.runOnIdle{Hub.notice.value=""}
+
+        tap("Import signal or IQ")
+        pick(made)
+        back()
+        waitFor{compose.onAllNodesWithText("Import a saved session?").fetchSemanticsNodes().isNotEmpty()}
+        assertFalse(AppLock.locked)
+        text("Cancel").performClick()
+
+        tap("Export recent session")
+        inPicker("Save")
+        shell("input keyevent KEYCODE_SLEEP")
+        until("the screen going off did not lock KAT"){AppLock.locked && !AppLock.busy}
+        assertEquals("",AppLock.message)
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
+        pick("Save")
+        back()
+        until("the empty file is still there"){files()==before+made}
+        enter("4357")
+        waitFor{!AppLock.locked && !Hub.loading.value && !AppLock.busy}
+        assertTrue(Hub.notice.value,Hub.notice.value.startsWith("The vault locked while the file picker was open"))
+        assertNotNull(Hub.library!!.get("picker-case"))
+        compose.runOnIdle{Hub.notice.value=""}
+        settings()
+        enter("4357")
+        waitFor{!AppLock.busy}
+        tap("Disable lock")
+        tap("Remove PIN")
+        waitFor{!AppLock.enabled}
+        shell("rm /sdcard/Download/$made")
+    }
+
     @Test fun fullCycle(){
         Assume.assumeTrue(ctx.packageName.endsWith(".cookie.qa"))
         waitFor{!Hub.loading.value && !AppLock.busy}
@@ -197,6 +281,16 @@ class VaultDeviceTest {
         lock()
         enter("78569421")
         waitFor{!AppLock.locked && !Hub.loading.value}
+        // The app's own file picker is not leaving it, with "Now" too; anywhere else is.
+        assertEquals(0,AppLock.seconds)
+        compose.runOnIdle{AppLock.background(picker=true);AppLock.foreground()}
+        assertFalse(AppLock.locked)
+        // With "Lock on screen off" off, Android 14's late report of it does nothing to the app in front.
+        val vault=ctx.getSharedPreferences("kat_vault_1",0)
+        vault.edit().putBoolean("screen",false).commit()
+        compose.runOnIdle{AppLock.background(screenOff=true)}
+        assertFalse(AppLock.locked)
+        vault.edit().putBoolean("screen",true).commit()
         lock()
         tap("Use recovery code")
         compose.onNode(hasSetTextAction()).performTextInput(recovery)

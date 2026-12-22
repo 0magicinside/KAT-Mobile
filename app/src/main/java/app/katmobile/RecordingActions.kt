@@ -30,7 +30,8 @@ internal fun RecordingActions(file: File, receiving: Boolean, analyzing: Boolean
     }
     val length = file.length()
     val spec = runCatching { StateFormat.iqSpec(file.name, Hub.settings.value) }.getOrNull()
-    AlertDialog(onDismissRequest = { if (!exporting && !preparing) close() }, title = { Text(if(share) "Share IQ recording" else "IQ recording") },
+    // An export goes on without this dialog and ends with a notice: only "Preparing…" is the dialog's own work.
+    AlertDialog(onDismissRequest = { if (!preparing) close() }, title = { Text(if(share) "Share IQ recording" else "IQ recording") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(file.name)
@@ -73,5 +74,5 @@ internal fun RecordingActions(file: File, receiving: Boolean, analyzing: Boolean
             }
         },
         confirmButton = { if(!share && analyze!=null) TextButton(enabled = !exporting && !analyzing, onClick = analyze) { Text(if (receiving) "Stop RX & analyze" else "Analyze") } },
-        dismissButton = { TextButton(enabled = !exporting && !preparing, onClick = close) { Text("Done") } })
+        dismissButton = { TextButton(enabled = !preparing, onClick = close) { Text("Done") } })
 }

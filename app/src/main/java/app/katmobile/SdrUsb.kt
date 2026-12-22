@@ -105,3 +105,18 @@ object SdrDevices {
         null -> error("Unsupported USB SDR device")
     }
 }
+
+/**
+ * Tells a radio that is gone from one with nothing to say: `requestWait` throws after its time, and returns
+ * null at once for an error, an unplugged radio's among them. Taken for a timeout, that spun a core for five
+ * seconds while the app showed LIVE. One interrupted wait returns null too, so it takes [LIMIT] in a row.
+ */
+internal class UsbGone(private val name:String,private val pause:(Long)->Unit={Thread.sleep(it)}) {
+    private var refusals=0
+    fun answered(){refusals=0}
+    fun refused(){
+        if(++refusals>=LIMIT)error("The $name was disconnected")
+        pause(10)
+    }
+    companion object{const val LIMIT=25}
+}

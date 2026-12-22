@@ -39,16 +39,16 @@ data class RadioSettings(
         require(sampleRate in listOf(2_000_000,4_000_000,8_000_000,10_000_000,16_000_000,20_000_000)){"Unsupported sample rate"}
         require(lna in 0..40&&lna%8==0&&vga in 0..62&&vga%2==0){"LNA: 0–40 / 8 dB; VGA: 0–62 / 2 dB"}
         require(bandwidth in Wire.bandwidths&&bandwidth<=sampleRate){"Choose a filter no wider than the sample rate"}
-        require(modulation in sdrModes)
+        require(modulation in sdrModes){"Choose AUTO, AM or FM"}
         require(flipperPeakDbm in -100..-30){"Flipper peak threshold must be −100 to −30 dBm"}
-        require(iqPreSeconds in 0..5 && iqTriggerDb in -60..0 && iqQuietMs in 100..3000)
+        require(iqPreSeconds in 0..5 && iqTriggerDb in -60..0 && iqQuietMs in 100..3000){"Auto IQ: pre-roll 0–5 s, trigger −60 to 0 dBFS, quiet time 100–3000 ms"}
         require(iqPrefix.matches(Regex("[A-Za-z0-9-]{1,24}"))) { "Use 1–24 letters, digits or hyphens for the IQ filename prefix" }
         if(hopping || hopFrequencies.isNotBlank())frequencies()
-        require(hopGains.size<=32 && hopGains.distinctBy{it.hz}.size==hopGains.size)
-        hopGains.forEach{require(it.hz in 1_000_000L..6_000_000_000L);it.gain.validate()}
+        require(hopGains.size<=32 && hopGains.distinctBy{it.hz}.size==hopGains.size){"Up to 32 gain overrides, one per frequency"}
+        hopGains.forEach{require(it.hz in 1_000_000L..6_000_000_000L){"Frequency must be 1–6000 MHz"};it.gain.validate()}
         require(hopDwellMs in 250..30000){"Time per frequency must be 250–30000 ms"}
-        require(thresholdDb in 3..40&&minimumPulseUs in 4..1000&&burstGapUs in 1000..200000)
-        require(maxCaptures in 10..2000&&recordingQuotaMb in 100..100000&&fontSize in 10..22)
+        require(thresholdDb in 3..40&&minimumPulseUs in 4..1000&&burstGapUs in 1000..200000){"Detection threshold 3–40 dB, shortest pulse 4–1000 µs, burst gap 1000–200000 µs"}
+        require(maxCaptures in 10..2000&&recordingQuotaMb in 100..100000&&fontSize in 10..22){"Recent session limit 10–2000, IQ quota 100–100000 MB, signal text size 10–22"}
         require(txVga in 0..47){"TX gain: 0–47 dB"}
         require(rtlSampleRate in RtlSdrUsb.SAMPLE_RATES){"Unsupported RTL-SDR sample rate"}
         require(rtlGainTenthsDb in RtlSdrUsb.ALL_GAINS_TENTHS_DB){"Unsupported RTL-SDR tuner gain"}
@@ -112,6 +112,19 @@ data class Capture(
         val n=iq["sample_count"]?.takeIf{p->p.isJsonPrimitive}?.asLong?:return@runCatching null
         String.format(java.util.Locale.US,"%,d samples (%s @ %.3f MS/s)",n,iq["format"].asString,iq["sample_rate"].asLong/1e6)
     }.getOrNull()}
+    /** The raw IQ of an imported .fob is in the signal library only ([withoutIq]). */
+    val iqInLibrary:Boolean get()=metadata.contains("\"iq\"")&&runCatching{
+        JsonParser.parseString(metadata).asJsonObject.getAsJsonObject("capture").getAsJsonObject("iq").get("data_base64")==null
+    }.getOrDefault(false)
+    /** For the session: without the samples of an imported .fob's raw IQ, its summary kept. They are megabytes, the
+     * session holds 4 MB of metadata, and a few such imports (or one long burst) pushed every other signal out of it. */
+    fun withoutIq():Capture{
+        if(!metadata.contains("\"data_base64\""))return this
+        val root=runCatching{JsonParser.parseString(metadata).asJsonObject}.getOrNull()?:return this
+        val iq=root["capture"]?.takeIf{it.isJsonObject}?.asJsonObject?.get("iq")?.takeIf{it.isJsonObject}?.asJsonObject?:return this
+        iq.remove("data_base64")
+        return copy(metadata=StateFormat.gson.toJson(root))
+    }
 }
 
 /** The capture with KAT's decode [json], and the serial, button and counter desktop KAT lists from it. */
@@ -178,6 +191,8 @@ object StateFormat {
     fun decode(text:String):Saved {
         require(text.length<32*1024*1024)
         val incoming=JsonParser.parseString(text).asJsonObject
+        // Desktop KAT's session has a "captures" list of another form: it replaced the phone's session with empty entries.
+        require(incoming["format"]?.takeIf{it.isJsonPrimitive}?.asString!="kat-session"){"This is desktop KAT's session. Export its captures there as .fob files and import those"}
         val root=merge(gson.toJsonTree(Saved()).asJsonObject,incoming)
         root.add("settings",merge(gson.toJsonTree(RadioSettings()).asJsonObject,root["settings"].asJsonObject))
         val settings=root.getAsJsonObject("settings")
@@ -225,10 +240,18 @@ object StateFormat {
                 l["fix_time"]?.takeIf{it.isJsonPrimitive}?.asString?.let{s->runCatching{java.time.Instant.parse(s).toEpochMilli()}.getOrNull()},
                 l["source"]?.takeIf{it.isJsonPrimitive}?.asString?.ifBlank{"imported"}?:"imported") else null
         }
-        // A desktop KAT .fob holds its capture's decode (after each transmission's counter too), which the encoders send from.
+        // The app's own JSON (flat, desktop's is not) carries the decode and where the burst was measured: without them a
+        // remote came back unsendable, or at the tuned frequency instead of its own.
+        fun own(k:String)=root[k]?.takeIf{signal==null&&it.isJsonPrimitive}?.asJsonPrimitive
+        val saved=own("decode")?.asString?.takeIf{text->runCatching{JsonParser.parseString(text).asJsonObject}.getOrNull()
+            ?.let{d->listOf("protocol","data","bits","crc_valid","encoder_capable").all{d[it]?.isJsonPrimitive==true}}==true}
+        // A desktop KAT .fob holds its capture's decode (after each transmission's counter too), which the encoders send
+        // from. KAT's core reads it without the raw IQ, which it has no use for.
+        val decode=saved?:NativeTx.fobDecode(if(c.remove("iq")==null)text else gson.toJson(root))
         return Capture(time=recordedTime,frequency=str("frequency").toLongOrNull()?:433_920_000,protocol=str("protocol").ifBlank{"Imported"},
             modulation=modulation,source="FOB import",pulses=pulses,subPreset=preset,
-            serial=str("serial"),button=str("button"),counter=str("counter"),metadata=text,location=loc).withDecode(NativeTx.fobDecode(text))
+            serial=str("serial"),button=str("button"),counter=str("counter"),metadata=text,location=loc,
+            offsetHz=own("offsetHz")?.takeIf{it.isNumber}?.asDouble?.takeIf{it.isFinite()}).withDecode(decode)
     }
     /** KAT v2 interchange. A waveform export always carries every saved pair. */
     fun fob(c:Capture):String {
@@ -255,6 +278,8 @@ object StateFormat {
             add("capture",JsonObject().apply{addProperty("timestamp",java.time.Instant.ofEpochMilli(c.time).toString())})
         }
         root.getAsJsonObject("capture").apply{
+            // Raw IQ whose samples stayed in the library is none: desktop KAT refuses the file for it.
+            if(get("iq")?.takeIf{it.isJsonObject}?.asJsonObject?.has("data_base64")==false)remove("iq")
             add("raw_pairs",gson.toJsonTree(c.pulses));addProperty("raw_pair_count",c.pulses.size)
             // Where it was heard (the phone's GPS, or an imported file's); the same shape desktop KAT writes.
             c.location?.let{loc->add("location",JsonObject().apply{
@@ -265,18 +290,25 @@ object StateFormat {
             })}?:remove("location")
         }
         // KAT's decode, as desktop KAT writes it, so desktop KAT continues from it (a rolling code's last counter sent).
+        putDecode(root,c)
+        return gson.toJson(root)
+    }
+    /** [c]'s decode into the KAT .fob [root], when it has one. */
+    private fun putDecode(root:JsonObject,c:Capture){
         val d=c.decode.takeIf{it.isNotBlank()}?.let{runCatching{JsonParser.parseString(it).asJsonObject}.getOrNull()}
         if(d!=null)root.getAsJsonObject("signal").apply{
             fun number(key:String)=d[key]?.takeIf{it.isJsonPrimitive}?.asLong
             addProperty("protocol",d["protocol"].asString);addProperty("data_bits",d["bits"].asInt)
             addProperty("data_hex",d["data"].asString);addProperty("key",d["data"].asString)
+            // Desktop KAT reads the frame from here first: an imported .fob sent from and exported again gave it the
+            // old frame under the new counter.
+            root["capture"]?.takeIf{it.isJsonObject}?.asJsonObject?.let{if(it.has("raw_data_hex"))it.addProperty("raw_data_hex",d["data"].asString)}
             addProperty("serial",number("serial")?.let{"%07X".format(java.util.Locale.US,it)}?:"-")
             number("button")?.let{addProperty("button",it)}?:remove("button")
             number("counter")?.let{addProperty("counter",it)}?:remove("counter")
             addProperty("crc_valid",d["crc_valid"].asBoolean);addProperty("encoder_capable",d["encoder_capable"].asBoolean)
             d["extra"]?.takeIf{it.isJsonPrimitive}?.let{addProperty("data_extra",it.asString.padStart(16,'0'))}?:remove("data_extra")
         }
-        return gson.toJson(root)
     }
     fun iqSpec(name:String,s:RadioSettings):IqSpec {
         val rate=Regex("_(\\d+)sps",RegexOption.IGNORE_CASE).find(name)?.groupValues?.get(1)?.toIntOrNull()?:s.sampleRate
@@ -307,6 +339,12 @@ object StateFormat {
         c.pulses.chunked(512).joinToString("\n"){batch->"RAW_Data: "+batch.joinToString(" "){((if(it.level)1 else -1)*it.duration_us).toString()}}+"\n"
     fun captureJson(c:Capture,includeRaw:Boolean):String {
         val root=if(c.metadata.isNotBlank())JsonParser.parseString(c.metadata).asJsonObject else gson.toJsonTree(c).asJsonObject
+        // An imported file with what was sent from it since: its own text held the code before.
+        if(c.metadata.isNotBlank()){
+            if(root["signal"]?.isJsonObject==true)putDecode(root,c)
+            else if(root["decode"]?.isJsonPrimitive==true&&c.decode.isNotBlank())
+                for((key,value) in listOf("decode" to c.decode,"serial" to c.serial,"button" to c.button,"counter" to c.counter))root.addProperty(key,value)
+        }
         if(!includeRaw){val target=if(root["capture"]?.isJsonObject==true)root["capture"].asJsonObject else root;target.remove("raw_pairs");target.remove("pulses")}
         return gson.toJson(root)
     }
@@ -326,7 +364,7 @@ object StateFormat {
             hopFrequencies=values["hop_frequencies"]?.split(',')?.filter{it.isNotBlank()}?.joinToString(","){
                 val v=it.trim().toBigDecimal();(if(v>=10_000.toBigDecimal())v.movePointLeft(6) else v).stripTrailingZeros().toPlainString()}?:base.hopFrequencies,
             // Desktop's dwell can be as short as 20 ms (its default 100); the app's runs from 250 ms.
-            hopDwellMs=i("hop_dwell_ms",base.hopDwellMs).coerceIn(250,30_000),maxCaptures=i("max_captures",base.maxCaptures).let{if(it==0)2000 else it},
+            hopDwellMs=i("hop_dwell_ms",base.hopDwellMs).coerceIn(250,30_000),maxCaptures=i("max_captures",base.maxCaptures).let{if(it==0)2000 else it.coerceIn(10,2000)},
             showUnknown=b("show_unknown_signals",base.showUnknown),ignoreDuplicates=b("ignore_duplicates",base.ignoreDuplicates),
             psaKeySearch=b("autobf",base.psaKeySearch),
             autosave=b("session_autosave",base.autosave),includeRaw=b("include_raw_pairs",base.includeRaw),

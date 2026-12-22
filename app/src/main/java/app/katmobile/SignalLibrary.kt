@@ -12,7 +12,13 @@ internal data class LibraryRow(val id:String,val protocol:String,val heard:Long,
 internal class SignalLibrary(context:Context,name:String="signals.db"):SQLiteOpenHelper(context,name,null,4){
     val revision=MutableStateFlow(0L)
     private val vault=Vault(context)
+    private var closed=false
     init { setWriteAheadLoggingEnabled(true) }
+    /** For good: SQLiteOpenHelper opens itself again at the next query, and one still on its way when the
+     * vault closed the library made a new, empty signals.db beside the sealed one, which then did not open. */
+    @Synchronized override fun close(){closed=true;super.close()}
+    @Synchronized override fun getReadableDatabase():SQLiteDatabase{check(!closed){"The signal library is closed"};return super.getReadableDatabase()}
+    @Synchronized override fun getWritableDatabase():SQLiteDatabase{check(!closed){"The signal library is closed"};return super.getWritableDatabase()}
     override fun onCreate(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE records(collection TEXT,id TEXT,protocol TEXT,heard INTEGER,freq INTEGER,rx_path TEXT,payload BLOB,deleted INTEGER DEFAULT 0,hits INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(collection,id))")
         db.execSQL("CREATE INDEX signal_order ON records(collection,deleted,heard DESC)")
@@ -117,9 +123,23 @@ internal class SignalLibrary(context:Context,name:String="signals.db"):SQLiteOpe
             db.execSQL("INSERT INTO migrations VALUES ('paired-led-v1')")
         }
     }
-    fun replace(captures:List<Capture>)=transaction{db->
+    /** [captures] as rows, each sealed: a Keystore call each, seconds for a full session. */
+    fun sealed(captures:List<Capture>):List<ContentValues> =captures.map{values("live",it,it.time)}
+    /** The live signals replaced by [rows] ([sealed]). */
+    fun replace(rows:List<ContentValues>)=transaction{db->
         db.delete("records","collection='live'",null)
-        captures.forEach{db.insertOrThrow("records",null,values("live",it,it.time))}
+        rows.forEach{db.insertOrThrow("records",null,it)}
+    }
+    /** What [captures] read as now (a recovered key names them, a transmission moves their counter); the
+     * library keeps its own pulses, counts and an import's metadata. */
+    fun refresh(captures:List<Capture>)=transaction{db->
+        for(c in captures){
+            val kept=readCapture(db,c.id,"live",false)?:continue
+            val now=kept.copy(protocol=c.protocol,recognition=c.recognition).withDecode(c.decode)
+            db.update("records",ContentValues().apply{
+                put("protocol",now.protocol);put("payload",vault.seal(StateFormat.gson.toJson(now).toByteArray()))
+            },"collection='live' AND id=?",arrayOf(c.id))
+        }
     }
     fun hasProtocol(name:String):Boolean =
         readableDatabase.rawQuery("SELECT 1 FROM records WHERE collection='live' AND deleted=0 AND trim(protocol)=? COLLATE NOCASE LIMIT 1",arrayOf(name)).use{it.moveToFirst()}

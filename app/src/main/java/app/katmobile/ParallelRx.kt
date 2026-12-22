@@ -88,7 +88,7 @@ internal class HitBuffer(private val settings:RadioSettings){
         if(abs(c.offsetHz ?: 0.0)>100000)return false
         val id=c.identity
         val same=recent.firstOrNull{it.index==index && it.capture.sameReceptionAs(c,id)}
-        val hit=if(same!=null && (settings.ignoreDuplicates || c.time-same.capture.time<500)){
+        val hit=if(same!=null && (settings.ignoreDuplicates || now-same.elapsed<500)){
             recent.remove(same)
             val original=same.capture
             original.copy(repeats=original.repeats+1,protocol=if(c.protocol=="Unknown")original.protocol else c.protocol,

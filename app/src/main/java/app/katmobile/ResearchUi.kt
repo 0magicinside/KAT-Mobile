@@ -467,7 +467,7 @@ private val draftSaver = Saver<ResearchDraft,String>({ StateFormat.gson.toJson(i
         if (uri!=null && src!=null) scope.launch {
             message=try {
                 withContext(Dispatchers.IO) {
-                    requireNotNull(ctx.contentResolver.openOutputStream(uri)).use { out -> src.inputStream().use { it.copyTo(out) } }
+                    requireNotNull(ctx.contentResolver.openOutputStream(uri,"wt")).use { out -> src.inputStream().use { it.copyTo(out) } }
                 }
                 "Exported"
             } catch (_: Exception) {

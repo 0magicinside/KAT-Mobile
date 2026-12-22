@@ -105,11 +105,13 @@ class RecoveryService : Service() {
     private fun notifyResult(message: String) {
         val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        // The expanded text too: it showed the remote's serial and key under a private notification.
+        val shown=if(AppLock.privateAlerts(this)) "Task finished" else message
         runCatching {
             getSystemService(NotificationManager::class.java).notify(10, Notification.Builder(this, "recovery")
                 .setContentTitle(if(AppLock.privateAlerts(this)) "KAT Mobile" else "Key recovery finished")
-                .setContentText(if(AppLock.privateAlerts(this)) "Task finished" else message)
-                .setStyle(Notification.BigTextStyle().bigText(message))
+                .setContentText(shown)
+                .setStyle(Notification.BigTextStyle().bigText(shown))
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setContentIntent(open)
                 .setAutoCancel(true)

@@ -381,16 +381,14 @@ fn build_hitag2(
     started: Instant,
 ) -> Built {
     let signals: Vec<DecodedSignal> = req.frames.iter().map(Frame::signal).collect::<Result<_, _>>()?;
-    let frames: Vec<hell::Hitag2Frame> = signals
-        .iter()
-        .map(|s| hell::frame_of(s.protocol_display_name.as_deref().unwrap_or(""), s))
-        .collect::<Result<_, _>>()
-        .map_err(|e| format!("Recover key (HiTag2): {e}"))?;
-    let f1 = *frames.first().ok_or("needs a capture")?;
+    let read = |s: &DecodedSignal| hell::frame_of(s.protocol_display_name.as_deref().unwrap_or(""), s);
+    // The capture the app shows is the first; one of the others that the search cannot use is no
+    // reason to refuse it.
+    let f1 = read(signals.first().ok_or("needs a capture")?).map_err(|e| format!("Recover key (HiTag2): {e}"))?;
+    let others: Vec<hell::Hitag2Frame> = signals[1..].iter().filter_map(|s| read(s).ok()).collect();
     // A second press of the same remote; prefer a different button, as desktop does.
-    let f2 = frames
+    let f2 = others
         .iter()
-        .skip(1)
         .filter(|f| hell::requests_for(&f1, Some(f)).is_ok())
         .max_by_key(|f| f.btn != f1.btn)
         .copied()
@@ -521,32 +519,32 @@ fn build_keeloq(
     let ctl = Arc::new(klbf::Control::default());
     let worker_ctl = Arc::clone(&ctl);
     let worker = Box::new(move || match klbf::search(&frames, &learnings, &worker_ctl) {
+        // More than one key, or one that two presses alone may fit by chance: which is the remote's only
+        // another press tells. Not "found": the app offers no second search for a remote it recovered.
+        klbf::Outcome::Found(found) if !klbf::confirmed(&found, frames.len()) => Finished {
+            status: "not_found",
+            message: format!(
+                "{} these presses of remote {serial:07X}, not yet for certain. Capture another press and recover again.",
+                if found.len() > 1 { format!("{} KeeLoq keys fit", found.len()) } else { "A KeeLoq key fits".to_string() }
+            ),
+            redecode: false,
+        },
         klbf::Outcome::Found(found) => {
             let best = &found[0];
             let name = format!("BF_{serial:07X}");
             add_keeloq_key(MfKey { name: name.clone(), learning: best.learning, key: best.man_key });
-            let saved = if found.len() > 1 {
-                "not saved while more than one key fits — capture another press and recover again".to_string()
-            } else {
-                match crate::keystore::append_user_key(&config_dir, &name, best.learning, best.man_key) {
-                    Ok(path) => format!("saved as {name} in {}", path.display()),
-                    Err(e) => format!("not saved ({e}), usable until the app closes"),
-                }
-            };
-            let also = if found.len() > 1 {
-                format!(" ({} keys fit; the one with the closest counters is used)", found.len())
-            } else {
-                String::new()
+            let saved = match crate::keystore::append_user_key(&config_dir, &name, best.learning, best.man_key) {
+                Ok(path) => format!("saved as {name} in {}", path.display()),
+                Err(e) => format!("not saved ({e}), usable until the app closes"),
             };
             Finished {
                 status: "found",
                 message: format!(
-                    "KeeLoq key of remote {serial:07X} recovered in {} (type {}): {saved}; its captures decode now{also}.",
+                    "KeeLoq key of remote {serial:07X} recovered in {} (type {}): {saved}; its captures decode now.",
                     took_label(started),
                     best.learning
                 ),
-                // Only when a single key fits and was saved to the keystore do the captures decode.
-                redecode: found.len() == 1,
+                redecode: true,
             }
         }
         klbf::Outcome::Cancelled => Finished { status: "cancelled", message: "Key recovery cancelled.".into(), redecode: false },

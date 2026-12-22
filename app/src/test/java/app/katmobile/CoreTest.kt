@@ -266,7 +266,80 @@ class CoreTest {
     }
     @Test fun aShortTransmissionIsKeyedOnceItsSamplesAreQueued(){
         val hackrf=FakeHackRf();HackRfTx(hackrf::control,hackrf,pause={}).send(ByteArray(1000){7},315_000_000,0,false)
-        assertEquals(listOf("write 1000","control 1=2","write 65536","drain","control 1=0"),hackrf.events.drop(6))
+        // A whole number of USB packets, filled up with silence: a short last packet left 8 ms old samples on air.
+        assertEquals(listOf("write 1024","control 1=2","write 65536","drain","control 1=0"),hackrf.events.drop(6))
+        assertTrue(hackrf.sent.toByteArray().let{sent->sent.take(1000).all{it==7.toByte()}&&sent.drop(1000).all{it==0.toByte()}})
+    }
+    /** An unplugged radio's reads fail at once, one after the other; a single interrupted wait is not that. */
+    @Test fun anUnpluggedRadioIsToldFromAQuietOne(){
+        var waited=0L;val gone=UsbGone("HackRF"){waited+=it}
+        repeat(3){repeat(UsbGone.LIMIT-1){gone.refused()};gone.answered()}
+        val error=runCatching{repeat(UsbGone.LIMIT){gone.refused()}}.exceptionOrNull()
+        assertEquals("The HackRF was disconnected",error?.message)
+        assertTrue("it does not spin: $waited ms",waited>=UsbGone.LIMIT*10L)
+    }
+    /** The pre-roll is written over many reads, and the file is what was heard, in order, whenever it starts and ends. */
+    @Test fun thePreRollIsWrittenInPartsAndInOrder(){
+        val random=java.util.Random(9)
+        repeat(300){
+            val n=2*(1+random.nextInt(2000));val ring=IqHistory(2*random.nextInt(60_000))
+            val heard=java.io.ByteArrayOutputStream();val file=java.io.ByteArrayOutputStream()
+            var written=0
+            fun read()=ByteArray(n).also(random::nextBytes).also(heard::write)
+            repeat(random.nextInt(60)){ring.append(read(),n)}
+            val from=heard.size()-ring.aligned
+            val recording=PreRoll(ring){bytes,count->file.write(bytes,0,count);written+=count}
+            repeat(1+random.nextInt(60)){written=0;recording.read(read(),n);assertTrue("$written bytes for a read of $n",written<=5*n)}
+            recording.finish()
+            assertArrayEquals(heard.toByteArray().copyOfRange(from,heard.size()),file.toByteArray())
+        }
+    }
+    /** What the app exports as JSON comes back as it was: sendable, and on the channel the remote was heard on. */
+    @Test fun anExportedCaptureKeepsItsDecodeAndOffset(){
+        val decode="""{"protocol":"Ford V1","serial":1193046,"button":1,"counter":16,"crc_valid":true,"data":"26000010","bits":136,"encoder_capable":true,"extra":"11"}"""
+        val c=Capture(frequency=433_920_000,modulation="FM",protocol="Ford V1",offsetHz=-329_500.0,pulses=listOf(Pulse(true,130),Pulse(false,130))).withDecode(decode)
+        val back=StateFormat.importFob(StateFormat.captureJson(c,true))
+        assertEquals(listOf(c.heardFrequency,c.decode,c.counter,c.serial),listOf(back.heardFrequency,back.decode,back.counter,back.serial))
+        // Not a decode the encoders cannot read (a file edited by hand).
+        assertEquals("",StateFormat.importFob("""{"protocol":"X","decode":"{\"protocol\":[]}","pulses":[{"level":true,"duration_us":400}]}""").decode)
+    }
+    /** A .fob (and the JSON) of a remote sent from since holds the code sent last everywhere: desktop KAT reads raw_data_hex first. */
+    @Test fun anImportedFobIsExportedWithTheCodeSentLast(){
+        val fob="""{"version":"2.1","format":"kat-fob","signal":{"protocol":"Kia V5","frequency":433920000,"data_hex":"01","data_bits":64,"counter":1},"vehicle":{"make":"Kia"},
+            "capture":{"timestamp":"2026-12-01T10:00:00Z","raw_data_hex":"01","raw_pairs":[{"level":true,"duration_us":400}]}}"""
+        val sent=StateFormat.importFob(fob).withDecode("""{"protocol":"Kia V5","serial":42,"button":1,"counter":2,"crc_valid":true,"data":"02","bits":64,"encoder_capable":true}""")
+        for(text in listOf(StateFormat.fob(sent),StateFormat.captureJson(sent,true))){
+            val root=com.google.gson.JsonParser.parseString(text).asJsonObject
+            assertEquals(listOf("02","02",2),listOf(root["capture"].asJsonObject["raw_data_hex"].asString,root["signal"].asJsonObject["data_hex"].asString,root["signal"].asJsonObject["counter"].asInt))
+        }
+    }
+    @Test fun desktopKatsSessionIsNotReadAsThePhones(){
+        val error=runCatching{StateFormat.decode("""{"format":"kat-session","version":1,"captures":[{"id":3,"protocol":"Kia V5"}]}""")}.exceptionOrNull()
+        assertTrue("$error",error?.message?.contains(".fob")==true)
+    }
+    /** The session keeps an imported .fob without its raw IQ, whose samples stay in the library; no export says the samples are there. */
+    @Test fun anImportedFobsRawIqStaysOutOfTheSession(){
+        val fob="""{"version":"2.1","format":"kat-fob","signal":{"protocol":"Princeton","frequency":433920000},"vehicle":{"make":""},"capture":{"timestamp":"2026-12-01T10:00:00Z",
+            "raw_pairs":[{"level":true,"duration_us":400}],"iq":{"format":"cs8","sample_rate":2000000,"center_frequency":433670000,"sample_count":8,"data_base64":"${"A".repeat(24)}"}}}"""
+        val c=StateFormat.importFob(fob);val kept=c.withoutIq()
+        assertFalse(c.iqInLibrary);assertTrue(kept.iqInLibrary)
+        assertFalse(kept.metadata.contains("AAAA"));assertEquals(c.iqSummary,kept.iqSummary);assertNotNull(kept.iqSummary)
+        assertFalse(StateFormat.fob(kept).contains("\"iq\""));assertTrue(StateFormat.fob(c).contains("AAAA"))
+        assertSame("nothing to take out",kept,kept.withoutIq())
+    }
+    /** The app's own file picker is not leaving it: with "Now" the vault locked as the picker opened, and its answer was lost. */
+    @Test fun theVaultStaysOpenBehindTheFilePicker(){
+        fun delay(seconds:Int,screen:Boolean=false,picker:Boolean=false)=vaultDelayMs(seconds,screen,picker)
+        assertEquals(listOf(0L,30_000L,900_000L),listOf(0,30,900).map{delay(it)})
+        assertEquals("five minutes, or the chosen delay if longer",listOf(300_000L,300_000L,900_000L),listOf(0,30,900).map{delay(it,picker=true)})
+        assertEquals("the screen going off locks it all the same",listOf(0L,0L),listOf(0,900).map{delay(it,screen=true,picker=true)})
+    }
+    /** An idle radio's next recording: the RTL-SDR's own rate, not the HackRF's setting. */
+    @Test fun theRecordingBudgetIsTheRadiosOwn(){
+        val s=RadioSettings(sampleRate=20_000_000,bandwidth=3_500_000,rtlSampleRate=2_400_000)
+        assertEquals(2_400_000,RadioStatus(radioKind=RadioKind.RTLSDR).budgetRate(s))
+        assertEquals(20_000_000,RadioStatus(radioKind=RadioKind.HACKRF).budgetRate(s))
+        assertEquals(8_000_000,RadioStatus(running=true,radioKind=RadioKind.HACKRF,activeSampleRate=8_000_000).budgetRate(s))
     }
     @Test fun aFailedTransmissionStillTurnsTheTransmitterOff(){
         val hackrf=FakeHackRf().apply{failAt=5}

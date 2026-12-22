@@ -117,6 +117,21 @@ class VaultStorageTest {
         names.forEach { assertFalse(File(root,it).exists()) }
         retry()
     }
+    /** A setting written after the vault sealed them (an export that ended late, a Flipper connected while
+     * locking) does not keep it shut: no unlock succeeded any more. The sealed settings are the user's. */
+    @Test fun aSettingWrittenBehindTheVaultDoesNotLockItForGood() {
+        for(retrySealing in listOf(false,true)) {
+            LockedFiles(context,key).run(true)
+            for(name in listOf("command_names","flipper_reports"))
+                assertTrue(context.getSharedPreferences(name,0).edit().putString("late","write").commit())
+            // The lock tried again (it had been interrupted), or the next unlock.
+            if(retrySealing) LockedFiles(context,key).run(true)
+            LockedFiles(context,key).run(false)
+            checkData()
+            assertNull(context.getSharedPreferences("command_names",0).getString("late",null))
+            context.getSharedPreferences("flipper_reports",0).edit().clear().commit()
+        }
+    }
     @Test fun conflictingCopiesAreNeverOverwritten() {
         LockedFiles(context,key).run(true)
         val original=File(root,names[0])

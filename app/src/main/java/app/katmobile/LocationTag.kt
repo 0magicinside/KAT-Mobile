@@ -6,7 +6,9 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 
 /**
  * Tags captures with where they were heard, when the user turns it on in Settings. Uses the
@@ -42,22 +44,37 @@ object LocationTag {
         if (enabled) start() else stop()
     }
 
-    /** The freshest fix, if tagging is on and a fix has arrived; null otherwise. */
-    fun current(): CaptureLocation? = if (enabled) last else null
+    /** Where the phone is, if tagging is on and it was located in the last [MAX_AGE_MS]; null otherwise:
+     * a capture was tagged with the last fix however old it was, where the phone had been hours before. */
+    fun current(): CaptureLocation? =
+        if (enabled && SystemClock.elapsedRealtime() - lastAt <= MAX_AGE_MS) last else null
+
+    private const val MAX_AGE_MS = 120_000L
+    /** When [last] was measured ([SystemClock.elapsedRealtime]). */
+    @Volatile private var lastAt = 0L
+    private fun heard(loc: Location) {
+        val at = loc.elapsedRealtimeNanos / 1_000_000
+        if (last == null || at >= lastAt) { last = fix(loc); lastAt = at }
+    }
 
     @SuppressLint("MissingPermission") // guarded by hasPermission
     private fun start() {
         if (!::app.isInitialized || !hasPermission(app) || listener != null) return
         val lm = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
-        val l = LocationListener { loc -> last = fix(loc) }
+        // Every method: until Android 11 the interface has no defaults for them, and a provider switched
+        // on or off called one that was not there (the app crashed).
+        val l = object : LocationListener {
+            override fun onLocationChanged(location: Location) = heard(location)
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+        }
         listener = l
-        runCatching {
-            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                if (lm.isProviderEnabled(p)) {
-                    lm.requestLocationUpdates(p, 5_000L, 0f, l, Looper.getMainLooper())
-                    lm.getLastKnownLocation(p)?.let { k -> if (last == null) last = fix(k) }
-                }
-            }
+        // Also a provider that is off now: with location switched on later, no fix ever came.
+        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) runCatching {
+            lm.requestLocationUpdates(p, 5_000L, 0f, l, Looper.getMainLooper())
+            lm.getLastKnownLocation(p)?.let(::heard)
         }
     }
 
@@ -65,6 +82,7 @@ object LocationTag {
         val l = listener ?: return
         listener = null
         last = null
+        lastAt = 0L
         if (::app.isInitialized) {
             (app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.removeUpdates(l)
         }

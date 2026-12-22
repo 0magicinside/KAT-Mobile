@@ -148,6 +148,15 @@ public final class BleLink implements RpcPipe.Transport {
             return new String(reply,6,end-6,java.nio.charset.StandardCharsets.UTF_8);
         }
     }
+    /** The reply to [op], or null. One to an earlier command is skipped: after a stall both the first request and
+     * its retry are answered, and the second reply, taken for the next command's, ended the session. */
+    private byte[] replyTo(char op,long timeoutMs)throws InterruptedException {
+        long until=SystemClock.elapsedRealtime()+timeoutMs;
+        while(true) {
+            byte[] reply=remoteReplies.poll(Math.max(0,until-SystemClock.elapsedRealtime()),TimeUnit.MILLISECONDS);
+            if(reply==null || reply[3]==op) return reply;
+        }
+    }
     private byte[] exchangeRemoteCommand(char op,byte[] payload)throws Exception {
         return exchangeRemoteCommand(op,payload,op=='q' ? 90000 : op=='J' || op=='G' ? 1500 : 3000);
     }
@@ -156,12 +165,12 @@ public final class BleLink implements RpcPipe.Transport {
         remoteReplies.clear();
         // Read-only polls already receive an application-level acknowledgement.
         write(Wire.cat(new byte[]{'K','P','1',(byte)op},payload), "HUMPWBG".indexOf(op)>=0);
-        byte[] reply=remoteReplies.poll(timeoutMs,TimeUnit.MILLISECONDS);
+        byte[] reply=replyTo(op,timeoutMs);
         if((op=='J' || op=='G') && reply==null) {
             // Retry before the Remote's idle watchdog. A J read is idempotent; a lost G reply
             // shows as a gap in the stream's positions, and its decoders restart there.
             write(Wire.cat(new byte[]{'K','P','1',(byte)op},payload),false);
-            reply=remoteReplies.poll(1500,TimeUnit.MILLISECONDS);
+            reply=replyTo(op,1500);
         }
         if(reply==null || reply[3]!=op || (op=='G' ? !pulseReply(reply) : reply.length!=(op=='U' ? 115 : op=='M' ? 111 : 110)))
             throw new IllegalStateException("No response from KAT Pocket Remote. Open it on the Flipper.");
@@ -181,6 +190,9 @@ public final class BleLink implements RpcPipe.Transport {
         d.setValue(indicate?BluetoothGattDescriptor.ENABLE_INDICATION_VALUE:BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
         begin(Step.SUBSCRIBE);if(!gatt.writeDescriptor(d))throw new IllegalStateException("Subscription failed");await(10);
     }
+    private volatile boolean abandoned;
+    /** Give up a link that is still opening: [open] ends at once instead of after its waits (20 s to connect, a minute to pair). */
+    public void abandon(){abandoned=true;close();disconnected(133);}
     public void open(BluetoothDevice device)throws Exception {
         try { openProfile(device); }
         catch(InvalidHandle stale) {
@@ -196,6 +208,7 @@ public final class BleLink implements RpcPipe.Transport {
         }
     }
     private void openProfile(BluetoothDevice device)throws Exception {
+        if(abandoned)throw new IllegalStateException("Bluetooth connection cancelled");
         credit=0;mtu=23;closed=false;onProgress.accept("Connecting to "+device.getName());
         begin(Step.CONNECT);gatt=device.connectGatt(context,false,callback,BluetoothDevice.TRANSPORT_LE);await(20);
         if(device.getBondState()!=BluetoothDevice.BOND_BONDED) {

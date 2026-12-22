@@ -465,11 +465,13 @@ fn import_fob_v2(fob: &FobFile, next_id: u32) -> Result<Capture> {
             source: if l.source.trim().is_empty() { "sidecar".to_string() } else { l.source.clone() },
         }),
         iq: cap.iq.as_ref().and_then(|q| {
-            crate::b64::decode(&q.data_base64).map(|samples| crate::capture::BurstIq {
-                format: q.format.clone(),
-                sample_rate: q.sample_rate,
-                center_frequency: q.center_frequency,
-                samples,
+            crate::b64::decode(&q.data_base64).map(|samples| {
+                std::sync::Arc::new(crate::capture::BurstIq {
+                    format: q.format.clone(),
+                    sample_rate: q.sample_rate,
+                    center_frequency: q.center_frequency,
+                    samples,
+                })
             })
         }),
     })

@@ -59,6 +59,14 @@ private fun dateTime(ms:Long)=SimpleDateFormat("dd.MM.yyyy. · HH:mm:ss",Locale.
 private fun shortDateTime(ms:Long)=SimpleDateFormat("dd.MM. · HH:mm",Locale.getDefault()).format(Date(ms))
 private fun size(bytes:Long)=when{bytes>=1024*1024->"%.1f MB".format(bytes/1048576.0);bytes>=1024->"%.0f KB".format(bytes/1024.0);else->"$bytes B"}
 
+/** Takes away the file a picker made for an export that did not happen; one the user chose to overwrite has content and stays. */
+internal fun deleteIfEmpty(resolver:android.content.ContentResolver,uri:android.net.Uri){
+    runCatching{
+        val size=resolver.query(uri,arrayOf(android.provider.OpenableColumns.SIZE),null,null,null)?.use{if(it.moveToFirst()&&!it.isNull(0))it.getLong(0) else null}
+        if(size==0L)android.provider.DocumentsContract.deleteDocument(resolver,uri)
+    }
+}
+
 class MainActivity:ComponentActivity(){
     private var incomingZip by mutableStateOf<android.net.Uri?>(null)
     private fun acceptZip(intent:Intent) {
@@ -115,7 +123,7 @@ class MainActivity:ComponentActivity(){
         androidx.core.content.ContextCompat.registerReceiver(this,receiver,filter,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         // The saved session is read off the main thread (Hub.startLoad); nothing can change it until it is in.
         if(savedInstanceState==null) acceptZip(intent)
-        else incomingZip=savedInstanceState.getString("incomingZip")?.let(android.net.Uri::parse)
+        else{incomingZip=savedInstanceState.getString("incomingZip")?.let(android.net.Uri::parse);picker=savedInstanceState.getString("picker")}
         setContent { InstrumentTheme {
             SecurityHost(this) {
             if (AppLock.locked) VaultUnlock() else {
@@ -178,7 +186,7 @@ class MainActivity:ComponentActivity(){
             else manager.requestPermission(device,PendingIntent.getBroadcast(this,6,Intent(probePermissionAction).setPackage(packageName).putExtra(UsbManager.EXTRA_DEVICE,device),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }catch(e:Exception){Hub.notice.value=e.message?:"USB is unavailable"}
     }
-    override fun onSaveInstanceState(out:Bundle){super.onSaveInstanceState(out);out.putString("incomingZip",incomingZip?.toString())}
+    override fun onSaveInstanceState(out:Bundle){super.onSaveInstanceState(out);out.putString("incomingZip",incomingZip?.toString());out.putString("picker",picker)}
     /**
      * KAT Mobile opened a screen of its own (a file picker, the share sheet, a permission or Bluetooth
      * switch-on request): going to it is not leaving the app, so Flipper RX goes on even with "Keep connected
@@ -188,11 +196,31 @@ class MainActivity:ComponentActivity(){
      * it); locking the phone while such a screen is open still counts as leaving (the receiver's SCREEN_OFF).
      */
     private var ownScreen=false
+    private val filePickers=setOf(Intent.ACTION_CREATE_DOCUMENT,Intent.ACTION_OPEN_DOCUMENT,Intent.ACTION_OPEN_DOCUMENT_TREE,Intent.ACTION_GET_CONTENT)
+    /** The action of the app's own file picker while it is open: the vault stays open behind it ([vaultDelayMs]). */
+    private var picker:String?=null
     @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun startActivityForResult(intent:Intent,requestCode:Int,options:Bundle?){
         ownScreen=true
-        try{super.startActivityForResult(intent,requestCode,options)}catch(e:RuntimeException){ownScreen=false;throw e}
+        if(intent.action in filePickers)picker=intent.action
+        try{super.startActivityForResult(intent,requestCode,options)}catch(e:RuntimeException){ownScreen=false;picker=null;throw e}
+    }
+    /**
+     * A file picker's answer to an app the vault locked meanwhile (the screen went off, or the picker stayed open
+     * for longer than [PICKER_MS]): the page that asked is gone, so nothing is read or written. It is said once
+     * the vault is open again, and the empty file the picker made for an export goes.
+     */
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        val asked=picker
+        picker=null
+        if(asked==null || resultCode!=RESULT_OK || !AppLock.locked){super.onActivityResult(requestCode,resultCode,data);return}
+        AppLock.afterUnlock="The vault locked while the file picker was open, so nothing was imported or exported. Try again."
+        val uri=data?.data
+        val resolver=applicationContext.contentResolver
+        if(asked==Intent.ACTION_CREATE_DOCUMENT && uri!=null)Thread{deleteIfEmpty(resolver,uri)}.start()
     }
     /** "Keep connected RX running in background" off: leaving KAT Mobile, locking the phone included, stops Flipper reception. */
     private fun leftApp(){
@@ -201,17 +229,18 @@ class MainActivity:ComponentActivity(){
         else if(Hub.status.value.running && Hub.status.value.radioKind==RadioKind.FLIPPER)RadioService.action(this,"STOP")
     }
     override fun onStart(){AppLock.foreground();super.onStart();ConnectedRx.visible=true;ownScreen=false}
-    override fun onResume(){AppLock.foreground();super.onResume();ownScreen=false}
+    override fun onResume(){AppLock.foreground();super.onResume();ownScreen=false;picker=null}
     override fun onDestroy(){
         // During active background RX the foreground service owns the radio.
         val receiving=PocketBle.active.value && Hub.status.value.running
-        if(!ConnectedRx.appearance(this).backgroundRx || (!receiving && !isChangingConfigurations)) PocketBle.stop()
+        // Not when Android only recreates the activity (dark mode, unfolding): that ended reception with background RX off.
+        if(!isChangingConfigurations && (!ConnectedRx.appearance(this).backgroundRx || !receiving)) PocketBle.stop()
         unregisterReceiver(receiver)
         super.onDestroy()
     }
     override fun onStop(){super.onStop();ConnectedRx.visible=false
         if(!isChangingConfigurations && !ownScreen)leftApp()
-        if(!isChangingConfigurations) AppLock.background()
+        if(!isChangingConfigurations) AppLock.background(picker=picker!=null)
         Hub.persist()}
 }
 
@@ -401,7 +430,8 @@ class MainActivity:ComponentActivity(){
     LaunchedEffect(usbFlipper?.deviceName){
         val name=usbFlipper?.deviceName
         if(name==null && pendingUsbSwitch){pendingUsbSwitch=false;switchTo=null}
-        if(name!=null && name!=lastUsb && tab==0 && longRxListening!=true && !pocketActive && !offline && !status.transmitting){
+        // Dual / Triple RX and RF Lab hold the HackRF outside the status above: opening the Flipper's page ended them without asking.
+        if(name!=null && name!=lastUsb && tab==0 && longRxListening!=true && !pocketActive && !offline && !status.transmitting && !ParallelRx.active && !LabReceiver.active.get()){
             if(status.running && status.radioKind!=RadioKind.FLIPPER){
                 pendingUsbSwitch=true
                 switchTo=5
@@ -496,7 +526,17 @@ class MainActivity:ComponentActivity(){
     val homeRows=ordered
     val homeGroups=if(tab==0&&look.groups)Hub.library?.let{liveLibraryRows(it,"live","",null,true,look.home)}.orEmpty() else emptyList()
     fun openProtocol(name:String){focusManager.clearFocus();protocolFilter=name;kind="All";comparing=false;firstId=null;tab=1}
-    var selected by remember{mutableStateOf<Capture?>(null)}
+    // Its id outlives the activity (dark mode, folding, split screen while a file picker is open): the open
+    // signal went away with it, and what its picker or report draft was for.
+    var selectedId by rememberSaveable{mutableStateOf<String?>(null)}
+    var selected by remember{mutableStateOf(selectedId?.let{id->captures.firstOrNull{it.id==id}})}
+    var reopening by remember{mutableStateOf(selectedId!=null&&selected==null)}
+    val sessionLoading by Hub.loading.collectAsStateWithLifecycle()
+    LaunchedEffect(captures,sessionLoading){if(reopening&&!sessionLoading){
+        if(selected==null)selected=captures.firstOrNull{it.id==selectedId}
+        reopening=false
+    }}
+    LaunchedEffect(selected?.id,reopening){if(!reopening)selectedId=selected?.id}
     BackHandler(enabled=tab==1&&protocolFilter!=null&&selected==null){protocolFilter=null}
     var clear by remember{mutableStateOf(false)}
     var exportData by remember{mutableStateOf<ByteArray?>(null)}
@@ -511,14 +551,14 @@ class MainActivity:ComponentActivity(){
         if(what=="session")return StateFormat.gson.toJson(Saved(s,captures.filter { it.edgePreview==null })).toByteArray()
         val id=what.substringAfter(':')
         val c=captures.firstOrNull{it.id==id}?:latestReception?.takeIf{it.id==id}?:return null
-        return runCatching{captureBytes(c,what.substringBefore(':'))}.getOrNull()
+        return runCatching{captureBytes(Hub.withIq(c),what.substringBefore(':'))}.getOrNull()
     }
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
         val what=exportWhat;val held=exportData;exportWhat=null;exportData=null
         if(uri!=null)scope.launch{
             val bytes=held?:what?.let{withContext(Dispatchers.Default){exportAgain(it)}}
             if(bytes==null){
-                runCatching{withContext(Dispatchers.IO){android.provider.DocumentsContract.deleteDocument(context.contentResolver,uri)}}
+                withContext(Dispatchers.IO){deleteIfEmpty(context.contentResolver,uri)}
                 Hub.notice.value="Nothing exported: that capture is no longer in the list";return@launch
             }
             runCatching{withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri,"wt")!!.use{it.write(bytes)}}}.onSuccess{Hub.notice.value="File exported"}.onFailure{Hub.notice.value="Export failed"}
@@ -534,9 +574,12 @@ class MainActivity:ComponentActivity(){
                 Hub.analyze(context,uri,openReport=true)
                 return@launch
             }
-            fun showCapture(c:Capture){
-                Hub.importCapture(c)
-                if(fromSignals) selected=c
+            // Read and sealed off the main thread: a full session or a .fob with raw IQ took seconds, and Android
+            // reported the app as not responding.
+            suspend fun showCapture(read:()->Capture){
+                val c=withContext(Dispatchers.Default){read()}
+                withContext(Dispatchers.IO){Hub.importCapture(c)}
+                if(fromSignals) selected=c.withoutIq()
             }
             val text=withContext(Dispatchers.IO){context.contentResolver.openInputStream(uri)!!.use{input->
                 val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192)
@@ -545,14 +588,19 @@ class MainActivity:ComponentActivity(){
                 out.toString("UTF-8")
             }}
             when{
-                text.trimStart().startsWith("{")->if(com.google.gson.JsonParser.parseString(text).asJsonObject.has("captures"))sessionImport=StateFormat.decode(text)else showCapture(StateFormat.importFob(text))
-                text.contains("Filetype: Flipper")->showCapture(StateFormat.importRawSub(text))
+                text.trimStart().startsWith("{")->{
+                    val session=withContext(Dispatchers.Default){if(com.google.gson.JsonParser.parseString(text).asJsonObject.has("captures"))StateFormat.decode(text) else null}
+                    if(session!=null)sessionImport=session else showCapture{StateFormat.importFob(text)}
+                }
+                text.contains("Filetype: Flipper")->showCapture{StateFormat.importRawSub(text)}
                 !fromSignals || name.endsWith(".ini",true)->Hub.configure(StateFormat.ini(text,s))
                 else->error("Choose a RAW .sub, FOB, IQ recording or SigMF ZIP")
             };if(sessionImport==null && (!fromSignals || selected==null))Hub.notice.value="Import complete"
-        }catch(e:Exception){Hub.notice.value=e.message?:"Import failed"}finally{importBusy=false}
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){Hub.notice.value=e.message?:"Import failed"}finally{importBusy=false}
     }}
-    fun exportCapture(c:Capture,format:String){try{exportData=captureBytes(c,format);exportWhat="$format:${c.id}";export.launch("KAT_${c.heardFrequency}_${c.id.take(8)}.$format")}catch(e:Exception){Hub.notice.value=e.message?:"Export failed"}}
+    // A capture whose raw IQ is in the library is put together after the destination is picked ([exportAgain]).
+    fun exportCapture(c:Capture,format:String){try{exportData=if(c.iqInLibrary)null else captureBytes(c,format);exportWhat="$format:${c.id}";export.launch("KAT_${c.heardFrequency}_${c.id.take(8)}.$format")}catch(e:Exception){Hub.notice.value=e.message?:"Export failed"}}
     // KAT's core plans the transmission (Replay, or its encoder with the copies KAT sends); the radio service sends it.
     // Resume on Android main after planning, even when Compose uses an unconfined test dispatcher.
     fun send(c:Capture,action:String,button:TxButton?){scope.launch(Dispatchers.Main.immediate){
@@ -646,7 +694,14 @@ class MainActivity:ComponentActivity(){
     if(clear)AlertDialog(onDismissRequest={clear=false},title={Text("Clear signal history?")},text={Text("Clears captured signal history. Settings and IQ files are retained.")},confirmButton={TextButton(onClick={Hub.delete(captures.map{it.id}.toSet(),all=true);selected=null;clear=false}){Text("Delete")}},dismissButton={TextButton(onClick={clear=false}){Text("Cancel")}})
     if(sessionImport!=null)AlertDialog(onDismissRequest={sessionImport=null},title={Text("Import a saved session?")},text={Text("Replaces the current signal history and settings with the contents of the file.")},confirmButton={TextButton(onClick={
         // A notice, not a crash: restore refuses while reception or an IQ analysis runs.
-        try{Hub.restore(sessionImport!!);Hub.notice.value="Import complete"}catch(e:Exception){Hub.notice.value=e.message?:"The session was not imported"};sessionImport=null}){Text("Import")}},dismissButton={TextButton(onClick={sessionImport=null}){Text("Cancel")}})
+        val session=sessionImport;sessionImport=null
+        if(session!=null)scope.launch{
+            importBusy=true
+            try{withContext(Dispatchers.IO){Hub.restore(session)};Hub.notice.value="Import complete"}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){Hub.notice.value=e.message?:"The session was not imported"}
+            finally{importBusy=false}
+        }}){Text("Import")}},dismissButton={TextButton(onClick={sessionImport=null}){Text("Cancel")}})
     if(selected!=null){val c=captures.firstOrNull{it.id==selected?.id}?:selected!!;AlertDialog(onDismissRequest={selected=null},title={Text("Signal details",fontFamily=MeterFont)},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text("${captureChannel(c)} · ${c.rxLabel}\n${c.protocol} · ${captureSource(c)}",color=Cyan)
         SignalHistory(c){selected=it}
@@ -836,7 +891,7 @@ class MainActivity:ComponentActivity(){
                                     TextButton(onClick={refreshRadios()}){Text("Refresh USB")}
                                 }
                             }else Text(status.message,color=Dim,fontSize=12.sp)
-                            if(status.radioKind!=RadioKind.FLIPPER)RecordingBudget(if(status.running)status.activeSampleRate else s.sampleRate,s.recordingQuotaMb,status.recordingBytes,status.recording,s.iqRecordingFormat)
+                            if(status.radioKind!=RadioKind.FLIPPER)RecordingBudget(status.budgetRate(s),s.recordingQuotaMb,status.recordingBytes,status.recording,s.iqRecordingFormat)
                         }}
                     }
                     Tile.Power -> {
@@ -968,7 +1023,7 @@ class MainActivity:ComponentActivity(){
                                     Text(if(pocketActive)"Disconnect" else "Connect")
                                 }
                                 Button(onClick={if(flipperLive) stopReceiver() else if(bluetooth) PocketBle.beginReception(context) else usbFlipper?.let(pickDevice)},
-                                    enabled=flipperLive || (connected && !status.running && !status.transmitting && !offline)){
+                                    enabled=flipperLive || (connected && !status.running && !status.transmitting && !offline && !companionCheck)){
                                     Text(if(flipperLive)"Stop RX" else "Start RX")
                                 }
                                 OutlinedButton(enabled=(flipperLive && dualMode==0) || recording.active,onClick={
@@ -1060,7 +1115,7 @@ class MainActivity:ComponentActivity(){
                     }
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(protocolFilter?:"Signals",fontSize=23.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f));IconButton(onClick={Hub.undo()}){Icon(Icons.Outlined.Undo,"Undo deletion")};IconButton(onClick={clear=true},enabled=captures.isNotEmpty()){Icon(Icons.Outlined.DeleteSweep,"Clear history")}}
-                Row(Modifier.horizontalScroll(rememberScrollState())){TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running&&!offline){Text("Import signal or IQ")};TextButton(onClick={exportData=StateFormat.gson.toJson(Saved(s,captures.filter { it.edgePreview==null })).toByteArray();exportWhat="session";export.launch("KAT-session.json")}){Text("Export recent session")}}
+                Row(Modifier.horizontalScroll(rememberScrollState())){TextButton(onClick={import.launch(arrayOf("*/*"))},enabled=!importBusy&&!status.running&&!offline){Text("Import signal or IQ")};TextButton(onClick={exportData=null;exportWhat="session";export.launch("KAT-session.json")}){Text("Export recent session")}}
                 if(protocolFilter==null){
                     OutlinedTextField(protocolSearch,{protocolSearch=it},label={Text("Search protocols")},leadingIcon={Icon(Icons.Outlined.Search,null)},trailingIcon={if(protocolSearch.isNotEmpty())IconButton(onClick={protocolSearch=""}){Icon(Icons.Outlined.Close,"Clear search")}},singleLine=true,modifier=Modifier.fillMaxWidth().padding(bottom=12.dp))
                 }
@@ -1283,10 +1338,18 @@ internal fun captureChannel(c:Capture):String{
     }
     val appearanceStyle = LocalStyle.current
     var reset by rememberSaveable{mutableStateOf(false)}
+    fun autoSave(){val next=edit.withHopList(edit.hopFrequencies).copy(frequency=RadioSettings.mhz(frequency));if(next!=s)Hub.configure(next)}
+    var unsaved by remember{mutableStateOf("")}
     LaunchedEffect(edit,frequency,look.auto,running){
-        if(look.auto&&!running){delay(650);runCatching{val next=edit.withHopList(edit.hopFrequencies).copy(frequency=RadioSettings.mhz(frequency));if(next!=s)Hub.configure(next)}}
+        if(look.auto&&!running){delay(650);unsaved=runCatching{autoSave()}.exceptionOrNull()?.let{it.message?:"check the values"}.orEmpty()} else unsaved=""
     }
-    if(reset)AlertDialog(onDismissRequest={reset=false},title={Text("Restore default settings?")},text={Text("Are you sure? This restores radio, appearance and alert settings. Your captures and recordings are kept.")},confirmButton={TextButton(onClick={val defaults=RadioSettings();Hub.configure(defaults);edit=defaults;frequency=(defaults.frequency/1e6).toString();appearanceStyle.select(Finish.Cyber);appearanceStyle.reduce(false);update(Appearance());reset=false}){Text("Restore defaults")}},dismissButton={TextButton(onClick={reset=false}){Text("Cancel")}})
+    // Leaving the page within that pause dropped the edit, and one value that does not fit kept every later
+    // edit from being saved: both without a word.
+    val leaving by rememberUpdatedState{
+        if(look.auto&&!running&&!AppLock.locked)runCatching{autoSave()}.onFailure{Hub.notice.value="Settings not saved: "+(it.message?:"check the values")}
+    }
+    DisposableEffect(Unit){onDispose{leaving()}}
+    if(reset)AlertDialog(onDismissRequest={reset=false},title={Text("Restore default settings?")},text={Text("Are you sure? This restores radio, appearance and alert settings. Your captures, recordings and favorite frequencies are kept.")},confirmButton={TextButton(onClick={val defaults=RadioSettings();Hub.configure(defaults);edit=defaults;frequency=(defaults.frequency/1e6).toString();appearanceStyle.select(Finish.Cyber);appearanceStyle.reduce(false);update(Appearance(favorites=look.favorites));reset=false}){Text("Restore defaults")}},dismissButton={TextButton(onClick={reset=false}){Text("Cancel")}})
     if(catalog)ProtocolCatalog{catalog=false}
     LazyColumn(Modifier.testTag("settings-list"),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=30.dp)){
         item{if(modern) VaultHeading("Settings","Personalize your workspace",Icons.Outlined.Tune)
@@ -1417,7 +1480,7 @@ internal fun captureChannel(c:Capture):String{
             Text("When on, each new capture is tagged with the phone's location and saved in its .fob. The location stays on this phone — KAT never sends it anywhere. Needs the location permission and location switched on in Android.",color=Dim,fontSize=12.sp)
         }}
         if(matches("SESSION / ARCHIVE maximum quota session raw export font size keep screen on"))item{Frame("SESSION / ARCHIVE"){NumberField("Recent session limit",edit.maxCaptures,!running){edit=edit.copy(maxCaptures=it)};Toggle("Save session automatically",edit.autosave,!running){edit=edit.copy(autosave=it)};Toggle("Include RAW pulses in JSON export",edit.includeRaw,!running){edit=edit.copy(includeRaw=it)};Toggle("Keep screen on",edit.keepScreen,!running){edit=edit.copy(keepScreen=it)};NumberField("Signal text size",edit.fontSize,!running){edit=edit.copy(fontSize=it)}}}
-        item{Toggle("Auto-save radio settings",look.auto,true){update(look.copy(auto=it))};Button(onClick=::save,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Save settings")};Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){TextButton(onClick={reset=true},enabled=!running){Text("Restore defaults",color=MaterialTheme.colorScheme.error,fontSize=12.sp)}};OutlinedButton(onClick=import,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Import KAT config.ini / RAW / FOB")};if(running)Text("Stop RX to change settings.",color=Cyan)}
+        item{Toggle("Auto-save radio settings",look.auto,true){update(look.copy(auto=it))};if(unsaved.isNotBlank())Text("Not saved: $unsaved",color=MaterialTheme.colorScheme.error);Button(onClick=::save,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Save settings")};Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){TextButton(onClick={reset=true},enabled=!running){Text("Restore defaults",color=MaterialTheme.colorScheme.error,fontSize=12.sp)}};OutlinedButton(onClick=import,enabled=!running,modifier=Modifier.fillMaxWidth()){Text("Import KAT config.ini / RAW / FOB")};if(running)Text("Stop RX to change settings.",color=Cyan)}
 
         if(matches("Backup & Restore Settings profiles import export share")) item {
             ProfileLibrary(running, { edit.copy(frequency=RadioSettings.mhz(frequency)) }) {
@@ -1442,6 +1505,8 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun AboutPage(checkUpdate:()->Unit){
     val uriHandler=androidx.compose.ui.platform.LocalUriHandler.current
+    // A phone without a browser (or with it disabled) has nothing that opens a link: the app crashed.
+    fun open(url:String){runCatching{uriHandler.openUri(url)}.onFailure{Hub.notice.value="No browser available to open $url"}}
     var whatsNew by rememberSaveable{mutableStateOf(false)}
     if(whatsNew)WhatsNew{whatsNew=false}
     var reporting by rememberSaveable{mutableStateOf(false)}
@@ -1457,8 +1522,8 @@ internal fun captureChannel(c:Capture):String{
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                 AboutAction("Changes",Icons.Outlined.AutoAwesome,Color(0xff93caff),Modifier.weight(1f)){whatsNew=true}
                 AboutAction("Update",Icons.Outlined.SystemUpdate,Green,Modifier.weight(1f),checkUpdate)
-                AboutAction("Website",Icons.Outlined.AccountCircle,Color(0xffc3a5ff),Modifier.weight(1f)){uriHandler.openUri("https://kat.karazajac.io/")}
-                AboutAction("GitHub",Icons.Outlined.Code,Color(0xffe7bc83),Modifier.weight(1f)){uriHandler.openUri("https://github.com/KaraZajac/KAT-Mobile")}
+                AboutAction("Website",Icons.Outlined.AccountCircle,Color(0xffc3a5ff),Modifier.weight(1f)){open("https://kat.karazajac.io/")}
+                AboutAction("GitHub",Icons.Outlined.Code,Color(0xffe7bc83),Modifier.weight(1f)){open("https://github.com/KaraZajac/KAT-Mobile")}
             }
             OutlinedButton(onClick={reporting=true},modifier=Modifier.fillMaxWidth()){
                 Icon(Icons.Outlined.BugReport,null,tint=Green)
@@ -1492,7 +1557,7 @@ internal fun captureChannel(c:Capture):String{
                 Text("Thank you, Kara, for supporting me in developing the Android app.",textAlign=androidx.compose.ui.text.style.TextAlign.Center,fontSize=13.sp)
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { uriHandler.openUri("https://github.com/viruskrew") },
+                    onClick = { open("https://github.com/viruskrew") },
                     border = androidx.compose.foundation.BorderStroke(1.dp, Green)
                 ) {
                     Text("AcidCooKie", fontFamily = FontFamily.Monospace, color = Green)
@@ -1772,7 +1837,7 @@ internal fun captureChannel(c:Capture):String{
             ResearchButton()
             TextButton(onClick=openGallery) { Text("Snapshot gallery") }
             Row{TextButton(onClick={refresh++}){Text("Refresh")};TextButton(onClick={if(offline)Hub.cancelAnalysis()else iqImport.launch(arrayOf("*/*"))},enabled=!status.running){Text(if(offline)"Cancel analysis"else"Analyze IQ file")}}}
-        if(status.radioKind!=RadioKind.FLIPPER)item{RecordingBudget(if(status.running)status.activeSampleRate else settings.sampleRate,settings.recordingQuotaMb,status.recordingBytes,status.recording,settings.iqRecordingFormat)}
+        if(status.radioKind!=RadioKind.FLIPPER)item{RecordingBudget(status.budgetRate(settings),settings.recordingQuotaMb,status.recordingBytes,status.recording,settings.iqRecordingFormat)}
         if(importedReport!=null)item{OutlinedButton(onClick={reportKey=imported}){Text("View analysis · "+importedReport.name)}}
         if(files.isEmpty())item{EmptyState("No IQ recordings","Enable recording during USB reception.")}
         items(files,key={it.path}){file->val fileUri=android.net.Uri.fromFile(file)

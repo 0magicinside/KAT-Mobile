@@ -54,7 +54,7 @@ internal class LockedFiles(private val context: Context, private val key: ByteAr
                            private val storage: VaultStorage = VaultStorage.Disk) {
     private val dir = context.noBackupFilesDir
     private val suffix = ".kat-vault-v1"
-    private val prefsNames = listOf("command_names","settings_profiles_v1","remote-wifi-profiles","flipper_connections","iq-results","flipper_reports","rf_lab")
+    private val prefsNames = listOf("command_names","settings_profiles_v1","remote-wifi-profiles","flipper_connections","iq-results","flipper_reports","rf_lab","fine_controls")
     private val pending = File(dir,"recordings-pending")
     private val rollback = mutableListOf<()->Unit>()
     private val retired = mutableListOf<File>()
@@ -195,6 +195,12 @@ internal class LockedFiles(private val context: Context, private val key: ByteAr
                 }
                 return
             }
+            if (encrypted.exists()) {
+                val sealed = ByteArrayOutputStream()
+                encrypted.inputStream().use { VaultStream.transform(it, sealed, key, name) }
+                // Written after a first try at locking had sealed them (see below).
+                if (readPrefs(sealed.toByteArray()) != data) { check(prefs.edit().clear().commit()); return }
+            }
             val bytes=serialize(data)
             if (!encrypted.exists()) atomic(encrypted,sealedSize(bytes.size.toLong())) { VaultStream.transform(bytes.inputStream(), it, key, name, bytes.size.toLong()) }
             val verified = ByteArrayOutputStream()
@@ -206,7 +212,10 @@ internal class LockedFiles(private val context: Context, private val key: ByteAr
             val bytes = ByteArrayOutputStream()
             encrypted.inputStream().use { VaultStream.transform(it, bytes, key, name) }
             val values=readPrefs(bytes.toByteArray())
-            check(prefs.all.isEmpty() || prefs.all == values)
+            // Other values beside the sealed ones were written after the vault closed (an export that ended
+            // late, a Flipper connected while locking): the sealed copy is the user's. This was an error,
+            // and with it no PIN opened the vault again.
+            if(prefs.all.isNotEmpty() && prefs.all != values) check(prefs.edit().clear().commit())
             reserve(encrypted,bytes.size().toLong()*6)
             if(prefs.all.isEmpty()) mark(name,encrypted,prefsDigest(values))
             rollback.add { check(prefs.edit().clear().commit()) }

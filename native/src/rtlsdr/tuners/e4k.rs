@@ -528,9 +528,11 @@ impl E4k {
             self.reg_set_mask(handle, REG_AGC1, AGC1_MOD_MASK, AGC_MOD_SERIAL)?;
             self.reg_set_mask(handle, REG_AGC7, AGC7_MIX_GAIN_AUTO, 0)?;
         } else {
-            self.reg_set_mask(handle, REG_AGC1, AGC1_MOD_MASK, AGC_MOD_IF_SERIAL_LNA_AUTON)?;
-            self.reg_set_mask(handle, REG_AGC7, AGC7_MIX_GAIN_AUTO, 1)?;
-            self.reg_set_mask(handle, REG_AGC11, ENH_GAIN_MASK, 0)?;
+            // Each one, as the C (see `init`).
+            let lna = self.reg_set_mask(handle, REG_AGC1, AGC1_MOD_MASK, AGC_MOD_IF_SERIAL_LNA_AUTON);
+            let mixer = self.reg_set_mask(handle, REG_AGC7, AGC7_MIX_GAIN_AUTO, 1);
+            let enhanced = self.reg_set_mask(handle, REG_AGC11, ENH_GAIN_MASK, 0);
+            return lna.and(mixer).and(enhanced);
         }
         Ok(())
     }
@@ -549,10 +551,15 @@ impl E4k {
     }
 
     fn magic_init(&self, handle: &Device) -> Result<()> {
+        // All of them, as the C; the first error is returned.
+        let mut first = Ok(());
         for &(reg, val) in &MAGIC_INIT_REGS {
-            self.write_reg(handle, reg, val)?;
+            let written = self.write_reg(handle, reg, val);
+            if first.is_ok() {
+                first = written;
+            }
         }
-        Ok(())
+        first
     }
 }
 
@@ -563,46 +570,54 @@ impl Default for E4k {
 }
 
 impl Tuner for E4k {
-    /// Exact port of `e4k_init`.
+    /// Exact port of `e4k_init`: every step runs, whatever the ones before it returned (librtlsdr looks
+    /// at none, and the caller goes on after an error, as it does): one write that failed left the gains
+    /// and filters unset, and the receiver deaf under "Reception is active". The first error is returned.
     fn init(&mut self, handle: &Device) -> Result<()> {
         // Dummy I2C read (will not be ACKed) — matches upstream warm-up read.
         let _ = self.read_reg(handle, 0);
 
-        self.write_reg(handle, REG_MASTER1, MASTER1_RESET | MASTER1_NORM_STBY | MASTER1_POR_DET)?;
-        self.write_reg(handle, REG_CLK_INP, 0x00)?;
-        self.write_reg(handle, REG_REF_CLK, 0x00)?;
-        self.write_reg(handle, REG_CLKOUT_PWDN, CLKOUT_DISABLE)?;
+        let mut first = Ok(());
+        let mut step = |r: Result<()>| {
+            if first.is_ok() {
+                first = r;
+            }
+        };
+        step(self.write_reg(handle, REG_MASTER1, MASTER1_RESET | MASTER1_NORM_STBY | MASTER1_POR_DET));
+        step(self.write_reg(handle, REG_CLK_INP, 0x00));
+        step(self.write_reg(handle, REG_REF_CLK, 0x00));
+        step(self.write_reg(handle, REG_CLKOUT_PWDN, CLKOUT_DISABLE));
 
-        self.magic_init(handle)?;
+        step(self.magic_init(handle));
 
-        self.write_reg(handle, REG_AGC4, INIT_AGC4_HIGH_THRESH)?;
-        self.write_reg(handle, REG_AGC5, INIT_AGC5_LOW_THRESH)?;
-        self.write_reg(handle, REG_AGC6, INIT_AGC6_LNA_CALIB)?;
+        step(self.write_reg(handle, REG_AGC4, INIT_AGC4_HIGH_THRESH));
+        step(self.write_reg(handle, REG_AGC5, INIT_AGC5_LOW_THRESH));
+        step(self.write_reg(handle, REG_AGC6, INIT_AGC6_LNA_CALIB));
 
-        self.reg_set_mask(handle, REG_AGC1, AGC1_MOD_MASK, AGC_MOD_SERIAL)?;
-        self.reg_set_mask(handle, REG_AGC7, AGC7_MIX_GAIN_AUTO, 0)?;
+        step(self.reg_set_mask(handle, REG_AGC1, AGC1_MOD_MASK, AGC_MOD_SERIAL));
+        step(self.reg_set_mask(handle, REG_AGC7, AGC7_MIX_GAIN_AUTO, 0));
 
         // Auto-gain as default.
-        self.enable_manual_gain(handle, false)?;
+        step(self.enable_manual_gain(handle, false));
 
-        self.if_gain_set(handle, 1, INIT_IF_GAIN_STAGE1)?;
-        self.if_gain_set(handle, 2, INIT_IF_GAIN_STAGES_2_4)?;
-        self.if_gain_set(handle, 3, INIT_IF_GAIN_STAGES_2_4)?;
-        self.if_gain_set(handle, 4, INIT_IF_GAIN_STAGES_2_4)?;
-        self.if_gain_set(handle, 5, INIT_IF_GAIN_STAGES_5_6)?;
-        self.if_gain_set(handle, 6, INIT_IF_GAIN_STAGES_5_6)?;
+        step(self.if_gain_set(handle, 1, INIT_IF_GAIN_STAGE1));
+        step(self.if_gain_set(handle, 2, INIT_IF_GAIN_STAGES_2_4));
+        step(self.if_gain_set(handle, 3, INIT_IF_GAIN_STAGES_2_4));
+        step(self.if_gain_set(handle, 4, INIT_IF_GAIN_STAGES_2_4));
+        step(self.if_gain_set(handle, 5, INIT_IF_GAIN_STAGES_5_6));
+        step(self.if_gain_set(handle, 6, INIT_IF_GAIN_STAGES_5_6));
 
-        self.if_filter_bw_set(handle, IfFilter::Mix, INIT_IF_FILTER_MIX_BW)?;
-        self.if_filter_bw_set(handle, IfFilter::Rc, INIT_IF_FILTER_RC_BW)?;
-        self.if_filter_bw_set(handle, IfFilter::Chan, INIT_IF_FILTER_CHAN_BW)?;
-        self.if_filter_chan_enable(handle, true)?;
+        step(self.if_filter_bw_set(handle, IfFilter::Mix, INIT_IF_FILTER_MIX_BW));
+        step(self.if_filter_bw_set(handle, IfFilter::Rc, INIT_IF_FILTER_RC_BW));
+        step(self.if_filter_bw_set(handle, IfFilter::Chan, INIT_IF_FILTER_CHAN_BW));
+        step(self.if_filter_chan_enable(handle, true));
 
         // Disable time-variant DC correction and LUT.
-        self.reg_set_mask(handle, REG_DC5, 0x03, 0)?;
-        self.reg_set_mask(handle, REG_DCTIME1, 0x03, 0)?;
-        self.reg_set_mask(handle, REG_DCTIME2, 0x03, 0)?;
+        step(self.reg_set_mask(handle, REG_DC5, 0x03, 0));
+        step(self.reg_set_mask(handle, REG_DCTIME1, 0x03, 0));
+        step(self.reg_set_mask(handle, REG_DCTIME2, 0x03, 0));
 
-        Ok(())
+        first
     }
 
     fn get_info(&self) -> Result<TunerInfo> {

@@ -7,6 +7,21 @@ import android.os.SystemClock
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 
+/** The least time the vault stays open behind the app's own file picker. */
+internal const val PICKER_MS = 300_000L
+
+/**
+ * How long after the app was left the vault locks: at once when the screen went off ([screenOff]), else after the
+ * delay the user chose. The app's own file picker is not leaving: a locked app cannot take its answer, and with
+ * "Now" every import did nothing and every export left an empty file. It has a limit because the app cannot see
+ * the user go on from the picker to somewhere else.
+ */
+internal fun vaultDelayMs(seconds: Int, screenOff: Boolean, picker: Boolean): Long = when {
+    screenOff -> 0L
+    picker -> maxOf(seconds*1000L, PICKER_MS)
+    else -> seconds*1000L
+}
+
 internal object AppLock {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var app: android.app.Application
@@ -50,6 +65,8 @@ internal object AppLock {
     fun option(name: String, default: Boolean = true): Boolean { version; return prefs.getBoolean(name,default) }
     val length get() = prefs.getInt("length",6)
     val seconds get() = prefs.getInt("delay",0)
+    /** Said once the vault is open again (closing it clears every notice). */
+    var afterUnlock = ""
     val attempts get() = prefs.getInt("failed",0)
     val recoverable get() = prefs.contains("recovery")
     private fun bootCount() = android.provider.Settings.Global.getInt(app.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
@@ -65,11 +82,15 @@ internal object AppLock {
         if (SystemClock.elapsedRealtime() >= due) lock()
         due = Long.MAX_VALUE
     }
-    fun background(screenOff: Boolean = false) {
+    /** The app is left, or covered by its own file picker ([picker]). */
+    fun background(screenOff: Boolean = false, picker: Boolean = false) {
+        // The activity stops with the screen too, and calls this again. Android 14 can hold the broadcast back
+        // until the app is in front once more: it then locked KAT in the middle of use, one delay later.
+        if (screenOff && !option("screen")) return
         active = false
         if (busy) relock = true
         if (!enabled || locked) return
-        val delayMs = if (screenOff && option("screen")) 0L else seconds*1000L
+        val delayMs = vaultDelayMs(seconds, screenOff, picker)
         due = minOf(due, SystemClock.elapsedRealtime()+delayMs)
         timeout?.cancel()
         if (delayMs==0L) lock() else timeout=scope.launch {
@@ -166,9 +187,8 @@ internal object AppLock {
             PocketBle.stop()
             Hub.cancelAnalysis()
             KeyRecovery.cancel()
-            val bleService=Intent(app, ConnectedBleService::class.java)
             val radioService=Intent(app, RadioService::class.java)
-            app.stopService(bleService)
+            // The Bluetooth reception's service ends with its session.
             app.stopService(radioService)
             app.getSystemService(NotificationManager::class.java)?.apply { cancel(6202);cancel(10) }
             progress="Closing session…"
@@ -178,7 +198,7 @@ internal object AppLock {
                     // it too (its pages cancel on ON_STOP) before sealing `rf_lab`.
                     while (Hub.offlineBusy.value || Hub.exportingIq.value || PocketBle.active.value ||
                         Hub.status.value.running || Hub.status.value.recording.isNotEmpty() ||
-                        LabReceiver.active.get()) delay(100)
+                        LabReceiver.active.get() || ParallelRx.active) delay(100)
                     true
                 } ?: error("Receiver busy")
                 Hub.closeForLock()
@@ -214,6 +234,8 @@ internal object AppLock {
             locked=false
             incomplete=false
             version++
+            if (Hub.notice.value.isBlank()) Hub.notice.value=afterUnlock
+            afterUnlock=""
         } catch (e: Exception) { key.fill(0);throw e }
     }
 }

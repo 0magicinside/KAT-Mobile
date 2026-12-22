@@ -89,6 +89,32 @@ class CaptureListTest {
         assertEquals(listOf(a.id to 2,b.id to 1),Hub.captures.value.map{it.id to it.repeats})
     }
 
+    /** A held button repeats its frame for as long as it is held: one entry (a new one began every 500 ms). A later press is its own. */
+    @Test fun aHeldButtonIsOneEntry(){
+        Hub.restore(Saved(settings=RadioSettings(ignoreDuplicates=false)))
+        val times=(0L..3_000L step 300)+4_000L
+        times.forEach{Hub.add(press(1,0x10,time=1_000+it).copy(id="at$it"))}
+        assertEquals(listOf("at0" to 11,"at4000" to 1),Hub.captures.value.map{it.id to it.repeats})
+        Hub.restore(Saved())
+    }
+
+    /** One import too large for the session is left out of it alone: it took every other signal with it. */
+    @Test fun anOversizedImportDoesNotEmptyTheSession(){
+        Hub.add(press(1,0x10));Hub.add(press(2,0x11))
+        Hub.importCapture(Capture(id="big",protocol="Big",metadata="x".repeat(4*1024*1024+1)))
+        assertEquals(listOf("Ford V1","Ford V1"),Hub.captures.value.map{it.protocol})
+        Hub.importCapture(Capture(id="small",protocol="Small"))
+        assertEquals(3,Hub.captures.value.size)
+    }
+
+    /** "Undo" after a session was imported does not bring back what the one before had deleted. */
+    @Test fun undoStaysWithItsSession(){
+        Hub.add(press(1,0x10));Hub.delete(emptySet(),all=true)
+        Hub.restore(Saved(captures=listOf(Capture(id="new",protocol="New"))))
+        Hub.undo()
+        assertEquals(listOf("new"),Hub.captures.value.map{it.id})
+    }
+
     @Test fun aCaptureIsSentAndExportedWhereItWasHeard(){
         val c=Capture(frequency=433_920_000,pulses=listOf(Pulse(true,400),Pulse(false,800)))
         assertEquals(433_920_000L,c.heardFrequency)

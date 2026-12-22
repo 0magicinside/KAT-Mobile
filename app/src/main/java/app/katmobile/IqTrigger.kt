@@ -18,11 +18,15 @@ internal class IqHistory(val capacity: Int) {
         next = (next + n) % capacity
         size = minOf(capacity, size + count)
     }
-    fun replay(write: (ByteArray, Int) -> Unit) {
-        if (size == 0) return
-        val skip = if (odd && size == capacity) 1 else 0
-        var pos = (capacity + next - size + skip) % capacity
-        var remaining = size - skip
+    /** What is held, whole pairs only: what a recording started now begins with. */
+    val aligned get() = size - if (odd && size == capacity) 1 else 0
+    fun replay(write: (ByteArray, Int) -> Unit) = tail(aligned, aligned, write)
+    /** [count] bytes to [write], beginning [back] bytes before the newest. */
+    fun tail(back: Int, count: Int, write: (ByteArray, Int) -> Unit) {
+        require(count in 0..back && back <= size)
+        if (count == 0) return
+        var pos = (capacity + next - back) % capacity
+        var remaining = count
         val scratch = ByteArray(minOf(32768, remaining))
         while (remaining > 0) {
             val n = minOf(remaining, capacity - pos, scratch.size)
@@ -31,6 +35,37 @@ internal class IqHistory(val capacity: Int) {
             pos = (pos + n) % capacity
             remaining -= n
         }
+    }
+}
+
+/**
+ * A recording's bytes in the order they were heard: the pre-roll first, a few USB reads' worth with each
+ * read, then the reads themselves. Written at once (16 MiB, twice or four times that as C16 or CF32), it held
+ * up the receive thread for longer than the queued USB reads last at 8 MS/s and more, and the recording had a
+ * gap right after the burst that started it.
+ */
+internal class PreRoll(private val history: IqHistory, private val write: (ByteArray, Int) -> Unit) {
+    /** Bytes of the history not written yet. */
+    var owed = history.aligned
+        private set
+    /** A read of [n] bytes: recorded, and in the history. */
+    fun read(bytes: ByteArray, n: Int) {
+        if (owed > 3 * n) {
+            val part = minOf(owed, 4 * n)
+            history.tail(owed, part, write)
+            history.append(bytes, n)
+            owed += n - part
+        } else {
+            finish()
+            write(bytes, n)
+            history.append(bytes, n)
+        }
+    }
+    /** The rest of it, before the recording ends. */
+    fun finish() {
+        val rest = owed
+        owed = 0
+        history.tail(rest, rest, write)
     }
 }
 

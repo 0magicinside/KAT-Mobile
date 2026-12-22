@@ -132,7 +132,8 @@ import java.util.Locale
     val rows by produceState(emptyList<LibraryRow>(),db,collection,search,protocol,group,limit,kind){
         do{
             val observed=db.revision.value
-            value=withContext(Dispatchers.IO){db.rows(collection,search,protocol,group,limit,kind)}
+            // A read that fails keeps the list as it is: the vault closing the library under it crashed the app.
+            withContext(Dispatchers.IO){runCatching{db.rows(collection,search,protocol,group,limit,kind)}.getOrNull()}?.let{value=it}
             if(collection!="live")break
             db.revision.first{it!=observed}
             delay(100)

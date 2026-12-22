@@ -40,7 +40,11 @@ class HackRfTx(private val control:(Control)->Unit,private val sink:TxSink,priva
             while(offset<iq.size){
                 check(!cancelled()){"Transmission cancelled"}
                 val n=minOf(CHUNK,iq.size-offset)
-                sink.write(iq,offset,n)
+                // Whole USB packets (512 bytes), the last one filled up with silence, as libhackrf does: a short
+                // packet ends the HackRF's buffer early, and what it held 8 ms before went on air behind the signal.
+                // Under 32 KB of samples it never started at all.
+                if(n%PACKET==0)sink.write(iq,offset,n)
+                else iq.copyOfRange(offset,offset+n).copyOf((n/PACKET+1)*PACKET).let{sink.write(it,0,it.size)}
                 offset+=n
                 if(!keyed&&offset>=prime){control(Wire.transceiver(Wire.MODE_TX));keyed=true}
             }
@@ -57,6 +61,8 @@ class HackRfTx(private val control:(Control)->Unit,private val sink:TxSink,priva
     companion object {
         /** One USB transfer: 16 ms of samples at 2 MS/s. */
         const val CHUNK=65536
+        /** A full packet of the HackRF's bulk endpoint. */
+        const val PACKET=512
         /** Silence after the samples: twice the HackRF's 32 KB buffer. */
         const val TAIL=65536
         /** Desktop KAT's TX_DRAIN_MS: the HackRF's own buffer empties before it stops. */

@@ -114,7 +114,13 @@ fn scan(durations:&[i32],frequency:u64,fm:bool,receive_path:bool,key_search:bool
         if canonical.contains("unchecked"){continue}
         let checksum=protocols::has_checksum_for(&name,data.data_count_bit,data.extra);
         if checksum&&!data.crc_valid&&!search{continue}
-        if results.iter().any(|(r,_,_)|r.name==canonical){continue}
+        if let Some((_,known,kept))=results.iter_mut().find(|(r,_,_)|r.name==canonical){
+            // A later press of the same remote (a recording of several, which the app lists as one entry):
+            // its code is the one to go on from. "Send next code" went on from the first press, with a code
+            // the remote had sent itself since.
+            if *known==name&&kept.serial==data.serial&&registry.get(&name).is_some_and(|p|p.advances(kept,&data)){*kept=data}
+            continue
+        }
         results.push((Recognition{name:canonical,bits:data.data_count_bit,
             integrity:if search{"Key search pending"}else if checksum{"CRC/check OK"}else{"Format match; no checksum"}.into()},name,data));
         if results.len()==16{break}

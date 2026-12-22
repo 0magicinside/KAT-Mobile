@@ -119,7 +119,7 @@ import kotlinx.coroutines.*
         previous = null; last = null; best = null; initial = null; progress = null; message = ""; trials = emptyList()
     }
     LaunchedEffect(live, frequency, mode, targetProtocol, allProtocols, includeAmp, sound, plan, busy, if (busy) null else lock) {
-        if (!busy) prefs.edit().apply {
+        if (!busy && !AppLock.locked) prefs.edit().apply {
             if (hz != null) putString("mhz", frequency)
             putBoolean("fixed", live).putString("mode", mode.name)
             putString("protocol", targetProtocol).putBoolean("all", allProtocols)

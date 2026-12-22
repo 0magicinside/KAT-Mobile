@@ -71,6 +71,50 @@ fn replay_sends_the_recorded_pulses() {
     assert!(plan.sent.is_none() && plan.button.is_none());
 }
 
+/// TX Lock … Panic are named as the frame sent carries them, and one the remote has no button for is
+/// refused: Honda V2 numbers Lock 2 and Unlock 4 (TX Lock was reported as Unlock), and has no Panic,
+/// for which its encoder keeps the captured button (TX Panic on a captured Unlock sent an Unlock).
+/// KAT's made-up Honda V2 frames (`docs/honda_v2.md`).
+#[test]
+fn a_car_command_is_named_as_sent_or_refused() {
+    let unlock: Decode = serde_json::from_value(serde_json::json!({
+        "protocol": "Honda V2", "serial": 0x4B1D2C, "button": 4, "counter": 5, "crc_valid": true,
+        "data": "A285E34B1D2C0283", "bits": 81, "encoder_capable": true, "extra": "7FFF",
+    }))
+    .unwrap();
+    for (command, name) in [(1u8, "Lock"), (2, "Unlock")] {
+        let plan = plan(&request("button", Some(&unlock), Some(command))).unwrap();
+        assert_eq!(plan.button_label.as_deref(), Some(name));
+        let sent = plan.sent.expect("a rolling code");
+        assert_eq!((sent.button, sent.counter), (Some(2 * command), Some(6)), "{name}");
+    }
+    let why = plan(&request("button", Some(&unlock), Some(8))).err().expect("no Panic button");
+    assert!(why.contains("no Panic button of Honda V2") && why.contains("Unlock"), "{why}");
+}
+
+/// A recording of several presses is one entry in the app: it reads as the last of them, and the next
+/// code comes after that one. (It read as the first: the next code was one the remote had sent already.)
+#[test]
+fn a_recording_of_several_presses_goes_on_from_the_last() {
+    let mut newest: Decode = serde_json::from_value(serde_json::json!({
+        "protocol": "Honda V2", "serial": 0x4B1D2C, "button": 4, "counter": 5, "crc_valid": true,
+        "data": "A285E34B1D2C0283", "bits": 81, "encoder_capable": true, "extra": "7FFF",
+    }))
+    .unwrap();
+    let mut recording = Vec::new();
+    for command in [2u8, 2, 1] {
+        let press = plan(&request("button", Some(&newest), Some(command))).unwrap();
+        recording.extend(press.pulses);
+        recording.push(-300_000);
+        newest = press.sent.unwrap();
+    }
+    let read = decode(&recording, u64::from(F433), true, false).unwrap(); // Honda V2 is 2-FSK
+    let d = &read.iter().find(|d| d.name == "Honda V2").expect("Honda V2 decodes").decode;
+    assert_eq!((d.counter, d.button, &d.data), (Some(8), Some(2), &newest.data));
+    let next = plan(&request("next", Some(d), None)).unwrap();
+    assert_eq!(next.sent.unwrap().counter, Some(9));
+}
+
 #[test]
 fn a_fixed_code_sends_itself_again() {
     let found = decode(&princeton(), u64::from(F433), false, false).unwrap();

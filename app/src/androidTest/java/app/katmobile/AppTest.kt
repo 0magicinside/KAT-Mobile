@@ -123,6 +123,10 @@ class AppTest {
         val restored=Vault(compose.activity).load();assertEquals("171",restored.captures.single().counter);assertEquals(2,restored.captures.single().pulses.size)
         val file=File(compose.activity.filesDir,"session.enc");assertFalse(String(file.readBytes()).contains("Test signal"))
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Test signal").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick();compose.onNodeWithText("Counter: 171",substring=true).assertExists();capture("03-signal")
+        // Android recreates the activity (dark mode, folding while a file picker is open): the open signal stays.
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(15000){!Hub.loading.value}
+        compose.onNodeWithText("Counter: 171",substring=true).assertExists()
     }
     @Test fun detectionSwitchesUpdateTheSharedPreferences(){
         compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
@@ -395,7 +399,7 @@ class AppTest {
         assertEquals(actions.buttons.first().code,button.button)
     }
     /** On the device: the GPU-enabled native core loads, and the "Recover key" offer follows the
-     * remote — one unknown KeeLoq press asks for more, two offer the search over both captures, and
+     * remote — two unknown KeeLoq presses ask for one more, three offer the search over them, and
      * a remote whose key is known is not offered. (The search itself, a 2^32 sweep, is not run.) */
     @Test fun recoverKeyOfferFollowsTheRemoteOnDevice(){
         assertTrue("the native core (with the GPU backend) must load",NativeDecoder.available)
@@ -403,15 +407,19 @@ class AppTest {
             .withDecode("""{"protocol":"KeeLoq (Unknown)","serial":2655750,"button":$button,"data":"$data","bits":64,"crc_valid":false,"encoder_capable":false}""")
         val p1=unknownKeeloq("kr1","DF7BFFA867C11404",2)
         val p2=unknownKeeloq("kr2","08733BB167C11402",4)
-        // One press: not enough — the details ask for another.
-        assertTrue(KeyRecovery.offer(p1,listOf(p1)) is KeyRecovery.Offer.NeedMore)
-        // Two distinct presses of the same remote: the search is offered over both captures.
-        val offer=KeyRecovery.offer(p1,listOf(p1,p2))
+        val p3=unknownKeeloq("kr3","5A21C90467C11402",4)
+        // Two presses: not enough (a wrong key fits them too often) — the details ask for another.
+        assertEquals(KeyRecovery.Offer.NeedMore("KeeLoq key",2,3),KeyRecovery.offer(p1,listOf(p1,p2)))
+        // Three distinct presses of the same remote: the search is offered over them.
+        val offer=KeyRecovery.offer(p1,listOf(p1,p2,p3))
         assertTrue("$offer",offer is KeyRecovery.Offer.Ready)
         offer as KeyRecovery.Offer.Ready
         assertEquals("keeloq",offer.candidate.kind)
-        assertEquals(setOf("kr1","kr2"),offer.candidate.captureIds)
-        assertEquals(2,offer.candidate.frames.size)
+        assertEquals(setOf("kr1","kr2","kr3"),offer.candidate.captureIds)
+        assertEquals(3,offer.candidate.frames.size)
+        // Heard by the phone, a capture is listed under its decoder's name; the decode has the rest.
+        fun listed(c:Capture,name:String)=c.copy(protocol=name)
+        assertTrue(KeyRecovery.offer(listed(p1,"KeeLoq"),listOf(p1,p2,p3).map{listed(it,"KeeLoq")}) is KeyRecovery.Offer.Ready)
         // A remote whose key is known (encoder-capable) is not offered.
         val known=Capture(protocol="KeeLoq",frequency=433_920_000,source="Test").withDecode(doorhan)
         assertTrue(KeyRecovery.offer(known,listOf(known)) is KeyRecovery.Offer.None)

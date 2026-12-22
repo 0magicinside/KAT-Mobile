@@ -156,8 +156,9 @@ class RtlSdrUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
             var last=android.os.SystemClock.elapsedRealtime()
             var seenGeneration=tuneGeneration
             var discardRemaining=0
+            val gone=UsbGone("RTL-SDR")
             while(!stopped.get()) {
-                val request=try{connection.requestWait(500)}catch(_:java.util.concurrent.TimeoutException){null}
+                val request=try{connection.requestWait(500).also{if(it==null&&!stopped.get())gone.refused()else gone.answered()}}catch(_:java.util.concurrent.TimeoutException){null}
                 if(stopped.get())break
                 if(request==null) {
                     if(android.os.SystemClock.elapsedRealtime()-last>5000) {

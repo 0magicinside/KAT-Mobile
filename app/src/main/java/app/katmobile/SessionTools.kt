@@ -20,6 +20,10 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 
+/** The sample rate the next recording has: the running radio's, else the setting of the radio used last (an RTL-SDR has its own). */
+internal fun RadioStatus.budgetRate(s:RadioSettings)=
+    if(running)activeSampleRate else if(radioKind==RadioKind.RTLSDR)s.rtlSampleRate else s.sampleRate
+
 @Composable internal fun RecordingBudget(rate:Int,quota:Int,written:Long,recording:String,format:RecordingFormat){
     val active=recording.isNotBlank()
     val context=LocalContext.current
@@ -53,11 +57,11 @@ import kotlin.math.abs
 
 @Composable internal fun CompareView(first:String,second:String,close:()->Unit){
     val pair by produceState<Pair<Capture,Capture>?>(null,first,second){
-        val recordings=withContext(Dispatchers.IO){
+        val recordings=withContext(Dispatchers.IO){runCatching{
             val a=Hub.library?.get(first)
             val b=Hub.library?.get(second)
             if(a!=null && b!=null)a to b else null
-        }
+        }.getOrNull()}
         withContext(Dispatchers.Main.immediate){value=recordings}
     }
     AlertDialog(onDismissRequest=close,title={Text("Compare recordings")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -85,7 +89,7 @@ import kotlin.math.abs
 @Composable internal fun DetectionTimeline(result:AnalysisResult,open:(String)->Unit){
     val collection=result.collection?:return
     var page by rememberSaveable(collection){mutableIntStateOf(0)}
-    val marks by produceState(emptyList<LibraryRow>(),collection,page){value=withContext(Dispatchers.IO){Hub.library?.timeline(collection,page).orEmpty()}}
+    val marks by produceState(emptyList<LibraryRow>(),collection,page){value=withContext(Dispatchers.IO){runCatching{Hub.library?.timeline(collection,page)}.getOrNull().orEmpty()}}
     if(marks.isEmpty())return
     val shown=marks.take(50)
     val duration=(result.durationSeconds*1000.0).coerceAtLeast(1.0)

@@ -4,7 +4,7 @@ The feature is off by default. Open Settings → Security & Privacy to choose a 
 
 ## Behaviour
 
-The toolbar lock and auto-lock dismiss the app UI, request a stop for active reception and recording, and wait for the recording to close before sealing files. Alerts can be redacted. Opening other apps, including system pickers, may trigger auto-lock. For system pickers, choose a grace period. Screen off overrides the grace period by default. A fresh process always requires authentication when enabled.
+The toolbar lock and auto-lock dismiss the app UI, request a stop for active reception and recording, and wait for the recording to close before sealing files. Alerts can be redacted. Opening other apps may trigger auto-lock. The app's own file picker does not count as leaving: the vault stays open behind it for five minutes, or for the grace period if that is longer, also with **Now**. Screen off overrides both by default. If the vault did lock behind the picker, nothing is imported or exported, the empty file the picker made is removed, and the app says so after the unlock. A fresh process always requires authentication when enabled.
 
 Wrong attempts delay further attempts for 30 seconds at 3, five minutes at 5 and 30 minutes at 10. The app does not wipe user files. Rate limits use elapsed time within a boot and persist a wall clock deadline across restarts. They are app-level controls and can be defeated on a compromised device.
 

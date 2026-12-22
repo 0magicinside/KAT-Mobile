@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capture::RfModulation;
 use crate::protocols::info::Category;
-use crate::protocols::{gate_buttons, DecodedSignal, ProtocolRegistry};
+use crate::protocols::{gate_buttons, DecodedSignal, ProtocolRegistry, CAR_COMMANDS};
 use crate::radio::preset::{
     choose_export_preset, choose_tx_preset, format_hex_bytes, parse_hex_bytes, RfPreset, TxModulation, CUSTOM_PRESET_MODULE,
 };
@@ -35,9 +35,6 @@ use crate::radio::LevelDuration;
 /// Longest transmission KAT Mobile sends: 10 s on air, 40 MB of IQ held in the phone's memory
 /// (desktop KAT allows 60 s). KAT's longest protocol transmissions last a few seconds.
 pub const MAX_MOBILE_TX_AIR_US: u64 = 10_000_000;
-
-/// Desktop's car commands (`ButtonCommand`): the generic codes every car encoder takes.
-const CAR_COMMANDS: [(u8, &str); 4] = [(0x01, "Lock"), (0x02, "Unlock"), (0x04, "Trunk"), (0x08, "Panic")];
 
 /// A decode as the app keeps it on a capture: [DecodedSignal]'s fields, the 64-bit ones in hex (a
 /// JSON number holds 53 bits).
@@ -354,12 +351,12 @@ pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
     // The capture's own preset first (an imported file's: its deviation), as desktop KAT sends it.
     let own = own_preset(req.preset.as_deref());
     let (preset, modulation) = choose_tx_preset(own.as_ref(), received, presets);
-    let (signal, button, sent) = match req.action.as_str() {
+    let (signal, button, button_label, sent) = match req.action.as_str() {
         // Without pulses (a `.fob` saved without them), a remote KAT can only replay is rebuilt
         // by its encoder: the captured frame unchanged.
         "replay" => match req.decode.as_ref().filter(|_| req.pulses.is_empty()).and_then(rebuilt_replay) {
-            Some(signal) => (signal, None, None),
-            None => (pulses_of(&req.pulses)?, None, None),
+            Some(signal) => (signal, None, None, None),
+            None => (pulses_of(&req.pulses)?, None, None, None),
         },
         "next" | "button" => {
             let decode = req.decode.as_ref().ok_or("This capture has no decode to encode")?;
@@ -370,8 +367,8 @@ pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
             // The capture's pulses, when the app sends them, give the remote's own bit clock; a
             // recording it cannot read only costs that (the encoder's nominal timing), not the send.
             let recorded = pulses_of(&req.pulses).unwrap_or_default();
-            let (signal, pressed, sent) = encode(decode, button, &recorded)?;
-            (signal, Some(pressed), sent)
+            let (signal, pressed, label, sent) = encode(decode, button, &recorded)?;
+            (signal, Some(pressed), Some(label), sent)
         }
         other => return Err(format!("Unknown transmit action: {other}")),
     };
@@ -380,13 +377,6 @@ pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
         TxModulation::Ook => (false, 0.0),
         TxModulation::Fsk { deviation_hz } => (true, deviation_hz),
     };
-    let protocol = req.decode.as_ref().map(|d| d.protocol.as_str()).unwrap_or("");
-    // The remote's frame, which tells how its type numbers the buttons (PSA's XOR, BF1, BF2).
-    let frame = req.decode.as_ref().and_then(|d| d.signal().ok());
-    // A car remote with its own native buttons (Fiat V1) names them like a gate remote; only a
-    // remote that uses KAT's generic car commands gets a CAR_COMMANDS label (its 0x1 is Lock, not
-    // Fiat's native Close).
-    let native_buttons = frame.as_ref().is_some_and(|f| !gate_buttons::tx_buttons(protocol, f).is_empty());
     Ok(TxPlan {
         pulses: signal.iter().map(|p| if p.level { p.duration_us as i32 } else { -(p.duration_us as i32) }).collect(),
         frequency: req.frequency,
@@ -395,31 +385,20 @@ pub fn plan(req: &TxRequest) -> Result<TxPlan, String> {
         deviation_hz,
         preset: preset.label(),
         air_us,
-        button_label: button.map(|b| match req.action.as_str() {
-            "button" if !native_buttons && CAR_COMMANDS.iter().any(|&(c, _)| c == b) && !is_gate(protocol) => {
-                CAR_COMMANDS.iter().find(|&&(c, _)| c == b).map(|&(_, l)| l.to_string()).unwrap_or_default()
-            }
-            _ => frame
-                .as_ref()
-                .and_then(|f| crate::protocols::capture_button_name(protocol, b, f.data, f.extra, f.serial))
-                .unwrap_or_else(|| gate_buttons::button_label(protocol, b))
-                .to_string(),
-        }),
+        button_label,
         button,
         sent,
     })
 }
 
-fn is_gate(protocol: &str) -> bool {
-    crate::protocols::is_keeloq_non_car(protocol)
-        || crate::protocols::protocol_info(protocol).is_some_and(|i| i.category == Category::Gate)
-}
+/// What [encode] built: the transmission, the button its frame carries (the remote's own code) and
+/// that button's name, and the capture's decode after it when the code rolls.
+type Encoded = (Vec<LevelDuration>, u8, String, Option<Decode>);
 
-/// The encoder's transmission for `decode` with `button` (None: the captured button's next
-/// code), the button pressed, and the capture's decode after it when the code rolls. `recorded`:
-/// the capture's pulses (empty when the app has none), whose bit clock the transmission keeps, as
-/// desktop KAT's `Capture::tx_clock`.
-fn encode(decode: &Decode, button: Option<u8>, recorded: &[LevelDuration]) -> Result<(Vec<LevelDuration>, u8, Option<Decode>), String> {
+/// The encoder's transmission for `decode` with `button` (None: the captured button's next code).
+/// `recorded`: the capture's pulses (empty when the app has none), whose bit clock the transmission
+/// keeps, as desktop KAT's `Capture::tx_clock`.
+fn encode(decode: &Decode, button: Option<u8>, recorded: &[LevelDuration]) -> Result<Encoded, String> {
     if !decode.encoder_capable {
         return Err(format!("{}: KAT cannot build this remote's frames (its key is not known)", decode.protocol));
     }
@@ -452,13 +431,34 @@ fn encode(decode: &Decode, button: Option<u8>, recorded: &[LevelDuration]) -> Re
         built.ok_or_else(|| format!("{}: the encoder made no frame for this capture", decode.protocol))?
     };
     let sent_signal = sent_frame(&mut registry, &decode.protocol, &from, button, &upload);
-    // The button the frame sent carries (a BF2 PSA remote's held capture goes out as a new press).
+    // A car command, when the remote is sent those and not its own codes (a gate remote's, Fiat V1's).
+    let command = button.filter(|_| gate_buttons::tx_buttons(&decode.protocol, &from).is_empty());
+    // One the remote has no button for: its encoder keeps the captured one, so "Panic" on a captured
+    // Unlock sent a fresh Unlock.
+    if let Some((b, s)) = command.zip(sent_signal.as_ref()) {
+        if let Some(crate::protocols::OtherButton::Named(name)) = crate::protocols::other_button(&decode.protocol, b, &from, s) {
+            let asked = CAR_COMMANDS.iter().find(|&&(c, _)| c == b).map_or("such", |&(_, l)| l);
+            return Err(format!("KAT knows no {asked} button of {} (it would send {name})", decode.protocol));
+        }
+    }
+    // The button the frame sent carries (a BF2 PSA remote's held capture goes out as a new press),
+    // named as the frame sent numbers it: its code is the remote's own, not KAT's command (Honda V2's
+    // Lock is 2, which was called Unlock).
     let pressed = sent_signal.as_ref().and_then(|s| s.button).or(button).or(from.button).unwrap_or(0);
+    let label = match (&sent_signal, command) {
+        (None, Some(b)) => CAR_COMMANDS.iter().find(|&&(c, _)| c == b).map(|&(_, l)| l),
+        (sent, _) => {
+            let frame = DecodedSignal { button: Some(pressed), ..sent.as_ref().unwrap_or(&from).clone() };
+            crate::protocols::frame_button_name(&decode.protocol, &frame)
+        }
+    }
+    .unwrap_or_else(|| gate_buttons::button_label(&decode.protocol, pressed))
+    .to_string();
     let sent = match sent_signal {
         Some(s) if advances(&registry, &decode.protocol, &from, &s) => Some(store_sent_frame(decode, &s)),
         _ => None,
     };
-    Ok((upload, pressed, sent))
+    Ok((upload, pressed, label, sent))
 }
 
 /// `upload` on air, sent twice with a gap: adjacent pulses of the same level are one pulse to a

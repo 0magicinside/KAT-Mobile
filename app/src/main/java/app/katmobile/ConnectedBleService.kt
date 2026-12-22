@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 
 internal object ConnectedRx {
     @Volatile var visible = false
@@ -76,9 +77,11 @@ class ConnectedBleService : Service() {
             if (intent?.action == "STOP" || !PocketBle.active.value) {
                 PocketBle.stop()
                 stopSelf()
-            } else if (wake == null) {
+            } else {
                 // With a timeout, as RadioService's: Android lets go after a day whatever happens here.
-                wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KAT:ConnectedBleRx").apply { acquire(24 * 60 * 60 * 1000L) }
+                if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KAT:ConnectedBleRx").apply { acquire(24 * 60 * 60 * 1000L) }
+                // Until the session ends; a start for the next one that came meanwhile keeps it.
+                scope.launch { PocketBle.active.first { !it }; stopSelf(startId) }
             }
         } catch (e: RuntimeException) {
             Hub.notice.value = e.message ?: "Background Bluetooth reception could not start"

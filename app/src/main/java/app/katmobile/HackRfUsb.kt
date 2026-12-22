@@ -47,11 +47,13 @@ class HackRfUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
         val capacity=transferSize(hopping)
         val generations=HashMap<UsbRequest,Long>()
         try{
-            repeat(8){val request=UsbRequest();check(request.initialize(connection,endpoint)){"Could not open the USB RX queue"};val buffer=ByteBuffer.allocateDirect(capacity);request.clientData=buffer;buffers.add(buffer);queued.add(request);generations[request]=tuneGeneration;check(request.queue(buffer)){"The USB buffer was rejected"}}
+            repeat(8){val request=UsbRequest();check(request.initialize(connection,endpoint)){"Could not open the USB RX queue"};val buffer=ByteBuffer.allocateDirect(capacity);request.clientData=buffer;buffers.add(buffer);synchronized(queued){queued.add(request)};generations[request]=tuneGeneration;check(request.queue(buffer)){"The USB buffer was rejected"}}
             control(Control(false,1,value=1))
             val bytes=ByteArray(capacity);var last=android.os.SystemClock.elapsedRealtime()
+            val gone=UsbGone("HackRF")
             while(!stopped.get()){
-                val request=try{connection.requestWait(1000)}catch(_:java.util.concurrent.TimeoutException){null}
+                val request=try{connection.requestWait(1000).also{if(it==null&&!stopped.get())gone.refused()else gone.answered()}}catch(_:java.util.concurrent.TimeoutException){null}
+                if(stopped.get())break
                 if(request==null){if(android.os.SystemClock.elapsedRealtime()-last>5000)error("No USB data. Check the OTG cable and power supply.");continue}
                 val buffer=request.clientData as ByteBuffer;val length=buffer.position()
                 if(length>0&&generations[request]==tuneGeneration){require(length%2==0){"Incomplete IQ sample"};buffer.flip();buffer.get(bytes,0,length);consume(bytes,length,generations.getValue(request));last=android.os.SystemClock.elapsedRealtime()}
@@ -59,7 +61,7 @@ class HackRfUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
             }
         }finally{
             runCatching{if(!stopped.get())control(Control(false,1))}
-            queued.forEach{runCatching{it.cancel()};runCatching{it.close()}};queued.clear()
+            synchronized(queued){queued.forEach{runCatching{it.cancel()};runCatching{it.close()}};queued.clear()}
         }
     }
     /** Send [iq] (KAT's core: 2 MS/s, the waveform 500 kHz above the LO) on [carrierHz]. Receiving must be stopped. */
@@ -69,27 +71,42 @@ class HackRfUsb(private val manager:UsbManager,private val device:UsbDevice):Sdr
         val pipe=OutPipe(connection,out)
         try{HackRfTx(::control,pipe).send(iq,carrierHz,vgaGain,amp,cancelled)}finally{pipe.close()}
     }
-    override fun stop(){if(stopped.compareAndSet(false,true)){runCatching{connection.controlTransfer(0x40,1,0,0,null,0,500)};connection.close()}}
-    override fun close(){stop()}
+    private val closed=AtomicBoolean(false)
+    /** Ends [read], from any thread: its transfers are cancelled, which wakes it. Closing the connection
+     * under it (as this did) left it waiting for up to a second, before every send too. */
+    override fun stop(){if(stopped.compareAndSet(false,true)){
+        runCatching{connection.controlTransfer(0x40,1,0,0,null,0,500)}
+        synchronized(queued){queued.forEach{runCatching{it.cancel()}}}
+    }}
+    override fun close(){stop();if(closed.compareAndSet(false,true))connection.close()}
 
-    /** The bulk OUT endpoint with [DEPTH] transfers in flight (libhackrf keeps 4), so the HackRF never waits for the next one. */
+    /** The bulk OUT endpoint with [DEPTH] chunks in flight (libhackrf keeps 4 transfers), so the HackRF never waits for the next one. */
     private class OutPipe(private val connection:UsbDeviceConnection,endpoint:UsbEndpoint):TxSink {
-        private val requests=List(DEPTH){UsbRequest().also{check(it.initialize(connection,endpoint)){"Could not open the USB TX queue"};it.clientData=ByteBuffer.allocateDirect(HackRfTx.CHUNK)}}
+        // Android 8 takes at most 16 KiB per transfer, as for reading ([transferSize]): every send failed there.
+        private val limit=if(android.os.Build.VERSION.SDK_INT>=28)HackRfTx.CHUNK else 16384
+        private val requests=List(DEPTH*(HackRfTx.CHUNK/limit)){UsbRequest().also{check(it.initialize(connection,endpoint)){"Could not open the USB TX queue"};it.clientData=ByteBuffer.allocateDirect(limit)}}
         private val idle=ArrayDeque(requests)
         private var busy=0
         override val capacity=DEPTH*HackRfTx.CHUNK
         override fun write(data:ByteArray,offset:Int,length:Int){
             require(length in 1..HackRfTx.CHUNK)
-            val request=idle.removeFirstOrNull()?:await()
-            val buffer=request.clientData as ByteBuffer
-            buffer.clear();buffer.put(data,offset,length);buffer.flip()
-            check(request.queue(buffer)){"The USB transfer was refused"}
-            busy++
+            var at=offset
+            while(at<offset+length){
+                val n=minOf(limit,offset+length-at)
+                val request=idle.removeFirstOrNull()?:await()
+                val buffer=request.clientData as ByteBuffer
+                buffer.clear();buffer.put(data,at,n);buffer.flip()
+                check(request.queue(buffer)){"The USB transfer was refused"}
+                busy++;at+=n
+            }
         }
         override fun drain(){while(busy>0)idle.addLast(await())}
         private fun await():UsbRequest{
             val done=try{connection.requestWait(2000)}catch(_:java.util.concurrent.TimeoutException){null}?:error("The HackRF stopped taking samples")
             busy--
+            // Android hands back a transfer that failed like one that went through: only its count tells. The
+            // hole on air was reported as "Sent", and the counter moved on.
+            check(!(done.clientData as ByteBuffer).hasRemaining()){"The HackRF took only part of a transfer"}
             return done
         }
         fun close(){requests.forEach{runCatching{it.cancel()};runCatching{it.close()}}}

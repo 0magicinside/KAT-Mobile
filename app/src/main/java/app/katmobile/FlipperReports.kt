@@ -80,7 +80,8 @@ internal object FlipperReports {
             for(job in writes) {
                 runCatching { writeReport(job) }.onSuccess { (name,uri) ->
                     recent.value=(listOf(job.report.copy(fileName=name,createdAt=System.currentTimeMillis()))+recent.value).take(24)
-                    prefs.edit().putString("recent",gson.toJson(recent.value)).apply()
+                    // Not beside the sealed copy of these preferences: the next unlock compares the two.
+                    if(!AppLock.locked)prefs.edit().putString("recent",gson.toJson(recent.value)).apply()
                     status.value=(if(job.test) "Test passed" else "Saved")+" · "+name
                     // Publish completion only once the matching status is available.
                     lastFile.value=uri
