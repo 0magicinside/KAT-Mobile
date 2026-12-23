@@ -36,6 +36,9 @@ All notable changes to KAT Mobile are documented here.
 - **Mazda V1 and V2: the frame's checksum is checked.** The references say these frames have none; sixteen of their bits
   are a CRC-16, which holds in all 5,730 frames of KAT's 28 Mazda recordings. A Mazda frame that was damaged on the way
   is no longer listed as a signal of its own.
+- **BMW FZV, BMW/Mini V3, Kia Mobis, Kia Forte and iDo 117/111 are checked too.** Their signals said "Format match; no
+  checksum". They have one, and say "CRC/check OK" now; damaged ones are not listed. When the first copy of a press was
+  cut short, the next whole one counts.
 
 ### Changed
 

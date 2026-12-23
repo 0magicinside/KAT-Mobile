@@ -28,3 +28,31 @@ fn princeton()->Vec<i32>{
         assert!(found.iter().any(|r|r.name==name&&r.bits==bits),"Expected {name}/{bits}, got {found:?}");
     }
 }
+
+/// Copies of a BMW/Mini V3 frame (`CC`, 64 bits and a check byte), 16.5 ms apart; for each: its check byte and how many bits of that came.
+fn mini(copies:&[(u8,u32)])->Vec<i32>{
+    let mut out:Vec<i32>=Vec::new();
+    let mut push=|v:i32|match out.last_mut(){Some(l) if (*l>0)==(v>0)=>*l+=v,_=>out.push(v)};
+    for &(check,came) in copies{
+        push(-500);push(95);
+        let (mut half,mut level)=(true,-1);
+        let bits=|v:u64,n:u32|(0..n).rev().map(move|i|v>>i&1==1);
+        for bit in bits(0xCC,8).chain(bits(0x080B_FBB3_760E_BAC0,64)).chain(bits(u64::from(check)>>(8-came),came)){
+            if half||(level>0)!=bit{push(level*if half{95}else{190});half=false;level=-level}else{push(level*95);push(-level*95)}
+        }
+        if level>0{push(400)}
+        push(-16_500);
+    }
+    out
+}
+
+/// The first copy of a press cut short or damaged does not decide what is said of it.
+#[test]fn a_whole_copy_stands_for_the_press(){
+    let said=|copies:&[(u8,u32)]|identify(&mini(copies),433_920_000,true).unwrap().into_iter().map(|r|(r.name,r.integrity)).collect::<Vec<_>>();
+    let one=|what:&str|vec![("BMW/Mini V3".to_string(),what.to_string())];
+    assert_eq!(said(&[(0x49,8),(0x49,8)]),one("CRC/check OK"));
+    assert_eq!(said(&[(0x49,3),(0x49,7),(0x49,7)]),one("CRC/check OK"));
+    assert_eq!(said(&[(0x41,8),(0x49,8)]),one("CRC/check OK"));
+    assert_eq!(said(&[(0x49,3)]),one("Format match; no check in this frame"));
+    assert!(said(&[(0x41,8),(0x41,8)]).is_empty(),"damaged");
+}
