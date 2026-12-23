@@ -33,6 +33,10 @@ All notable changes to KAT Mobile are documented here.
   lists, exports, shares, renames and deletes them, and About → Report a bug can add their checks
   to the draft as text. Nothing is uploaded.
 
+- **Mazda V1 and V2: the frame's checksum is checked.** The references say these frames have none; sixteen of their bits
+  are a CRC-16, which holds in all 5,730 frames of KAT's 28 Mazda recordings. A Mazda frame that was damaged on the way
+  is no longer listed as a signal of its own.
+
 ### Changed
 
 - **The decoders come from [kat-core](https://github.com/KaraZajac/kat-core)**, a library KAT Mobile, desktop KAT and
