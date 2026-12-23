@@ -39,6 +39,8 @@ All notable changes to KAT Mobile are documented here.
 - **BMW FZV, BMW/Mini V3, Kia Mobis, Kia Forte and iDo 117/111 are checked too.** Their signals said "Format match; no
   checksum". They have one, and say "CRC/check OK" now; damaged ones are not listed. When the first copy of a press was
   cut short, the next whole one counts.
+- **BMW FZV: almost half of all presses were not read**, those whose last bit is a 0. Of the 160 presses in KAT's five
+  recordings 85 were read before, and all are now.
 
 ### Changed
 

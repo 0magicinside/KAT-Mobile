@@ -529,8 +529,8 @@ dependencies = [
 
 [[package]]
 name = "kat-core"
-version = "1.5.0"
-source = "git+https://github.com/KaraZajac/kat-core?tag=v1.5.0#0441446f127d2eb4b94673321694040da31178c8"
+version = "1.5.1"
+source = "git+https://github.com/KaraZajac/kat-core?tag=v1.5.1#610d5b124358117148e82eca45ce5252a942f3b6"
 dependencies = [
  "anyhow",
  "bytemuck",
