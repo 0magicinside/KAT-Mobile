@@ -101,6 +101,10 @@ A bug hunt through KAT Mobile and KAT.
   instead of "Sent".
 - A car command the remote has no button for is refused instead of sending the captured button under its name, and
   the button sent is named as the remote numbers it (TX Lock on a Honda V2 was reported as Unlock).
+- **A Peugeot / Citroën (PSA) command keeps the key's own bit clock.** TX Lock, Unlock, Trunk and Panic went through
+  the native-button path, which does not build PSA's fast remotes at their own half bit, so the command went out at
+  twice the bit period a receiver expects. Car commands now take the same path as desktop KAT and KAT-GUI
+  (`transmission`, which honours the fast clock); "Send next code" was already right.
 - A send whose samples cannot be prepared no longer ends the reception that was running.
 - From the shared core: a KeeLoq remote's counter no longer goes astray after a send whose frame also fits another
   maker's key, Ford V1 counters such as `0x20` and `0x1000` are read right, Honda V2's TX Lock is a Lock, and 61-bit

@@ -471,8 +471,14 @@ fn encode(decode: &Decode, button: Option<u8>, recorded: &[LevelDuration]) -> Re
 /// clock first, then nominal as a fallback when the first does not read back.
 fn build_at(registry: &mut ProtocolRegistry, protocol: &str, from: &DecodedSignal, button: Option<u8>, clock: Option<f32>) -> Option<Vec<LevelDuration>> {
     let p = registry.get(protocol)?;
+    // A gate, garage or Fiat-style remote's own button goes straight through the native encoder; a car
+    // command (Lock / Unlock / Trunk / Panic) through `transmission`, as desktop KAT and KAT-GUI do, so
+    // PSA's fast keys build their whole frame at their own half bit (`encode_at_clock`).
+    // `transmission_native` skips that, and a Peugeot / Citroën command went out at twice the bit period.
+    let native = !gate_buttons::tx_buttons(protocol, from).is_empty();
     match button {
-        Some(b) => crate::protocols::transmission_native(p, from, b, None, clock),
+        Some(b) if native => crate::protocols::transmission_native(p, from, b, None, clock),
+        Some(b) => crate::protocols::transmission(p, from, Some(b), None, clock),
         None => crate::protocols::transmission(p, from, None, None, clock),
     }
 }
