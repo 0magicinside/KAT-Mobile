@@ -22,6 +22,8 @@ class AppTest {
     }
     @After fun removeTestData(){if(!InstrumentationRegistry.getInstrumentation().targetContext.packageName.endsWith(".qa"))return;compose.runOnIdle{Hub.notice.value="";Hub.restore(Saved())};runBlocking{Hub.flush()}}
     private fun capture(name:String){compose.mainClock.advanceTimeBy(800);compose.waitForIdle();Thread.sleep(1000);val bitmap=InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot();File(compose.activity.filesDir,"qa").mkdirs();File(compose.activity.filesDir,"qa/$name.png").outputStream().use{bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()}
+    /** The library reads its group headers, entries and details on Dispatchers.IO: they come a moment after the click. */
+    private fun waitFor(what:SemanticsMatcher){compose.waitUntil(10_000){compose.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()}}
     @Test fun hopTimerChangesEverySecondWithoutAnyReceivedSignal()=runBlocking{
         val events=kotlinx.coroutines.channels.Channel<Pair<Long,Long>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         val start=android.os.SystemClock.elapsedRealtime()
@@ -122,11 +124,14 @@ class AppTest {
         runBlocking{Hub.flush()}
         val restored=Vault(compose.activity).load();assertEquals("171",restored.captures.single().counter);assertEquals(2,restored.captures.single().pulses.size)
         val file=File(compose.activity.filesDir,"session.enc");assertFalse(String(file.readBytes()).contains("Test signal"))
-        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick();compose.onNodeWithText("Test signal").performClick();compose.onAllNodesWithTag("capture-row").onFirst().performClick();compose.onNodeWithText("Counter: 171",substring=true).assertExists();capture("03-signal")
+        compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
+        waitFor(hasText("Test signal"));compose.onNodeWithText("Test signal").performClick()
+        waitFor(hasTestTag("capture-row"));compose.onAllNodesWithTag("capture-row").onFirst().performClick()
+        waitFor(hasText("Counter: 171",substring=true));capture("03-signal")
         // Android recreates the activity (dark mode, folding while a file picker is open): the open signal stays.
         compose.activityRule.scenario.recreate()
         compose.waitUntil(15000){!Hub.loading.value}
-        compose.onNodeWithText("Counter: 171",substring=true).assertExists()
+        waitFor(hasText("Counter: 171",substring=true))
     }
     @Test fun detectionSwitchesUpdateTheSharedPreferences(){
         compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()
@@ -579,20 +584,20 @@ class AppTest {
             Hub.importCapture(Capture(time=stamp,protocol="Unknown",pulses=listOf(Pulse(true,230),Pulse(false,450))))
         }
         compose.onNodeWithText("Signals",useUnmergedTree=true).performClick()
-        compose.onNodeWithText("80 captures",substring=true).assertExists()
-        compose.onNodeWithTag("protocol-group-Nexus / TFA TH").assertExists()
-        compose.onNodeWithTag("protocol-group-Princeton").assertExists();capture("08-protocol-groups")
+        waitFor(hasText("80 captures",substring=true))
+        waitFor(hasTestTag("protocol-group-Nexus / TFA TH"))
+        waitFor(hasTestTag("protocol-group-Princeton"));capture("08-protocol-groups")
         compose.onNodeWithTag("protocol-group-Nexus / TFA TH").performClick()
-        compose.onAllNodesWithTag("capture-row").onFirst().assertExists()
+        waitFor(hasTestTag("capture-row"))
         compose.onNodeWithText("Princeton").assertDoesNotExist()
         capture("09-group-records")
         compose.onAllNodesWithTag("capture-row").onFirst().performClick()
-        compose.onNodeWithText("Received: 11.11.2026.",substring=true).assertExists()
-        compose.onNodeWithText("KAT FOB").assertExists();compose.onNodeWithText("RAW SUB").assertExists();compose.onNodeWithText("JSON",substring=false).assertExists()
+        waitFor(hasText("Received: 11.11.2026.",substring=true))
+        waitFor(hasText("KAT FOB"));compose.onNodeWithText("RAW SUB").assertExists();compose.onNodeWithText("JSON",substring=false).assertExists()
         compose.onNodeWithText("Close").performClick();compose.onNodeWithText("All protocols").performClick()
         compose.onNodeWithText("Search protocols").performTextInput("Princeton")
-        compose.onNodeWithTag("protocol-group-Nexus / TFA TH").assertDoesNotExist()
-        compose.onNodeWithTag("protocol-group-Princeton").assertExists()
+        compose.waitUntil(10_000){compose.onAllNodesWithTag("protocol-group-Nexus / TFA TH").fetchSemanticsNodes().isEmpty()}
+        waitFor(hasTestTag("protocol-group-Princeton"))
     }
     @Test fun rtlSdrSettingsAreVisibleAndEditable(){
         compose.onNodeWithContentDescription("Settings",useUnmergedTree=true).performClick()

@@ -79,6 +79,8 @@ class StudioUiTest {
             repeat(16){n->Hub.add(Capture(protocol="Unknown",pulses=listOf(Pulse(true,800+n*50))))}
             assertFalse(Hub.captures.value.any{it.id==p.id})
             compose.onNodeWithContentDescription("Signals",useUnmergedTree=true).performClick()
+            // The library reads its groups on Dispatchers.IO.
+            compose.waitUntil(15000){compose.onAllNodesWithTag("protocol-group-Princeton").fetchSemanticsNodes().isNotEmpty()}
             compose.onNodeWithTag("protocol-group-Princeton").performClick()
             val row=hasTestTag("capture-row") and hasText("Princeton")
             compose.waitUntil(15000){compose.onAllNodes(row).fetchSemanticsNodes().size==1}
@@ -113,8 +115,8 @@ class StudioUiTest {
             assertTrue(Hub.status.value.running)
             assertEquals("Princeton",Hub.library!!.rows("live","",null,true,1).single().protocol)
             compose.onNodeWithContentDescription("Signals",useUnmergedTree=true).performClick()
-            compose.onNodeWithTag("protocol-group-Princeton").assertExists()
-            compose.onNodeWithText("1 capture · ×2",useUnmergedTree=true).assertExists()
+            compose.waitUntil(15000){compose.onAllNodesWithTag("protocol-group-Princeton").fetchSemanticsNodes().isNotEmpty()}
+            compose.waitUntil(15000){compose.onAllNodesWithText("1 capture · ×2",useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()}
         }finally{compose.runOnIdle{Hub.status.value=RadioStatus();Hub.restore(Saved(prior))}}
     }
     @Test fun signalsLayoutIsIndependentAndPersists(){

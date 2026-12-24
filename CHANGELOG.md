@@ -2,7 +2,14 @@
 
 All notable changes to KAT Mobile are documented here.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-24
+
+KAT is a family of programs on one library now, and they carry one version number: KAT Mobile, desktop
+[KAT](https://github.com/KaraZajac/KAT), its new desktop interface
+[KAT-GUI](https://github.com/KaraZajac/KAT-GUI), and [kat-core](https://github.com/KaraZajac/kat-core), which holds
+the decoders of all three. In KAT Mobile, reception takes on-off keyed and 2-FSK remotes at once (AUTO), saved
+recordings can be inspected and reported on, the checksums of eight more protocols are checked, and a long bug hunt
+went through the vault, sending, key recovery and receiving.
 
 ### Added
 
