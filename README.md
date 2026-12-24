@@ -6,8 +6,8 @@ key fob, gate, garage door and sensor signals with KAT's own code, without a com
 with a HackRF or a Flipper Zero: Replay, and KAT's encoders for "Send next code" and the car and gate
 buttons, a rolling code's counter advancing with every press. Key recovery runs KAT's own engines on
 the phone — HiTag2 (Fiat, Renault), KeeLoq magic-serial, Ford V1 (JLR) and FAAC SLH, from several
-presses of one remote — on the phone's GPU when it has one (OpenCL on a Snapdragon's Adreno, else
-Vulkan), else on the CPU; PSA's key search runs in the background as desktop KAT's does.
+presses of one remote — on the phone's GPU (OpenCL on a Snapdragon's Adreno, else Vulkan) or its CPU,
+whichever is faster; PSA's key search runs in the background as desktop KAT's does.
 
 KAT Mobile was written by **AcidCooKie** as an Android adaptation of KAT, and is maintained here as
 KAT's official Android app.

@@ -69,7 +69,7 @@ struct Progress {
     running: bool,
     /// 0..=99 while running (a search stops at the key, on average halfway), 100 when done.
     percent: u8,
-    /// "GPU", "CPU", "GPU (starting)", "CPU (GPU stalled)", "CPU (GPU failed)".
+    /// "GPU", "CPU", "GPU (starting)", "CPU (GPU stalled)", … ([`engine_label`]).
     engine: String,
     /// Percent of the range the GPU reached before the CPU took over (0 when it did not).
     cpu_from: u8,
@@ -85,6 +85,10 @@ struct Progress {
     /// view and bug reports — a phone has no log to read (KAT-Mobile #15).
     #[serde(skip_serializing_if = "Option::is_none")]
     gpu_problem: Option<String>,
+    /// How fast the CPU and the GPU were when the search timed them and went on on the CPU
+    /// ([`rates_line`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rates: Option<String>,
 }
 
 /// The problems the GPU module has noted so far ([`crate::gpu::problems_noted`]).
@@ -170,6 +174,15 @@ impl Ctl {
             Ctl::Faac(c) => (c.tested.load(Ordering::Relaxed), faac_slh::RECOVER_TOTAL, key_search::ENGINE_CPU, 0),
         }
     }
+
+    /// How fast the CPU and the GPU were, if the search timed them (HiTag2 and KeeLoq).
+    fn rates(&self) -> key_search::Rates {
+        match self {
+            Ctl::Hitag2(c) => *c.rates(),
+            Ctl::Keeloq(c) => *c.rates(),
+            Ctl::Jlr(_) | Ctl::Faac(_) => key_search::Rates::default(),
+        }
+    }
 }
 
 /// A spawned search's body: it runs the engine and returns the finished result (saving the key on
@@ -231,9 +244,22 @@ fn engine_label(engine: u8) -> String {
         key_search::ENGINE_GPU => "GPU",
         key_search::ENGINE_CPU_GPU_STALLED => "CPU (GPU stalled)",
         key_search::ENGINE_CPU_GPU_FAILED => "CPU (GPU failed)",
+        key_search::ENGINE_CPU_TIMED => "CPU (timing it, then the GPU)",
+        key_search::ENGINE_CPU_FASTER => "CPU (faster than the GPU)",
         _ => "CPU",
     }
     .to_string()
+}
+
+/// "Tried in a second: 171 on the CPU, 50 on the GPU", for a search that found the CPU to be the
+/// faster one: a phone has no other place to say what it measured (KAT-Mobile #15).
+fn rates_line(rates: key_search::Rates) -> Option<String> {
+    let count = |rate: f64| match rate {
+        r if r >= 1e6 => format!("{:.0} million", r / 1e6),
+        r if r >= 10.0 => format!("{r:.0}"),
+        r => format!("{r:.1}"),
+    };
+    Some(format!("Tried in a second: {} on the CPU, {} on the GPU", count(rates.cpu?), count(rates.gpu?)))
 }
 
 /// The byte order the remote's cipher takes the HiTag2 key in — the order its firmwares save it in
@@ -693,6 +719,7 @@ pub fn progress(id: i64) -> String {
             total: 0,
             gpu: None,
             gpu_problem: None,
+            rates: None,
         })
         .unwrap_or_default();
     };
@@ -710,6 +737,7 @@ pub fn progress(id: i64) -> String {
         total,
         gpu: if matches!(engine, key_search::ENGINE_GPU | key_search::ENGINE_GPU_STARTING) { gpu_in_use() } else { None },
         gpu_problem: gpu_problem_since(job.problems_at_start),
+        rates: if engine == key_search::ENGINE_CPU_FASTER { rates_line(job.ctl.rates()) } else { None },
     })
     .unwrap_or_default()
 }
@@ -797,7 +825,8 @@ pub extern "system" fn Java_app_katmobile_NativeRecover_nativeAvoidGpu(mut env: 
 }
 
 /// The GPU backend the key searches use (Settings, KEY RECOVERY): 0 Auto (OpenCL first on a
-/// Qualcomm Adreno, else Vulkan), 1 Vulkan, 2 OpenCL ([`crate::gpu::Backend`]).
+/// Qualcomm Adreno, else Vulkan, and the CPU where that is faster), 1 Vulkan, 2 OpenCL
+/// ([`crate::gpu::Backend`]).
 #[no_mangle]
 pub extern "system" fn Java_app_katmobile_NativeRecover_nativeSetGpuBackend(_env: JNIEnv, _class: JClass, backend: jint) {
     #[cfg(feature = "gpu")]

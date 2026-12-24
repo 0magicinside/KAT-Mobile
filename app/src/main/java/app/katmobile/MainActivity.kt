@@ -1580,6 +1580,7 @@ internal fun captureChannel(c:Capture):String{
             LinearProgressIndicator(progress={r.percent/100f},modifier=Modifier.fillMaxWidth())
             Text(r.progressLine,color=Dim,fontSize=11.sp,fontFamily=MeterFont)
             if(r.gpuProblem.isNotBlank()&&r.engine.startsWith("CPU"))Text(r.gpuProblem,color=Dim,fontSize=11.sp)
+            if(r.rates.isNotBlank())Text(r.rates,color=Dim,fontSize=11.sp)
             OutlinedButton(onClick={KeyRecovery.cancel()}){Text("Cancel recovery")}
         }
         offer is KeyRecovery.Offer.Ready->{

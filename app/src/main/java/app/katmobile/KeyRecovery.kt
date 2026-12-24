@@ -53,6 +53,8 @@ object KeyRecovery {
         /** Why the GPU failed or was set aside during this search, when it was: the phase it stalled
          * in or the driver's error, which a phone has no other place to show (KAT-Mobile #15). */
         val gpuProblem: String = "",
+        /** How fast the CPU and the GPU are, when the search timed them and went on on the CPU. */
+        val rates: String = "",
     ) {
         /** "37% · GPU (Adreno (TM) 740 (Vulkan)) · at most 12 min left", as desktop's progress line. */
         val progressLine: String get() = buildString {
@@ -250,7 +252,7 @@ object KeyRecovery {
                     val left = if (p.done > from && now > since) {
                         durationLabel((p.total - p.done).toDouble() * (now - since) / (p.done - from) / 1000.0)
                     } else ""
-                    val next = r.copy(percent = p.percent, engine = p.engine, cpuFrom = p.cpu_from, left = left, gpu = p.gpu.orEmpty(), gpuProblem = p.gpu_problem.orEmpty())
+                    val next = r.copy(percent = p.percent, engine = p.engine, cpuFrom = p.cpu_from, left = left, gpu = p.gpu.orEmpty(), gpuProblem = p.gpu_problem.orEmpty(), rates = p.rates.orEmpty())
                     if (next.engine != r.engine || next.gpu != r.gpu) mark(app, next)
                     running.value = next
                 }
@@ -317,7 +319,8 @@ object KeyRecovery {
     /** The GPU backends Settings offers. */
     val GPU_BACKENDS = listOf("Auto", "OpenCL", "Vulkan")
 
-    /** The GPU backend the key searches use (Settings, KEY RECOVERY): "Auto" unless the user chose. */
+    /** The GPU backend the key searches use (Settings, KEY RECOVERY): "Auto" unless the user chose.
+     * One that was chosen is used even where the CPU is faster; "Auto" times both. */
     fun gpuBackend(context: Context): String =
         prefs(context).getString("gpu_backend", "Auto")?.takeIf { it in GPU_BACKENDS } ?: "Auto"
 
@@ -328,9 +331,9 @@ object KeyRecovery {
 
     /** What a backend choice does, for Settings. */
     fun gpuBackendNote(name: String): String = when (name) {
-        "OpenCL" -> "OpenCL only: the GPU vendor's compute API (Qualcomm's on a Snapdragon phone). On a phone without OpenCL, HiTag2 searches run on the CPU; KeeLoq's use Vulkan."
-        "Vulkan" -> "Vulkan only: how key searches ran before OpenCL."
-        else -> "Auto: HiTag2 searches use OpenCL on a Snapdragon (Adreno) phone, where Vulkan could stall partway, and Vulkan elsewhere."
+        "OpenCL" -> "OpenCL, even where the CPU is faster: the GPU vendor's compute API (Qualcomm's on a Snapdragon phone). On a phone without OpenCL, HiTag2 searches run on the CPU; KeeLoq's use Vulkan."
+        "Vulkan" -> "Vulkan, even where the CPU is faster: how key searches ran before OpenCL."
+        else -> "Auto: a search times the CPU and the GPU for a few seconds each and goes on with the faster one. On the GPU, HiTag2 searches use OpenCL on a Snapdragon (Adreno) phone, where Vulkan could stall partway, and Vulkan elsewhere."
     }
 
     fun setGpuAllowed(context: Context, on: Boolean) {
@@ -345,7 +348,7 @@ object KeyRecovery {
             ?.let { "Off since a key recovery on the GPU closed the app ($it)." }
             ?: "Off: key searches run on the CPU."
         gpuAvoided -> "On from the next time KAT Mobile starts; this session's searches stay on the CPU."
-        else -> "Key searches run on the phone's GPU when it has one, else on every CPU core; the result is the same."
+        else -> "Key searches can run on the phone's GPU instead of on every CPU core; the result is the same."
     }
 
     private fun avoidGpu(why: String) {
