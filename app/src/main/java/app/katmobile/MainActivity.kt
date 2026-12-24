@@ -1598,15 +1598,17 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("One KAT, one number",color=Green,fontWeight=FontWeight.Bold)
+        Text("Recover key uses the faster of GPU and CPU",color=Green,fontWeight=FontWeight.Bold)
+        Text("A phone's CPU can be much faster than its GPU: on a Snapdragon 8 Gen 3 a HiTag2 search needs up to 51 minutes on the CPU and almost 3 hours on the GPU, and KAT took the GPU. With GPU backend on Auto (Settings → KEY RECOVERY), a HiTag2 or KeeLoq search now times both for a few seconds, trying keys all the while, and goes on with the faster one. The progress says which, and how much each of them tries in a second (#15).")
+        Text("2.0.0 · One KAT, one number",color=Green,fontWeight=FontWeight.Bold)
         Text("KAT Mobile, desktop KAT and the new KAT-GUI, a desktop interface that shows signals like a logic analyzer, are built on one library now, kat-core. A decoder that is added or fixed there is in all three, and they carry the same version from here on.")
-        Text("AUTO hears AM and FM at once",color=Green,fontWeight=FontWeight.Bold)
+        Text("2.0.0 · AUTO hears AM and FM at once",color=Green,fontWeight=FontWeight.Bold)
         Text("With a HackRF or an RTL-SDR, AUTO takes the on-off keyed and the 2-FSK path from the same reception, so an ordinary remote and a sensor on one frequency are both heard without switching. New setups start with it; a saved AM or FM choice is kept. Every new capture says which path read it, and Export group can write a PDF table.")
-        Text("Recording Doctor and research reports",color=Green,fontWeight=FontWeight.Bold)
+        Text("2.0.0 · Recording Doctor and research reports",color=Green,fontWeight=FontWeight.Bold)
         Text("Archive → Inspect recording checks a saved IQ recording without changing it: damaged ends, constant or full-scale samples, DC offset, and details that disagree with the file name. Signals → Signal details → Create research report sums up one signal without its pulses, identifiers or location. Nothing is uploaded.")
-        Text("More frames are checked, fewer false ones listed",color=Green,fontWeight=FontWeight.Bold)
+        Text("2.0.0 · More frames are checked, fewer false ones listed",color=Green,fontWeight=FontWeight.Bold)
         Text("The checksums of Mazda, BMW, Chevrolet, Buick, GMC, Holden, Kia Mobis, Kia Forte and iDo remotes are checked now, so a damaged frame is not listed as a remote of its own any more. BMW and Mini buttons have their right names, almost twice as many BMW FZV presses are read, and Fiat V1 presses with a damaged beginning are too.")
-        Text("A long list of fixes",color=Green,fontWeight=FontWeight.Bold)
+        Text("2.0.0 · A long list of fixes",color=Green,fontWeight=FontWeight.Bold)
         Text("The vault opens again after a late write and stays open behind the app's own file picker. Exports go on from the last code sent. HackRF transmissions end cleanly, and sending works on Android 8. A Peugeot or Citroën command keeps its key's fast bit clock. Recover key is offered for the KeeLoq, Jaguar Land Rover and FAAC remotes the phone heard, and a KeeLoq key is saved only once three presses agree. Decoders: kat-core 2.0.0.")
         Text("1.61.0 · IQ Studio, RF Lab, Dual / Triple RX",color=Green,fontWeight=FontWeight.Bold)
         Text("Archive → Player reviews, annotates and compares saved IQ recordings. RF Lab, on the HackRF's radio card, compares two antennas and finds the most stable receive gains for one remote. Dual / Triple RX receives two or three nearby frequencies at once, each with its own decoder. In Signals, hold a group to export its pulse timings as a ZIP. RTL-SDR dongles with an Elonics E4000 tuner receive, contributed by @0magicinside; release APKs are GPL-3.0-or-later since then. Receive core: KAT 1.61.0.")

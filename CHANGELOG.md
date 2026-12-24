@@ -2,16 +2,17 @@
 
 All notable changes to KAT Mobile are documented here.
 
-## [Unreleased]
+## [2.0.1] - 2026-12-24
+
+Recover key no longer takes the GPU on phones whose CPU is several times faster. Everything else is as in 2.0.0.
 
 ### Changed
 
 - **Recover key uses the faster of GPU and CPU** (#15). The app took the GPU whenever the phone had one it could use, but a
   phone's CPU can be much faster: on a Snapdragon 8 Gen 3 a HiTag2 search needs up to 2 h 54 min on the GPU and up to 51 min
-  on the CPU.
-  With **GPU backend: Auto** a HiTag2 or KeeLoq search now times both for a few seconds, trying keys all the while, and goes on
-  with the faster one. The progress says which, and how many keys a second each tried. With OpenCL or Vulkan chosen in
-  Settings, the search stays on the GPU as before.
+  on the CPU. With **GPU backend: Auto** a HiTag2 or KeeLoq search now times both for a few seconds, trying keys all the
+  while, and goes on with the faster one. The progress says which, and how much each of them tries in a second. With OpenCL
+  or Vulkan chosen in Settings, the search stays on the GPU as before.
 
 ## [2.0.0] - 2026-12-24
 
