@@ -409,28 +409,33 @@ fn encode(decode: &Decode, button: Option<u8>, recorded: &[LevelDuration]) -> Re
     // As desktop builds it from the capture: the decode, encoder-capable, with its display name.
     let from = DecodedSignal { encoder_capable: true, ..decode.signal()? };
     let mut registry = tx_engine();
-    let upload = {
-        let p = registry
-            .get(&decode.protocol)
-            .ok_or_else(|| format!("Protocol {} is not supported for encoding", decode.protocol))?;
-        if !p.supports_encoding() {
-            return Err(format!("Protocol {} does not support encoding", decode.protocol));
+    if !registry
+        .get(&decode.protocol)
+        .ok_or_else(|| format!("Protocol {} is not supported for encoding", decode.protocol))?
+        .supports_encoding()
+    {
+        return Err(format!("Protocol {} does not support encoding", decode.protocol));
+    }
+    // The remote's own bit clock, as the protocol measures it from the capture's pulses (desktop's
+    // `Capture::tx_clock`): PSA's fast remotes go out at their own half bit (`encode_at_clock`), the
+    // others re-timed to it within a few percent. Without pulses (an imported key file), the
+    // encoder's nominal timing.
+    let clock = if recorded.is_empty() { None } else { registry.get(&decode.protocol).and_then(|p| p.tx_clock(&from, recorded)) };
+    let mut upload =
+        build_at(&mut registry, &decode.protocol, &from, button, clock).ok_or_else(|| format!("{}: the encoder made no frame for this capture", decode.protocol))?;
+    let mut sent_signal = sent_frame(&mut registry, &decode.protocol, &from, button, &upload);
+    // If re-timing to the capture's clock left a frame the decoder no longer reads — an unreliable
+    // clock measured off a noisy or part capture — send at the protocol's nominal timing instead,
+    // which it does read (and which is close to any real remote's). KAT-GUI's `tx.rs` and desktop
+    // KAT's `app/tx.rs` fall back the same way, so the three stay in step.
+    if sent_signal.is_none() && clock.is_some() {
+        if let Some(nominal) = build_at(&mut registry, &decode.protocol, &from, button, None) {
+            if let Some(s) = sent_frame(&mut registry, &decode.protocol, &from, button, &nominal) {
+                upload = nominal;
+                sent_signal = Some(s);
+            }
         }
-        // The remote's own bit clock, as the protocol measures it from the capture's pulses
-        // (desktop's `Capture::tx_clock`): PSA's fast remotes go out at their own half bit
-        // (`encode_at_clock`), the others re-timed to it within a few percent. Without pulses (an
-        // imported key file), the encoder's nominal timing.
-        let clock = if recorded.is_empty() { None } else { p.tx_clock(&from, recorded) };
-        let built = match button {
-            // A chosen native button (Fiat V1's Close/Trunk/Lock/Unlock, a gate remote's own),
-            // signed straight by `encode_button` rather than read as a generic command code.
-            Some(b) => crate::protocols::transmission_native(p, &from, b, None, clock),
-            // "Send next code": the captured button's next rolling code.
-            None => crate::protocols::transmission(p, &from, None, None, clock),
-        };
-        built.ok_or_else(|| format!("{}: the encoder made no frame for this capture", decode.protocol))?
-    };
-    let sent_signal = sent_frame(&mut registry, &decode.protocol, &from, button, &upload);
+    }
     // A car command, when the remote is sent those and not its own codes (a gate remote's, Fiat V1's).
     let command = button.filter(|_| gate_buttons::tx_buttons(&decode.protocol, &from).is_empty());
     // One the remote has no button for: its encoder keeps the captured one, so "Panic" on a captured
@@ -459,6 +464,17 @@ fn encode(decode: &Decode, button: Option<u8>, recorded: &[LevelDuration]) -> Re
         _ => None,
     };
     Ok((upload, pressed, label, sent))
+}
+
+/// The encoder's upload for `button` (None: the captured button's next code) at the bit clock `clock`
+/// (None: the protocol's nominal timing). The two timings [`encode`] tries: the capture's measured
+/// clock first, then nominal as a fallback when the first does not read back.
+fn build_at(registry: &mut ProtocolRegistry, protocol: &str, from: &DecodedSignal, button: Option<u8>, clock: Option<f32>) -> Option<Vec<LevelDuration>> {
+    let p = registry.get(protocol)?;
+    match button {
+        Some(b) => crate::protocols::transmission_native(p, from, b, None, clock),
+        None => crate::protocols::transmission(p, from, None, None, clock),
+    }
 }
 
 /// `upload` on air, sent twice with a gap: adjacent pulses of the same level are one pulse to a
