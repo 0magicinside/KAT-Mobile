@@ -39,6 +39,8 @@ All notable changes to KAT Mobile are documented here.
 - **BMW FZV, BMW/Mini V3, Kia Mobis, Kia Forte and iDo 117/111 are checked too.** Their signals said "Format match; no
   checksum". They have one, and say "CRC/check OK" now; damaged ones are not listed. When the first copy of a press was
   cut short, the next whole one counts.
+- **Chevrolet V0 (Chevrolet, Buick, GMC and Holden keys) and BMW are checked** by the sum and the CRC-8 in their frames,
+  which the references do not know. A damaged signal of either is no longer listed.
 - **Fiat V1: a press whose first bits were damaged is read**, by the rest of its frame and its check: 231 instead of 185 of
   the 300 presses in three recordings. And the frame many Audi, VW, Fiat, Ford and Opel keys send when the button is let go,
   until now an unknown signal, is a Fiat V1 one with button 0x00. It cannot be sent.
