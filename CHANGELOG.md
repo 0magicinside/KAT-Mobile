@@ -2,6 +2,17 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [2.2.0] - 2026-12-24
+
+A Kia V0 press is no longer read as a Peugeot remote's as well. Everything else is as in 2.1.0.
+
+### Fixed
+
+- **PSA: other remotes' presses are no longer read as Peugeot ones.** doctor-firmware's machine completes a frame at the 80th
+  bit, whatever follows, and 6 of 400 made-up Kia V0 presses were read so: they passed the four-bit XOR checksum, with a
+  serial, a button and a counter of their own. A frame whose Manchester goes on past its 80th bit is no PSA frame now
+  (kat-core 2.2.0).
+
 ## [2.1.0] - 2026-12-24
 
 A Subaru key recorded with an FSK preset is read, and so is the button that was pressed. Everything else is as in 2.0.1.

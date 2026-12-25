@@ -1,6 +1,6 @@
 [package]
 name = "kat-mobile-rx-core"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 license = "BSD-3-Clause AND MPL-2.0 AND GPL-2.0-or-later"
 autobins = false
@@ -14,7 +14,7 @@ doctest = false
 
 [dependencies]
 # KAT's signal core, shared with desktop KAT and KAT-GUI.
-kat-core = { git = "https://github.com/KaraZajac/kat-core", tag = "v2.1.0" }
+kat-core = { git = "https://github.com/KaraZajac/kat-core", tag = "v2.2.0" }
 jni = "0.21.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

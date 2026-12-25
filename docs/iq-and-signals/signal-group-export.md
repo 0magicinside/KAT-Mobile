@@ -57,7 +57,7 @@ One record per saved entry, **newest last-heard first**.
   "format": "kat-signal-group-v1",
   "protocol": "Ford V0",
   "exported": "2026-12-19T10:20:57.123Z",
-  "app": "KAT Mobile 2.1.0",
+  "app": "KAT Mobile 2.2.0",
   "selection": { "mode": "dates", "from": "2026-12-01", "through": "2026-12-19", "by": "last heard", "timeZone": "Europe/Warsaw" },
   "order": "last heard, newest first",
   "entries": 42, "receptions": 117, "withoutPulses": 0,
