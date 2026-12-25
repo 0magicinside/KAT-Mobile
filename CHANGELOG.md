@@ -2,6 +2,21 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [2.1.0] - 2026-12-24
+
+A Subaru key recorded with an FSK preset is read, and so is the button that was pressed. Everything else is as in 2.0.1.
+
+### Added
+
+- **Subaru V2: the button is read.** The app shows Lock, Unlock or Trunk for these keys: that byte of the frame is sent in
+  clear. The counter is not read, it is in the encrypted part.
+
+### Fixed
+
+- **Subaru V2: a recording of a 2-FSK key is read.** A 2016 Subaru BRZ's Denso smart key (FCC ID HYQ14AHC, North America)
+  sends Subaru V2 at 314.35 MHz with 2-FSK. The protocol was listed for on-off keying only, so a `.sub` recorded with an FSK
+  preset read nothing. Parts catalogues give the key for Subarus of 2014 to 2018.
+
 ## [2.0.1] - 2026-12-24
 
 Recover key no longer takes the GPU on phones whose CPU is several times faster. Everything else is as in 2.0.0.

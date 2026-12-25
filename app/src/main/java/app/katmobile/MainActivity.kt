@@ -1598,7 +1598,9 @@ internal fun captureChannel(c:Capture):String{
 
 @Composable private fun WhatsNew(close:()->Unit){
     AlertDialog(onDismissRequest=close,title={Text("What's new · ${BuildConfig.VERSION_NAME}")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("Recover key uses the faster of GPU and CPU",color=Green,fontWeight=FontWeight.Bold)
+        Text("Subaru keys: 2-FSK recordings, and the button",color=Green,fontWeight=FontWeight.Bold)
+        Text("A 2016 Subaru BRZ key (314.35 MHz, 2-FSK) is read from a recording made with an FSK preset too, and Subaru V2 shows which button was pressed: Lock, Unlock or Trunk. Decoders: kat-core 2.1.0.")
+        Text("2.0.1 · Recover key uses the faster of GPU and CPU",color=Green,fontWeight=FontWeight.Bold)
         Text("A phone's CPU can be much faster than its GPU: on a Snapdragon 8 Gen 3 a HiTag2 search needs up to 51 minutes on the CPU and almost 3 hours on the GPU, and KAT took the GPU. With GPU backend on Auto (Settings → KEY RECOVERY), a HiTag2 or KeeLoq search now times both for a few seconds, trying keys all the while, and goes on with the faster one. The progress says which, and how much each of them tries in a second (#15).")
         Text("2.0.0 · One KAT, one number",color=Green,fontWeight=FontWeight.Bold)
         Text("KAT Mobile, desktop KAT and the new KAT-GUI, a desktop interface that shows signals like a logic analyzer, are built on one library now, kat-core. A decoder that is added or fixed there is in all three, and they carry the same version from here on.")
