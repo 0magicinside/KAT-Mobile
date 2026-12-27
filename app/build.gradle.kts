@@ -8,11 +8,29 @@ plugins {
 
 // KAT Mobile's version follows KAT's. The version code is major * 10000 + minor * 100 + patch
 // (1.34.4 is 13404; 0.8.0 was 9).
-val katMobileVersion = "2.5.0"
+val katMobileVersion = "2.5.1"
 // The version of kat-core, KAT's signal core: the tag native/Cargo.toml names.
 val katCoreVersion = Regex("""(?m)^kat-core\s*=.*\btag\s*=\s*"v([^"]+)"""")
     .find(rootProject.file("native/Cargo.toml").readText())?.groupValues?.get(1)
     ?: throw GradleException("native/Cargo.toml names no version of kat-core")
+
+// The Rust part (native/: the bridge to kat-core and the RTL-SDR driver) is built with cargo for each ABI and packaged from
+// build/generated/katJni. -PkatAbis=arm64-v8a (comma-separated) builds only those ABIs. The release
+// APK packages the two ARM ones: many small phones (Android Go) run a 32-bit Android, even on a
+// 64-bit processor, and refuse an APK without 32-bit libraries. x86_64 is for emulators.
+class RustTarget(val rust: String, val clang: String, val task: String)
+val rustTargets = mapOf(
+    "arm64-v8a" to RustTarget("aarch64-linux-android", "aarch64-linux-android", "Arm64"),
+    // With NEON, as the NDK's clang builds for it: every phone made for Android 5 or later has it.
+    "armeabi-v7a" to RustTarget("thumbv7neon-linux-androideabi", "armv7a-linux-androideabi", "Arm32"),
+    "x86_64" to RustTarget("x86_64-linux-android", "x86_64-linux-android", "X86_64"),
+)
+val katAbis = providers.gradleProperty("katAbis").orNull
+    ?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)
+    ?: rustTargets.keys.toList()
+require(katAbis.isNotEmpty() && katAbis.all(rustTargets::containsKey)) {
+    "katAbis: $katAbis (known ABIs: ${rustTargets.keys.joinToString()})"
+}
 
 android {
     namespace = "app.katmobile"
@@ -41,6 +59,8 @@ android {
             } else if (providers.gradleProperty("inspectPhone").orNull != "true") {
                 applicationIdSuffix = ".qa"
             }
+            // Only the ABIs KAT is built for: a phone picks its kind by any library in the APK.
+            ndk { abiFilters += katAbis }
         }
         release {
             if (providers.gradleProperty("cookiePreview").isPresent) { applicationIdSuffix = ".cookie"; versionNameSuffix = "-studio" }
@@ -48,7 +68,7 @@ android {
             // Debug-signed until KAT Mobile has a release key. The release workflow signs with one
             // fixed debug key, so that releases can update each other.
             signingConfig = signingConfigs.getByName("debug")
-            ndk { abiFilters += "arm64-v8a" }
+            ndk { abiFilters += katAbis.filter { it.startsWith("arm") }.ifEmpty { katAbis } }
         }
     }
     compileOptions {
@@ -63,20 +83,6 @@ android {
     testOptions { unitTests.isReturnDefaultValues = true }
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/katJni"))
     packaging { jniLibs.useLegacyPackaging = false }
-}
-
-// The Rust part (native/: the bridge to kat-core and the RTL-SDR driver) is built with cargo for each ABI and packaged from
-// build/generated/katJni. -PkatAbis=arm64-v8a (comma-separated) builds only those ABIs; the
-// release APK packages arm64-v8a only, and x86_64 is for emulators.
-val rustTargets = mapOf(
-    "arm64-v8a" to ("aarch64-linux-android" to "Arm64"),
-    "x86_64" to ("x86_64-linux-android" to "X86_64"),
-)
-val katAbis = providers.gradleProperty("katAbis").orNull
-    ?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)
-    ?: rustTargets.keys.toList()
-require(katAbis.isNotEmpty() && katAbis.all(rustTargets::containsKey)) {
-    "katAbis: $katAbis (known ABIs: ${rustTargets.keys.joinToString()})"
 }
 
 val nativeRoot = rootProject.file("native")
@@ -115,9 +121,10 @@ val copyKat = tasks.register<Sync>("copyKatLibraries") {
     into(layout.buildDirectory.dir("generated/katJni"))
 }
 for (abi in katAbis) {
-    val (target, name) = rustTargets.getValue(abi)
+    val kind = rustTargets.getValue(abi)
+    val target = kind.rust
     val library = nativeRoot.resolve("target/$target/release/libkat_rx.so")
-    val build = tasks.register<Exec>("buildKat$name") {
+    val build = tasks.register<Exec>("buildKat${kind.task}") {
         description = "Builds KAT's core for $abi"
         workingDir(nativeRoot)
         commandLine(cargo(), "build", "--locked", "--release", "--target", target, "--lib")
@@ -129,14 +136,14 @@ for (abi in katAbis) {
     val firSource = file("src/main/cpp/parallel_rx.c")
     val statsSource = file("src/main/cpp/recording_stats.c")
     val firLibrary = layout.buildDirectory.file("parallelRx/$abi/libkat_fir.so")
-    val firBuild = tasks.register<Exec>("buildParallelRx$name") {
+    val firBuild = tasks.register<Exec>("buildParallelRx${kind.task}") {
         inputs.files(firSource, statsSource)
         inputs.property("ndkVersion", android.ndkVersion.orEmpty())
         outputs.file(firLibrary)
         doFirst {
             val out = firLibrary.get().asFile
             out.parentFile.mkdirs()
-            commandLine(ndkClang(), "--target=${target}26", "-std=gnu11", "-O3", "-fPIC",
+            commandLine(ndkClang(), "--target=${kind.clang}26", "-std=gnu11", "-O3", "-fPIC",
                 "-shared", firSource, statsSource, "-lm", "-Wl,-z,max-page-size=16384", "-o", out)
         }
     }

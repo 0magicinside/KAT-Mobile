@@ -2,6 +2,21 @@
 
 All notable changes to KAT Mobile are documented here.
 
+## [2.5.1] - 2026-12-26
+
+KAT Mobile runs on 32-bit phones too, such as the Motorola Moto E15. Decoders: kat-core 2.5.1, as in 2.5.0.
+
+### Added
+
+- **KAT Mobile runs on 32-bit phones.** Many small phones with Android Go run a 32-bit Android, even on a 64-bit processor; the
+  Motorola Moto E15 is one. They refused the APK, which held 64-bit code only: "App not installed as app isn't compatible with
+  your phone". The one APK is for both kinds of phone now, and 5 MB larger. It is tested on a 32-bit Android in the emulator, not
+  yet on a real 32-bit phone: please report how it goes.
+
+### Changed
+
+- A bug report says when the phone's Android is 32-bit.
+
 ## [2.5.0] - 2026-12-26
 
 Check for updates works on mobile networks too, and the key of a 2019 Hyundai Ioniq is read (kat-core 2.5.0).

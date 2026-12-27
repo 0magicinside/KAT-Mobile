@@ -2,8 +2,9 @@
 #
 # build: the JVM unit tests run first, because they write the .fob that the Rust test
 # fob_interop reads back with desktop KAT's own parser; then lint, the Rust tests and both APKs.
-# emulator: the instrumentation tests (app/src/androidTest) on an Android 14 emulator, which load
-# the native receive core on Android. They run in the separate ".qa" debug app, the way
+# emulator: the instrumentation tests (app/src/androidTest) on two emulators, which load the native
+# receive core on Android: Android 14, and a 32-bit Android 11 that runs the 32-bit ARM libraries, as
+# many Android Go phones do. They run in the separate ".qa" debug app, the way
 # Build.ps1 -DeviceTests runs them on a phone.
 name: CI
 
@@ -40,7 +41,7 @@ jobs:
       - name: Install the NDK and Rust
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
-          rustup toolchain install stable --profile minimal --target aarch64-linux-android,x86_64-linux-android
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android,thumbv7neon-linux-androideabi,x86_64-linux-android
           rustup default stable
 
       - uses: Swatinem/rust-cache@v2
@@ -75,7 +76,14 @@ jobs:
           retention-days: 14
 
   emulator:
+    name: emulator (${{ matrix.system }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: 64-bit, api: 34, arch: x86_64, abi: x86_64, rust: x86_64-linux-android }
+          - { system: 32-bit, api: 30, arch: x86, abi: armeabi-v7a, rust: thumbv7neon-linux-androideabi }
     steps:
       - uses: actions/checkout@v7
 
@@ -89,15 +97,16 @@ jobs:
       - name: Install the NDK and Rust
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
-          rustup toolchain install stable --profile minimal --target x86_64-linux-android
+          rustup toolchain install stable --profile minimal --target ${{ matrix.rust }}
           rustup default stable
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native
+          key: ${{ matrix.abi }}
 
       - name: Build the QA app and its tests
-        run: ./gradlew --no-daemon -PkatAbis=x86_64 assembleDebug assembleDebugAndroidTest
+        run: ./gradlew --no-daemon -PkatAbis=${{ matrix.abi }} assembleDebug assembleDebugAndroidTest
 
       - name: Enable KVM
         run: |
@@ -108,15 +117,16 @@ jobs:
       - name: Instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
-          arch: x86_64
+          api-level: ${{ matrix.api }}
+          arch: ${{ matrix.arch }}
           target: google_apis
           profile: pixel_6
           disable-animations: true
           script: |
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell pm grant io.karazajac.katmobile.qa android.permission.POST_NOTIFICATIONS
+            # Android 13 and later ask for this permission; earlier ones do not know it.
+            adb shell pm grant io.karazajac.katmobile.qa android.permission.POST_NOTIFICATIONS || true
             # ParallelHardwareTest and ParallelHopTest need a real HackRF (opt in with
             # -e parallelHardware yes on a QA phone); the emulator has none.
             adb shell am instrument -w -e class app.katmobile.AppTest,app.katmobile.FlipperDeviceTest,app.katmobile.StudioUiTest,app.katmobile.BleSessionUiTest,app.katmobile.RemoteJournalTest,app.katmobile.FlipperReportDeviceTest,app.katmobile.IqStudioUiTest,app.katmobile.IqPersistenceUiTest,app.katmobile.IqPlayerUiTest,app.katmobile.LabUiTest,app.katmobile.ParallelRxTest,app.katmobile.ParallelUiTest,app.katmobile.AutoDemodulationTest,app.katmobile.AutoModeUiTest,app.katmobile.ModeExportTest,app.katmobile.ResearchAssistantTest,app.katmobile.LibraryUpgradeTest io.karazajac.katmobile.qa.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.txt
@@ -130,7 +140,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: instrumentation
+          name: instrumentation-${{ matrix.system }}
           path: |
             instrumentation.txt
             screenshots.tar

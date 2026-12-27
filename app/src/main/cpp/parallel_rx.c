@@ -93,7 +93,8 @@ JNIEXPORT jint JNICALL API(process)(JNIEnv *e,jobject o,jobject memory,jbyteArra
 #endif
             // TABLE is a power of two: the mask keeps the read in bounds even if the phase restored
             // from the (Java-writable) state buffer were corrupt; for a valid phase it changes nothing.
-            int index=(int)((int64_t)phase*TABLE/500000)&(TABLE-1);
+            // The product fits 32 bits (499999*8192 < 2^32), and 32-bit phones divide 64 bits slowly.
+            int index=(int)((uint32_t)phase*TABLE/500000u)&(TABLE-1);
             float cs=b->cosTable[index],sn=b->cosTable[(index+3*TABLE/4)&(TABLE-1)];
             int r=lrintf((x*cs-y*sn)/128),s=lrintf((x*sn+y*cs)/128);
             clips+=(r!=sat(r)||s!=sat(s));

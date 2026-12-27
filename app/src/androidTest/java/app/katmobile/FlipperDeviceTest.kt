@@ -215,7 +215,7 @@ private class FakeFlipperConsole(val rxScript:ByteArray):FlipperSerial {
             words.size==5&&words[0]=="subghz"&&words[1]=="tx_from_file"->{
                 if(words[4]=="1"&&!driver){crashed=true;unplugged=true;return}
                 if(refuseTx)say("Transmission on this frequency is restricted in your settings/region\r\n")
-                else{transmitted+=files[words[2]]?.toString(Charsets.UTF_8).orEmpty();say("Listening at \u001b[0;33m${words[2]}\u001b[0m. Frequency=433920000, Protocol=RAW\r\n\r\nPress CTRL+C to stop\r\n\r\n..")}
+                else{transmitted+=files[words[2]]?.toByteArray()?.decodeToString().orEmpty();say("Listening at \u001b[0;33m${words[2]}\u001b[0m. Frequency=433920000, Protocol=RAW\r\n\r\nPress CTRL+C to stop\r\n\r\n..")}
             }
             else->say("`$cmd` command not found\r\n")
         }

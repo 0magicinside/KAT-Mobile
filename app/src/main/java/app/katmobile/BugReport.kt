@@ -7,6 +7,7 @@ import android.content.Intent
 import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,7 +58,8 @@ internal object ReportSnapshot {
             else -> "Inactive"
         }
         appendLine("Phone: " + Build.MANUFACTURER + " " + Build.MODEL)
-        appendLine("Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")")
+        appendLine("Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT +
+            (if (Process.is64Bit()) ")" else ", 32-bit)"))
         appendLine("USB radios: " + usb)
         appendLine("Flipper Bluetooth: " + bluetooth)
         appendLine("Pocket Remote (last check this session): " + (lastRemote ?: "Not checked"))

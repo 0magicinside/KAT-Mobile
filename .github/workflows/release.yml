@@ -47,7 +47,7 @@ jobs:
       - name: Install the NDK and Rust
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
-          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android,thumbv7neon-linux-androideabi
           rustup default stable
 
       - name: Install the signing key
@@ -65,7 +65,7 @@ jobs:
       # signed with a debug key of its own.
       - name: Build
         run: >-
-          ./gradlew --no-daemon -PkatAbis=arm64-v8a
+          ./gradlew --no-daemon -PkatAbis=arm64-v8a,armeabi-v7a
           -Pandroid.injected.signing.store.file="$RUNNER_TEMP/debug.keystore"
           -Pandroid.injected.signing.store.password=android
           -Pandroid.injected.signing.key.alias=androiddebugkey
@@ -94,8 +94,11 @@ jobs:
           if echo "$badging" | grep -q "uses-permission: name='android.permission.INTERNET'"; then
             echo "::warning::The APK requests the INTERNET permission. As of 1.40.2 this is intentional: Long Range Remote RX relays reception to the phone over your own MQTT broker (TLS), and since 1.44.0 a check for updates asks GitHub for the newest release (when you check, or turn on the check at startup). Every other feature stays offline."
           fi
-          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libkat_rx.so' || { echo "::error::The native core is missing"; exit 1; }
-          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libkat_fir.so' || { echo "::error::The Dual / Triple RX channelizer (libkat_fir.so) is missing"; exit 1; }
+          # For 64-bit phones and for 32-bit ones (many Android Go phones).
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -l "$apk" | grep -q "lib/$abi/libkat_rx.so" || { echo "::error::The native core for $abi is missing"; exit 1; }
+            unzip -l "$apk" | grep -q "lib/$abi/libkat_fir.so" || { echo "::error::The Dual / Triple RX channelizer (libkat_fir.so) for $abi is missing"; exit 1; }
+          done
           unzip -l "$apk" | grep -q 'assets/COPYING' || { echo "::error::The GPL text (assets/COPYING) is missing"; exit 1; }
 
       - name: Attach it to the release

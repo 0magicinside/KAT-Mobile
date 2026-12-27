@@ -163,15 +163,17 @@ arising from use of this software.
 - **Import and export** — KAT `.fob` files (every saved pulse, readable by desktop KAT), Flipper RAW
   `.sub` files, JSON, whole sessions, and KAT's `config.ini` (its radio, hopping and history
   settings).
-- **Private by default** — no internet permission. The session is stored encrypted (AES-GCM, with
-  a key in the Android Keystore), Android backups are off, and files leave the app only through the
-  system's file picker.
+- **Private by default** — the app goes online only for what you start or turn on: the check for updates, the Flipper's KAT
+  Pocket Remote, and Long Range Remote RX over your own MQTT broker. The session is stored encrypted (AES-GCM, with
+  a key in the Android Keystore), Android backups are off, and files leave the app only when you
+  export or share them.
 
 ## Installing
 
 Download `KAT-Mobile-<version>.apk` from the [releases page](https://github.com/KaraZajac/KAT-Mobile/releases)
 (each has a `.sha256` checksum), allow your browser or file manager to install apps, and open it.
-It needs a 64-bit ARM phone with Android 8.0 or later and USB OTG.
+It needs a phone with an ARM processor, Android 8.0 or later and USB OTG. The one APK is for 64-bit phones and for 32-bit
+ones, as many small phones with Android Go are.
 
 Connect a HackRF, RTL-SDR or Flipper Zero with an OTG adapter or cable and press **Start RX**; Android
 asks for USB access the first time. A HackRF draws up to 500 mA and an RTL-SDR ~250–300 mA: if the
@@ -187,14 +189,14 @@ You need JDK 17, the Android SDK with platform 36 and NDK 27.2.12479018, and Rus
 
 ```sh
 sdkmanager "platforms;android-36" "ndk;27.2.12479018"
-rustup target add aarch64-linux-android x86_64-linux-android
+rustup target add aarch64-linux-android thumbv7neon-linux-androideabi x86_64-linux-android
 ```
 
 Then, on Linux, macOS or Windows:
 
 ```sh
-./gradlew assembleDebug                         # the QA app (io.karazajac.katmobile.qa), arm64 and x86_64
-./gradlew -PkatAbis=arm64-v8a assembleRelease   # app/build/outputs/apk/release/app-release.apk
+./gradlew assembleDebug                                     # the QA app (io.karazajac.katmobile.qa), arm64, 32-bit ARM and x86_64
+./gradlew -PkatAbis=arm64-v8a,armeabi-v7a assembleRelease   # app/build/outputs/apk/release/app-release.apk
 ```
 
 Gradle builds the Rust part in `native/` with cargo, which fetches kat-core, for each ABI (`-PkatAbis` picks them) and
@@ -222,7 +224,7 @@ adb shell pm grant io.karazajac.katmobile.qa android.permission.POST_NOTIFICATIO
 adb shell am instrument -w -e class app.katmobile.AppTest,app.katmobile.FlipperDeviceTest io.karazajac.katmobile.qa.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-CI runs all of them on every push, the instrumentation tests on an Android 14 emulator. The
+CI runs all of them on every push, the instrumentation tests on an Android 14 emulator and on a 32-bit Android 11 one. The
 transmit tests send nothing on air: the encoders' frames are decoded back, the IQ goes through
 KAT's receiver, and the USB sequence runs against a simulated HackRF; the Flipper Zero session runs
 against a simulated Flipper command line (`native/tests/flipper_session.rs`, and over JNI on the

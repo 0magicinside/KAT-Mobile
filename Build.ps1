@@ -17,7 +17,7 @@ if(!(Test-Path -LiteralPath $taskCargo)){throw "Install Rust using rustup (cargo
 $env:CARGO=$taskCargo
 if(!(Test-Path -LiteralPath "$taskSdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe") -and !$env:ANDROID_NDK_HOME){throw "Android NDK 27.2.12479018 is missing. Install it with the SDK Manager (SDK Tools, NDK, Show Package Details) or set ANDROID_NDK_HOME."}
 $taskTargets=& (Join-Path $env:USERPROFILE ".cargo/bin/rustup.exe") target list --installed
-foreach($taskTarget in @("aarch64-linux-android","x86_64-linux-android")){
+foreach($taskTarget in @("aarch64-linux-android","thumbv7neon-linux-androideabi","x86_64-linux-android")){
     if($taskTargets -notcontains $taskTarget){throw "Missing Rust target $taskTarget. Run: rustup target add $taskTarget"}
 }
 $taskList=@(":app:testDebugUnitTest",":app:lintDebug",":app:assembleRelease")
