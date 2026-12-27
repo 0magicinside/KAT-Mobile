@@ -49,8 +49,11 @@ class ResearchAssistantTest {
         } finally { f.delete();side.delete();root.deleteRecursively() }
     }
 
-    private fun click(label: String) {
+    private fun waitFor(label: String) =
         ui.waitUntil(10000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun click(label: String) {
+        waitFor(label)
         ui.onNodeWithText(label).performScrollTo().performClick()
     }
 
@@ -136,6 +139,7 @@ class ResearchAssistantTest {
                 ResearchDialog(file=f,close={})
             } }
             click("Quick scan")
+            waitFor("Create research package") // comes once the scan, in the background, is done
             for (name in listOf("Original","Classic","Nightveil","Custom")+studioThemes.map { it.name }) {
                 ui.runOnIdle { applyTheme(Appearance(theme=name)) }
                 ui.onNodeWithText("Create research package").performScrollTo().assertIsDisplayed()
